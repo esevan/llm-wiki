@@ -134,6 +134,7 @@ pub fn index(
             continue;
         }
         let body = fs::read_to_string(entry.path()).map_err(|error| error.to_string())?;
+        if crate::domain::report::private_report(&path, &body) { continue; }
         let source_hash = format!("{:x}", Sha256::digest(body.as_bytes()));
         let modified_at = entry
             .metadata()
@@ -320,6 +321,14 @@ pub fn read(vault: &Path, relative: &str, requested_locale: &str) -> Result<Valu
         return Err("Knowledge document exceeds the 10 MiB reader size limit".into());
     }
     let content = fs::read_to_string(&canonical).map_err(|error| error.to_string())?;
+    let inner = canonical
+        .strip_prefix(&canonical_root)
+        .map_err(|_| "Knowledge document not found")?;
+    if crate::domain::report::private_report(relative, &content)
+        || crate::domain::report::private_report(&inner.to_string_lossy(), &content)
+    {
+        return Err("Knowledge document not found".into());
+    }
     let managed =
         content.contains("llm_wiki_managed: true") && content.contains("canonical_locale: en");
     let source_hash = format!("{:x}", Sha256::digest(content.as_bytes()));

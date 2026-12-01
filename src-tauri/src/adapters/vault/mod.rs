@@ -164,6 +164,7 @@ impl MarkdownVaultAdapter {
         _title: &str,
         _body: &str,
     ) -> Result<bool, AppError> {
+        if crate::domain::report::private_report(path, _body) { return Ok(false); }
         match scope_kind {
             "workbench"=>Ok(true),
             "topic"=>connection.query_row("SELECT EXISTS(SELECT 1 FROM work_tracking_topic_memberships WHERE topic_id=? AND entity_type='vault' AND entity_id=?)",params![scope_target,path],|row|row.get::<_,bool>(0)).map_err(|_|app_error("storage_unavailable","Vault scope is unavailable")),
@@ -280,6 +281,9 @@ impl VaultRepository for MarkdownVaultAdapter {
         }
         let raw = vault::read(&self.vault_path, &path, "en")
             .map_err(|_| app_error("not_found_or_not_visible", "Evidence is unavailable"))?;
+        if crate::domain::report::private_report(&path, raw["content"].as_str().or_else(||raw["markdown"].as_str()).unwrap_or_default()) {
+            return Err(app_error("not_found_or_not_visible", "Evidence is unavailable"));
+        }
         let revision = raw
             .get("source_hash")
             .and_then(Value::as_str)

@@ -394,7 +394,7 @@ pub fn retry(
         "SELECT prompt_id,prompt_version,task_kind,entity_id,source_revision,status FROM ai_jobs_v2 WHERE id=?", [job_id],
         |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?))
     ).optional().map_err(|error| error.to_string())?.ok_or("AI job not found")?;
-    if super::foreground_jobs::observed(&task_kind) {
+    if task_kind == crate::domain::report::KIND || super::foreground_jobs::observed(&task_kind) {
         return Err("This request is tracked only. Open its original screen to review or send a new request; previous calls may have been charged.".into());
     }
     if !prompt.is_empty() {
@@ -579,6 +579,7 @@ pub(crate) fn recover_stored(
 ) -> Result<usize, String> {
     super::foreground_jobs::recover(db_path)?;
     let connection = database::open(db_path)?;
+    connection.execute("UPDATE ai_jobs_v2 SET status='failed',execution_outcome='failed',error_code='generation_interrupted',error_message='generation_interrupted',finished_at=CURRENT_TIMESTAMP WHERE task_kind='report_writing' AND status='running' AND EXISTS (SELECT 1 FROM desktop_reports r WHERE r.id=ai_jobs_v2.id AND r.candidate_json IS NULL)",[]).map_err(|e|e.to_string())?;
     connection.execute(
         "UPDATE ai_jobs_v2 SET status='queued',worker_id='',started_at=NULL
          WHERE status IN ('running','retryable')",
@@ -639,6 +640,9 @@ async fn run_inner(
         }
     }
     let input = serde_json::from_str::<Value>(&input).unwrap_or_else(|_| json!({}));
+    if task == crate::domain::report::KIND {
+        return super::reports::run_job(db_path, settings_path, vault, semantic, token, generation, job_id).await;
+    }
     if task == "task_journey_increment" {
         return apply_task_journey_increment(db_path, job_id, &input, generation, None);
     }

@@ -32,6 +32,8 @@
 
 ## 실행하고 Knowledge로 남기기
 
+- [보고서 작성](report-writing.ko.md)은 선택한 태스크 근거로 별도의 Wiki 보고서 초안을 만듭니다.
+
 - [완료와 Knowledge](completion-writeback-archive.ko.md)는 비공개 작업 기록을 보존하면서 완료 결과를
   게시합니다.
 - [근거에 묶인 Knowledge 초안](knowledge-distillation.ko.md)은 게시 전에 정확한 최종 결정, 분리된 idea와 변경 불가능한 비공개 리비전을 보존합니다.

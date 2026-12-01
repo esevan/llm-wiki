@@ -114,12 +114,14 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
     if (refinementRef.current) refinementRef.current.requestLeave(leaveTask); else leaveTask();
   };
   const boardLoadSequence = useRef(0);
+  const acceptedBoardSequence = useRef(0);
   const load = useCallback(async () => {
     const sequence = ++boardLoadSequence.current;
     try {
       setError("");
       const next = await taskClient.workbench();
-      if (sequence !== boardLoadSequence.current) return;
+      if (sequence < acceptedBoardSequence.current) return;
+      acceptedBoardSequence.current = sequence;
       setSnapshot({
         ...next,
         activeShortcuts: next.activeShortcuts ?? [],
@@ -139,19 +141,22 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
     const tick = async () => {
       if (stopped || automaticBusy.current) return;
       automaticBusy.current = true;
+      const sequence = ++boardLoadSequence.current;
+      const isCurrent = () => !stopped && sequence >= acceptedBoardSequence.current;
       try {
         const fetched = await taskClient.workbench();
-        if (stopped) return;
+        if (!isCurrent()) return;
+        acceptedBoardSequence.current = sequence;
         const next = { ...fetched, categories: fetched.categories ?? [], refiningShortcuts: fetched.refiningShortcuts ?? [], activeShortcuts: fetched.activeShortcuts ?? [] };
         // Polling observes native/MCP arrivals, but identical data must not redraw cards.
         setSnapshot(current => JSON.stringify(current) === JSON.stringify(next) ? current : next);
         const changed = await advanceAutomaticRefinement(taskClient, next, automaticAttempts.current,
-          () => !stopped,
+          isCurrent,
           (key, progress) => { if (!stopped) setRefinementProgress(current =>
             current[key]?.round === progress.round && current[key]?.state === progress.state ? current : { ...current, [key]: progress }); }, automaticallyOpened.current);
         if (changed && !stopped) await load();
       } catch (cause) {
-        if (!stopped) { await load(); setError(String(cause instanceof Error ? cause.message : cause)); }
+        if (isCurrent()) { await load(); if (!stopped) setError(String(cause instanceof Error ? cause.message : cause)); }
       } finally { automaticBusy.current = false; }
     };
     const refresh = () => void tick();

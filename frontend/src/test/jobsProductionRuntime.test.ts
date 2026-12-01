@@ -204,3 +204,36 @@ it('observes multi-call foreground requests without offering retry or applying a
   expect(api.mock.calls.filter(([path])=>path==='/jobs/summary/cancel')).toHaveLength(1);release();await pending;
   expect(api.mock.calls.some(([path])=>path.includes('/apply'))).toBe(false);delete window.llmWikiOpenAIOrigin;
 });
+
+it('opens a failed report at its exact Reports destination instead of rerunning it', async () => {
+  renderShell();
+  const api = vi.fn(async (path:string) => path==='/jobs' ? {jobs:[
+    {id:'report-job',status:'failed',task_kind:'report_writing',entity_type:'report',entity_id:'report-identity',result_interface:'report_writer',error:{message:'save_failed'}},
+  ]} : {unread_count:0,notifications:[]});
+  const open=vi.fn();
+  window.addEventListener('llm-wiki:open-report',open,{once:true});
+  startRuntime(api);
+  await tick();
+  expect(document.querySelector('[data-job-action="retry"]')).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-job-action="result"]')!.click();
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({detail:'report-identity'}));
+  expect(api).not.toHaveBeenCalledWith('/jobs/report-job/retry',expect.anything());
+});
+
+it('opens the exact Reports origin from a tracked cleanup without saving or retrying', async () => {
+  renderShell();
+  const api=vi.fn(async (path:string) => path==='/jobs'
+    ? {jobs:[{id:'cleanup-job',status:'running',task_kind:'report_cleanup',observation_only:true,origin:{reportId:'owner-report'}}]}
+    : {unread_count:0,notifications:[]});
+  const open=vi.fn();
+  window.addEventListener('llm-wiki:open-report',open,{once:true});
+  startRuntime(api);
+  await tick();
+  const row=document.querySelector('[data-job-id="cleanup-job"]')!;
+  expect(row).toHaveTextContent('Report cleanup');
+  expect(row).toHaveTextContent('without saving');
+  expect(row.querySelector('[data-job-action="retry"]')).toBeNull();
+  row.querySelector<HTMLButtonElement>('[data-job-action="origin"]')!.click();
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({detail:'owner-report'}));
+  expect(api.mock.calls.map(([path])=>path)).toEqual(['/jobs','/notifications']);
+});

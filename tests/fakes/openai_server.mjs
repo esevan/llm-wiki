@@ -158,6 +158,23 @@ function deterministicResult(prompt, promptId) {
   return {};
 }
 
+function deterministicReport(input) {
+  const accepted = [];
+  const rejected = [];
+  for (const block of input.blocks.filter(block => block.type === "task")) {
+    const quote = "We verified 12 migrations in the acceptance fixture.";
+    const source = input.sources.find(source => source.taskId === block.taskId && source.text.includes(quote));
+    if (!source) return { sections: [] };
+    accepted.push({ id: `accepted-${block.id}`, status: "confirmed", kind: "fact", text: input.locale === "ko" ? "마이그레이션 12건을 검증했습니다." : "Verified 12 migrations.", sourceId: source.id, quote });
+    rejected.push({ id: `rejected-${block.id}`, status: "confirmed", kind: "fact", text: input.locale === "ko" ? "롤백 99건을 검증했습니다." : "Verified 99 rollbacks.", sourceId: source.id, quote });
+  }
+  return { sections: input.blocks.filter(block => block.type !== "toc").map(block =>
+    block.type === "task"
+      ? { blockId: block.id, claims: [...(input.audience === "No supported content" ? [] : [accepted.find(claim => claim.id === `accepted-${block.id}`)]), rejected.find(claim => claim.id === `rejected-${block.id}`)], claimIds: [] }
+      : { blockId: block.id, claims: [], claimIds: [...accepted, ...rejected].map(claim => claim.id) })
+  };
+}
+
 function sendJson(response, status, value) {
   const body = JSON.stringify(value);
   response.writeHead(status, { "access-control-allow-origin": "*", "content-type": "application/json", "content-length": Buffer.byteLength(body) });
@@ -224,10 +241,30 @@ const server = http.createServer((request, response) => {
         return;
       }
       const prompt = (payload.messages ?? []).map((message) => messageText(message.content)).join("\n");
+      const reportInstructions = messageText(payload.messages?.[0]?.content);
+      if (payload.model === "deterministic-report" && reportInstructions.includes('Suggest a clearer order for report bullets')) {
+        const input = JSON.parse(messageText(payload.messages?.[1]?.content));
+        const result = { sections: input.sections.map(section => ({
+          id: section.id,
+          order: (section.lines ?? []).map((line, index, lines) => lines.indexOf(line) === index ? index : null).filter(index => index !== null),
+        })) };
+        sendJson(response, 200, { choices: [{ message: { content: JSON.stringify(result) } }] });
+        return;
+      }
+      if (payload.model === "deterministic-report" && (reportInstructions.includes('confirmedClaimIds') || reportInstructions.includes('{"blockId":"id","claims"'))) {
+        const input = JSON.parse(messageText(payload.messages?.[1]?.content));
+        const result = reportInstructions.includes('confirmedClaimIds')
+          ? { confirmedClaimIds: (input.claims ?? []).map(claim => claim.id).filter(id => id.startsWith("accepted-")) }
+          : deterministicReport(input);
+        sendJson(response, 200, { choices: [{ message: { content: JSON.stringify(result) } }] });
+        return;
+      }
       sendJson(response, 200, { choices: [{ message: { content: JSON.stringify(deterministicResult(prompt, payload.response_format?.json_schema?.name)) } }] });
     };
     const previewRequest = (payload.messages ?? []).some(message => messageText(message.content).includes('"task_patch|new_task|'));
-    if (payload.model === "deterministic-slow-preview" && previewRequest) setTimeout(reply, 3000);
+    const cancellationFixture = payload.model === "deterministic-report" && /"audience":"Cancel this draft"/.test(messageText(payload.messages?.[1]?.content));
+    if (cancellationFixture) setTimeout(reply, 5000);
+    else if (payload.model === "deterministic-slow-preview" && previewRequest) setTimeout(reply, 3000);
     else if (payload.model === "deterministic-review-stale") setTimeout(reply, 3000);
     else if (payload.model === "deterministic-review-pending") setTimeout(reply, 30_000);
     else if (payload.model === "deterministic-timeout") setTimeout(reply, 600);

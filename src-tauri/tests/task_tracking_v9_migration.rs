@@ -3,7 +3,7 @@ use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
-const MIGRATED_SCHEMA_VERSION: i64 = 29;
+const MIGRATED_SCHEMA_VERSION: i64 = 31;
 
 fn drop_column_if_present(connection: &Connection, table: &str, column: &str) {
     let present = connection
@@ -72,7 +72,9 @@ fn make_v8_session_fixture(db: &std::path::Path, vault: &std::path::Path) {
     // Keep historical-row, FK, custom-object and recovery assertions unchanged.
     db_conn
         .execute_batch(
-            "DROP TABLE task_completion_stops;
+            "DROP TABLE desktop_report_cleanup_previews;
+        DROP TABLE desktop_reports;
+        DROP TABLE task_completion_stops;
         DROP TABLE task_publication_choices;
         DROP TABLE knowledge_revision_turns;
         DROP TABLE task_session_queue_items;

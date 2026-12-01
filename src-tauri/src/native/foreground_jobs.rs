@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) fn observed(kind: &str) -> bool {
-    matches!(kind, "session_context_summary" | "knowledge_revision")
+    matches!(kind, "session_context_summary" | "knowledge_revision" | "report_cleanup")
 }
 
 pub(crate) struct Tracking {
@@ -27,20 +27,35 @@ impl Tracking {
         if !observed(kind) {
             return Err("Unsupported foreground observation".into());
         }
-        let id = if kind == "knowledge_revision" {
-            revision_id(origin["turnId"].as_str().ok_or("Missing revision turn")?)
-        } else {
-            format!("context-summary-{}", uuid::Uuid::new_v4())
-        };
         let connection = database::open(db)?;
-        let label:Option<String>=connection.query_row("SELECT r.title FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=?",[origin["taskId"].as_str().unwrap_or("")],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
-        if let Some(label) = label {
-            origin["label"] = json!(label);
-        }
+        let (id, entity_type, entity_id) = if kind == "report_cleanup" {
+            let report = origin["reportId"].as_str()
+                .and_then(|value| uuid::Uuid::parse_str(value).ok())
+                .map(|id| id.to_string()).ok_or("Missing report origin")?;
+            let title: String = connection.query_row(
+                "SELECT title FROM desktop_reports WHERE id=? AND stage='saved'",
+                [&report], |row| row.get(0),
+            ).optional().map_err(|error| error.to_string())?.ok_or("Missing report origin")?;
+            // Construct only a validated report identity and its label, never task IDs or body.
+            origin = json!({"reportId":report,"label":title});
+            (format!("report-cleanup-{}", uuid::Uuid::new_v4()), "report", report)
+        } else {
+            let id = if kind == "knowledge_revision" {
+                revision_id(origin["turnId"].as_str().ok_or("Missing revision turn")?)
+            } else {
+                format!("context-summary-{}", uuid::Uuid::new_v4())
+            };
+            let task = origin["taskId"].as_str().unwrap_or("").to_owned();
+            let label:Option<String>=connection.query_row("SELECT r.title FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=?",[&task],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+            if let Some(label) = label {
+                origin["label"] = json!(label);
+            }
+            (id, "tasks", task)
+        };
 
         let (worker, token) = registry.register(&id)?;
         let input = json!({"observationOnly":true,"model":model,"origin":origin,"callsStarted":0,"callsCompleted":0});
-        let result=connection.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,idempotency_key,worker_id,result_interface,execution_outcome,application_disposition,started_at) VALUES(?,?,'tasks',?,'running',?,?,?,'foreground_origin','pending','not_applicable',CURRENT_TIMESTAMP)",params![id,kind,origin["taskId"].as_str().unwrap_or(""),input.to_string(),id,worker]).map_err(|e|e.to_string());
+        let result=connection.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,idempotency_key,worker_id,result_interface,execution_outcome,application_disposition,started_at) VALUES(?,?,?,?,'running',?,?,?,'foreground_origin','pending','not_applicable',CURRENT_TIMESTAMP)",params![id,kind,entity_type,entity_id,input.to_string(),id,worker]).map_err(|e|e.to_string());
         if let Err(error) = result {
             registry.cancel(&id);
             return Err(error);
@@ -99,7 +114,7 @@ pub(crate) fn recover(db: &Path) -> Result<(), String> {
     let c = database::open(db)?;
     c.execute("UPDATE ai_jobs_v2 SET status=CASE (SELECT state FROM knowledge_revision_turns WHERE id=json_extract(ai_jobs_v2.input_json,'$.origin.turnId')) WHEN 'cancelled' THEN 'cancelled' WHEN 'failed' THEN 'failed' ELSE 'completed' END,execution_outcome=CASE (SELECT state FROM knowledge_revision_turns WHERE id=json_extract(ai_jobs_v2.input_json,'$.origin.turnId')) WHEN 'cancelled' THEN 'cancelled' WHEN 'failed' THEN 'failed' ELSE 'succeeded' END,finished_at=CURRENT_TIMESTAMP WHERE task_kind='knowledge_revision' AND status IN ('running','queued','retryable') AND EXISTS(SELECT 1 FROM knowledge_revision_turns WHERE id=json_extract(ai_jobs_v2.input_json,'$.origin.turnId') AND state<>'running')",[]).map_err(|e|e.to_string())?;
     c.execute("UPDATE ai_jobs_v2 SET error_code='foreground_error',error_message=COALESCE((SELECT COALESCE(NULLIF(error,''),json_extract(reply_json,'$.preparationError')) FROM knowledge_revision_turns WHERE id=json_extract(ai_jobs_v2.input_json,'$.origin.turnId')),'Request failed; review the original screen.') WHERE task_kind='knowledge_revision' AND status='failed' AND error_code=''",[]).map_err(|e|e.to_string())?;
-    c.execute("UPDATE ai_jobs_v2 SET status='failed',execution_outcome='failed',error_code='interrupted',error_message='Request interrupted. Earlier API calls may have been charged. Open the original screen to review or send a new request; no automatic retry was performed.',finished_at=CURRENT_TIMESTAMP WHERE task_kind IN ('session_context_summary','knowledge_revision') AND status IN ('queued','running','retryable')",[]).map_err(|e|e.to_string())?;
+    c.execute("UPDATE ai_jobs_v2 SET status='failed',execution_outcome='failed',error_code='interrupted',error_message='Request interrupted. Earlier API calls may have been charged. Open the original screen to review or send a new request; no automatic retry was performed.',finished_at=CURRENT_TIMESTAMP WHERE task_kind IN ('session_context_summary','knowledge_revision','report_cleanup') AND status IN ('queued','running','retryable')",[]).map_err(|e|e.to_string())?;
     c.execute("UPDATE knowledge_revision_turns SET state='failed',error='Request interrupted; review before sending a new request.' WHERE state='running' AND EXISTS(SELECT 1 FROM ai_jobs_v2 j WHERE j.id='knowledge-revision-'||knowledge_revision_turns.id AND j.status='failed' AND j.error_code='interrupted')",[]).map_err(|e|e.to_string())?;
     Ok(())
 }

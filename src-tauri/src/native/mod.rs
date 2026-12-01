@@ -1,4 +1,5 @@
 mod completion;
+mod reports;
 pub(crate) mod task_publication_status;
 pub(crate) mod capture_distillation;
 pub(crate) mod conversation_context;
@@ -411,6 +412,12 @@ impl NativeApplication {
         }
         let name = operation.name.clone();
         let input = operation.input.clone();
+        if name == "report.cleanupPreview" {
+            return reports::preview_cleanup(self, input).await;
+        }
+        if name.starts_with("report.") {
+            return reports::execute(self, &name, input);
+        }
         if name == "task.lineage" {
             let task_id = match input.get("taskId").and_then(Value::as_str) {
                 Some(value) if !value.is_empty() => value,
