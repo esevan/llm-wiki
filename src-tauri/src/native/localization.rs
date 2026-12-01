@@ -1,7 +1,14 @@
 use rusqlite::{params, Connection};
 use serde_json::{Map, Value};
 
-pub const TASK_FIELDS: [&str; 6] = ["title", "detail", "outcome", "scope", "nonGoals", "validationCriteria"];
+pub const TASK_FIELDS: [&str; 6] = [
+    "title",
+    "detail",
+    "outcome",
+    "scope",
+    "nonGoals",
+    "validationCriteria",
+];
 
 // Bind derived text to immutable content, including across state-only revisions.
 pub fn task_content_key(connection: &Connection, task_id: &str) -> Result<String, String> {
@@ -14,22 +21,40 @@ pub fn task_content_key(connection: &Connection, task_id: &str) -> Result<String
 
 pub fn task_versions(connection: &Connection, task_id: &str) -> Result<Value, String> {
     let key = task_content_key(connection, task_id)?;
-    Ok(overlay(connection, "task_content", serde_json::json!({"id":key}), "en")?["localized_versions"].clone())
+    Ok(overlay(
+        connection,
+        "task_content",
+        serde_json::json!({"id":key}),
+        "en",
+    )?["localized_versions"]
+        .clone())
 }
 
-pub fn current_task_versions(connection: &Connection) -> Result<std::collections::HashMap<String, Value>, String> {
+pub fn current_task_versions(
+    connection: &Connection,
+) -> Result<std::collections::HashMap<String, Value>, String> {
     let mut statement = connection.prepare(
         "SELECT t.id,l.locale,l.field_name,l.value FROM tasks t
          JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision
          JOIN localized_content l ON l.entity_type='task_content' AND l.entity_id=t.id || ':' || r.content_hash",
     ).map_err(|error| error.to_string())?;
-    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)))
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
         .map_err(|error| error.to_string())?;
     let mut result = std::collections::HashMap::new();
     for row in rows {
         let (id, locale, field, value) = row.map_err(|error| error.to_string())?;
         let versions = result.entry(id).or_insert_with(|| serde_json::json!({}));
-        if versions.get(&locale).is_none() { versions[&locale] = serde_json::json!({}); }
+        if versions.get(&locale).is_none() {
+            versions[&locale] = serde_json::json!({});
+        }
         versions[&locale][&field] = Value::String(value);
     }
     Ok(result)

@@ -1,5 +1,38 @@
 # LLM Wiki — Continuation handoff
 
+## Report writing (2026-12-01)
+
+The release candidate on `feat/report-writing` starts from `46a14f5`.
+Task selection and the native evidence projection agree on eligible Tasks;
+a Task deleted after selection creates neither a report nor an AI job.
+Generation uses selected records and a separate claim-support review.
+Optional summaries reuse accepted claims. Omission reasons and evidence
+quotes never enter copied or saved Markdown. The report has its own history
+and is isolated from ordinary Knowledge browsing, reads, retrieval, and
+MCP evidence even when an intact marked report moves.
+
+Cleanup previews are bound to the reviewed edit and file snapshot, and
+only reorder simple bullets or remove exact duplicates in eligible content.
+Unknown translations do not become report headings; the renderer uses
+a localized fallback. TOC formatting is deterministic with editable
+instructions and no model-created entries. Existing report files are not
+overwritten: the editor offers an explicitly approved separate copy,
+including recovery from the last verified app snapshot after outside edits.
+
+The preceding full macOS runs passed 612 React tests and 509 Rust tests,
+with three Rust tests intentionally ignored. On the final TOC changes,
+the focused frontend and native suites, lint, typecheck and whitespace
+checks passed. The signed Mac package is verified by the targeted
+`report-writing` scenario using a loopback fake provider and an isolated
+database and Vault. The formal release still requires the existing
+cross-platform CI and full packaged acceptance. The strict Rust format
+and lint gates remain enabled. The base already fails those diagnostics;
+resolve that debt independently rather than waiving a release gate.
+No user Vault, live provider or installed app is used for acceptance.
+
+See the [guide](features/report-writing.md) and
+[specification](../specs/022-report-writing/spec.md).
+
 ## Knowledge writing quality (2026-10-30)
 
 Implementation is in `.worktrees/knowledge-writing-quality`, branch

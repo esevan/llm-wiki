@@ -142,27 +142,41 @@ fn diagnostic_base(b: &Value, ko: bool) -> Vec<Value> {
 fn turns(tx: &Transaction<'_>, task: &str, _n: i64, ko: bool) -> Result<Vec<Value>, String> {
     let mut s=tx.prepare("SELECT id,user_message,reply_json,state,error,applied_revision,created_at,source_snapshot_json FROM knowledge_revision_turns WHERE task_id=? ORDER BY rowid").map_err(|e|e.to_string())?;
     let mut out=s.query_map(params![task],|r|Ok(json!({"id":r.get::<_,String>(0)?,"userMessage":r.get::<_,String>(1)?,"reply":r.get::<_,Option<String>>(2)?.and_then(|s|serde_json::from_str::<Value>(&s).ok()),"state":r.get::<_,String>(3)?,"error":r.get::<_,String>(4)?,"appliedRevision":r.get::<_,Option<i64>>(5)?,"createdAt":r.get::<_,String>(6)?,"validationSnapshot":r.get::<_,String>(7)?}))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    let current=head(tx,task)?;
+    let current = head(tx, task)?;
     for turn in &mut out {
-        if matches!(turn["state"].as_str(), Some("proposed" | "failed")) && turn["reply"]["candidate"].is_object() {
-            let snapshot: Value = serde_json::from_str(turn["validationSnapshot"].as_str().unwrap_or("{}" )).unwrap_or(json!({}));
-            let check = serde_json::from_value::<kd::GenerationResult>(turn["reply"]["candidate"].clone()).map_err(|e|e.to_string()).and_then(|r|kd::prepared(snapshot.clone(), r, "enhanced", ""));
+        if matches!(turn["state"].as_str(), Some("proposed" | "failed"))
+            && turn["reply"]["candidate"].is_object()
+        {
+            let snapshot: Value =
+                serde_json::from_str(turn["validationSnapshot"].as_str().unwrap_or("{}"))
+                    .unwrap_or(json!({}));
+            let check =
+                serde_json::from_value::<kd::GenerationResult>(turn["reply"]["candidate"].clone())
+                    .map_err(|e| e.to_string())
+                    .and_then(|r| kd::prepared(snapshot.clone(), r, "enhanced", ""));
             if let Err(error) = check {
                 turn["reply"]["applicable"] = json!(false);
                 turn["reply"]["preparationError"] = json!(error);
-                turn["reply"]["diagnostics"] = json!(diagnostics(&snapshot, &turn["reply"]["candidate"], &error, ko));
+                turn["reply"]["diagnostics"] = json!(diagnostics(
+                    &snapshot,
+                    &turn["reply"]["candidate"],
+                    &error,
+                    ko
+                ));
             }
         }
-        if let Some(reply)=turn["reply"].as_object_mut() {
-            if let Some(expected)=reply.get("expectedPrivateRevision").and_then(Value::as_i64) {
-                if current != Some(expected) && turn["state"]=="proposed" {
-                    turn["reply"]["applicable"]=json!(false);
-                    turn["reply"]["applicationState"]=json!("stale");
+        if let Some(reply) = turn["reply"].as_object_mut() {
+            if let Some(expected) = reply.get("expectedPrivateRevision").and_then(Value::as_i64) {
+                if current != Some(expected) && turn["state"] == "proposed" {
+                    turn["reply"]["applicable"] = json!(false);
+                    turn["reply"]["applicationState"] = json!("stale");
                 }
             }
         }
     }
-    for turn in &mut out { turn.as_object_mut().unwrap().remove("validationSnapshot"); }
+    for turn in &mut out {
+        turn.as_object_mut().unwrap().remove("validationSnapshot");
+    }
     Ok(out)
 }
 pub(crate) fn get(db: &Path, input: &Value) -> Result<Value, String> {
@@ -236,10 +250,15 @@ pub(crate) async fn send_registered(
             )
             .map_err(|e| e.to_string())?;
         let expected_head = head(&tx, task)?;
-        let history = turns(&tx, task, n, input["locale"]=="ko")?;
+        let history = turns(&tx, task, n, input["locale"] == "ko")?;
         tx.execute("INSERT INTO knowledge_revision_turns(id,task_id,base_revision,base_content_hash,expected_private_revision,request_hash,user_message,source_snapshot_json,prompt_version,state) VALUES(?,?,?,?,?,?,?,'{}',?,'running')",params![id,task,n,b["contentHash"].as_str(),expected_head,request_hash,message,crate::workflow_foundation::prompt_definition(PromptId::KnowledgeRevisionChat).version]).map_err(|e|e.to_string())?;
-        let snapshot = kd::capture_snapshot_tx(&tx, task, actual, input["locale"].as_str().unwrap_or("en"))?;
-        tx.execute("UPDATE knowledge_revision_turns SET source_snapshot_json=? WHERE id=?",params![snapshot.to_string(),id]).map_err(|e|e.to_string())?;
+        let snapshot =
+            kd::capture_snapshot_tx(&tx, task, actual, input["locale"].as_str().unwrap_or("en"))?;
+        tx.execute(
+            "UPDATE knowledge_revision_turns SET source_snapshot_json=? WHERE id=?",
+            params![snapshot.to_string(), id],
+        )
+        .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         (b, snapshot, history, expected_head)
     };
@@ -251,20 +270,37 @@ pub(crate) async fn send_registered(
     context["previousProposal"] = history
         .iter()
         .rev()
-        .find(|turn| if let Some(previous)=input["previousTurnId"].as_str() { turn["id"]==previous } else { turn["state"] == "proposed" && turn["reply"]["baseRevision"] == n })
+        .find(|turn| {
+            if let Some(previous) = input["previousTurnId"].as_str() {
+                turn["id"] == previous
+            } else {
+                turn["state"] == "proposed" && turn["reply"]["baseRevision"] == n
+            }
+        })
         .map(|turn| turn["reply"]["candidate"].clone())
         .unwrap_or(Value::Null);
     context["previousProposalId"] = input["previousTurnId"].clone();
-    if let Some(previous) = history.iter().find(|turn| turn["id"] == input["previousTurnId"]) {
+    if let Some(previous) = history
+        .iter()
+        .find(|turn| turn["id"] == input["previousTurnId"])
+    {
         context["previousProposalValidation"] = json!({"preparationError":previous["reply"]["preparationError"],"diagnostics":previous["reply"]["diagnostics"],"baseRevision":previous["reply"]["baseRevision"]});
     }
     context["request"] = json!(message);
     let scope = format!("knowledge-revision:{task}:{id}");
-    let mut tracking=None;
+    let mut tracking = None;
     let result = async {
-        let model=super::settings::provider_credentials_for(settings,"completion_report").map(|(_,model,_)|model).unwrap_or_default();
-        tracking=Some(super::foreground_jobs::Tracking::start(db,registry,"knowledge_revision",&model,json!({"taskId":task,"revision":n,"turnId":id,"view":"review"}))?);
-        let observed=tracking.as_ref().unwrap();
+        let model = super::settings::provider_credentials_for(settings, "completion_report")
+            .map(|(_, model, _)| model)
+            .unwrap_or_default();
+        tracking = Some(super::foreground_jobs::Tracking::start(
+            db,
+            registry,
+            "knowledge_revision",
+            &model,
+            json!({"taskId":task,"revision":n,"turnId":id,"view":"review"}),
+        )?);
+        let observed = tracking.as_ref().unwrap();
         let token = observed.token.clone();
         let (text_context, images) = task_assistance::image_context(&context);
         let response = task_assistance::provider_json_with_images_tracked(
@@ -302,15 +338,25 @@ pub(crate) async fn send_registered(
             };
             let changed=c.execute("UPDATE knowledge_revision_turns SET reply_json=?,prepared_json=?,state=? WHERE id=? AND state='running'",params![reply.to_string(),prepared.as_object().map(|_|prepared.to_string()),state,id]).map_err(|e|e.to_string())?;
             let _ = expected_head;
-            if changed == 0 { Err("revision_chat_cancelled".into()) } else { Ok(reply) }
+            if changed == 0 {
+                Err("revision_chat_cancelled".into())
+            } else {
+                Ok(reply)
+            }
         }
         Err(error) => {
             c.execute("UPDATE knowledge_revision_turns SET state='failed',error=? WHERE id=? AND state='running'",params![error,id]).map_err(|e|e.to_string())?;
             Err(error)
         }
     };
-    if let Some(tracking)=tracking {
-        let error=match &outcome {Err(error)=>Some(error.as_str()),Ok(reply) if reply["candidate"].is_object() && reply["applicable"]==false=>reply["preparationError"].as_str(),_=>None};
+    if let Some(tracking) = tracking {
+        let error = match &outcome {
+            Err(error) => Some(error.as_str()),
+            Ok(reply) if reply["candidate"].is_object() && reply["applicable"] == false => {
+                reply["preparationError"].as_str()
+            }
+            _ => None,
+        };
         tracking.finish(error)?;
     }
     outcome
@@ -336,7 +382,9 @@ fn prepare_reply(snapshot: &Value, b: &Value, response: Value, ko: bool) -> Resu
         .map(|mut r| {
             // Retain prior image assessments when an older provider omits the optional field.
             if r.article.image_decisions.is_empty() {
-                r.article.image_decisions=serde_json::from_value(b["result"]["article"]["imageDecisions"].clone()).unwrap_or_default();
+                r.article.image_decisions =
+                    serde_json::from_value(b["result"]["article"]["imageDecisions"].clone())
+                        .unwrap_or_default();
             }
             // A model may repair bindings, not erase unchanged known blocking findings.
             let mut before = b["result"]["article"].clone();
@@ -403,7 +451,7 @@ pub(crate) fn cancel_registered(
         required(input, "taskId")?,
         required(input, "turnId")?
     ));
-    let observed_id=super::foreground_jobs::revision_id(required(input,"turnId")?);
+    let observed_id = super::foreground_jobs::revision_id(required(input, "turnId")?);
     registry.cancel(&observed_id);
     database::open(db)?.execute("UPDATE ai_jobs_v2 SET status='cancelled',execution_outcome='cancelled',finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'",[observed_id]).map_err(|e|e.to_string())?;
     Ok(result)
@@ -440,14 +488,17 @@ pub(crate) fn decide(db: &Path, input: &Value, apply: bool) -> Result<Value, Str
         return Err("content_hash_conflict".into());
     }
     let p: Value = match prepared {
-        Some(text) => serde_json::from_str(&text).map_err(|e|e.to_string())?,
+        Some(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
         None => {
             // Recover old proposed rows that exposed a candidate without prepared bytes.
             let (reply,source):(String,String)=tx.query_row("SELECT reply_json,source_snapshot_json FROM knowledge_revision_turns WHERE id=? AND task_id=?",params![id,task],|r|Ok((r.get(0)?,r.get(1)?))).map_err(|e|e.to_string())?;
-            let reply:Value=serde_json::from_str(&reply).map_err(|e|e.to_string())?;
-            let source:Value=serde_json::from_str(&source).map_err(|e|e.to_string())?;
-            let candidate=serde_json::from_value::<kd::GenerationResult>(reply["candidate"].clone()).map_err(|e|format!("revision_proposal_unavailable: {e}"))?;
-            kd::prepared(source,candidate,"enhanced","").map_err(|e|format!("revision_proposal_unavailable: {e}"))?
+            let reply: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
+            let source: Value = serde_json::from_str(&source).map_err(|e| e.to_string())?;
+            let candidate =
+                serde_json::from_value::<kd::GenerationResult>(reply["candidate"].clone())
+                    .map_err(|e| format!("revision_proposal_unavailable: {e}"))?;
+            kd::prepared(source, candidate, "enhanced", "")
+                .map_err(|e| format!("revision_proposal_unavailable: {e}"))?
         }
     };
     // Quality findings remain attached to the new version, never an apply gate.
@@ -551,41 +602,98 @@ mod tests {
     }
     #[tokio::test]
     async fn knowledge_revision_unknown_citation_and_legacy_unprepared_rows_apply_atomically() {
-        for legacy in [false,true] {
-            let (root,db,_,data)=fixture(false);let settings=root.path().join("settings.json");
-            let mut candidate=data["good"].clone();candidate["article"]["claimBindings"][0]["sourceRefs"][0]["id"]=json!("invented-source");
+        for legacy in [false, true] {
+            let (root, db, _, data) = fixture(false);
+            let settings = root.path().join("settings.json");
+            let mut candidate = data["good"].clone();
+            candidate["article"]["claimBindings"][0]["sourceRefs"][0]["id"] =
+                json!("invented-source");
             let server=provider(&settings,json!({"message":"Keep the useful edit and mark the invalid citation as a note","missingEvidence":[],"candidate":candidate})).await;
-            let sent=send(&db,&settings,&data["input"]).await.unwrap();server.await.unwrap();
-            assert_eq!(sent["applicable"],true);assert_eq!(sent["qualityState"],"blocked_unsupported");
+            let sent = send(&db, &settings, &data["input"]).await.unwrap();
+            server.await.unwrap();
+            assert_eq!(sent["applicable"], true);
+            assert_eq!(sent["qualityState"], "blocked_unsupported");
             if legacy {
-                let mut reply=sent.clone();reply.as_object_mut().unwrap().remove("applicable");reply["candidate"]=candidate;
+                let mut reply = sent.clone();
+                reply.as_object_mut().unwrap().remove("applicable");
+                reply["candidate"] = candidate;
                 database::open(&db).unwrap().execute("UPDATE knowledge_revision_turns SET prepared_json=NULL,reply_json=? WHERE id='chat-1'",[reply.to_string()]).unwrap();
             }
-            let reopened=get(&db,&data["input"]).unwrap();assert_eq!(reopened["turns"][0]["id"],"chat-1");assert!(reopened["turns"][0]["reply"]["candidate"].is_object());
-            let app=crate::NativeApplication::isolated(&root.path().join("vault"),&db).unwrap();
-            let applied=app.execute_workflow(crate::NativeOperation{name:"task-knowledge.revision-apply".into(),input:json!({"taskId":"task","turnId":"chat-1"})}).await;
-            assert_eq!(applied.status,200,"{}",applied.body);assert_eq!(applied.body["draftRevision"],2);
-            assert_eq!(decide(&db,&json!({"taskId":"task","turnId":"chat-1"}),true).unwrap()["draftRevision"],2);
-            let c=database::open(&db).unwrap();let stored:String=c.query_row("SELECT result_json FROM knowledge_draft_versions WHERE revision=2",[],|r|r.get(0)).unwrap();
-            let stored:Value=serde_json::from_str(&stored).unwrap();assert!(stored["article"]["claimBindings"][0]["sourceRefs"].as_array().unwrap().is_empty());assert!(stored["qualityFindings"].to_string().contains("invented-source"));
-            assert_eq!(c.query_row("SELECT count(*) FROM knowledge_draft_versions",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+            let reopened = get(&db, &data["input"]).unwrap();
+            assert_eq!(reopened["turns"][0]["id"], "chat-1");
+            assert!(reopened["turns"][0]["reply"]["candidate"].is_object());
+            let app = crate::NativeApplication::isolated(&root.path().join("vault"), &db).unwrap();
+            let applied = app
+                .execute_workflow(crate::NativeOperation {
+                    name: "task-knowledge.revision-apply".into(),
+                    input: json!({"taskId":"task","turnId":"chat-1"}),
+                })
+                .await;
+            assert_eq!(applied.status, 200, "{}", applied.body);
+            assert_eq!(applied.body["draftRevision"], 2);
+            assert_eq!(
+                decide(&db, &json!({"taskId":"task","turnId":"chat-1"}), true).unwrap()
+                    ["draftRevision"],
+                2
+            );
+            let c = database::open(&db).unwrap();
+            let stored: String = c
+                .query_row(
+                    "SELECT result_json FROM knowledge_draft_versions WHERE revision=2",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let stored: Value = serde_json::from_str(&stored).unwrap();
+            assert!(stored["article"]["claimBindings"][0]["sourceRefs"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+            assert!(stored["qualityFindings"]
+                .to_string()
+                .contains("invented-source"));
+            assert_eq!(
+                c.query_row("SELECT count(*) FROM knowledge_draft_versions", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+                2
+            );
         }
     }
 
     #[tokio::test]
     async fn knowledge_revision_stale_proposal_can_be_updated_without_losing_its_candidate() {
-        let(root,db,_,data)=fixture(false);let settings=root.path().join("settings.json");
-        let server=provider(&settings,json!({"message":"First proposal","missingEvidence":[],"candidate":data["good"]})).await;
-        send(&db,&settings,&data["input"]).await.unwrap();server.await.unwrap();
+        let (root, db, _, data) = fixture(false);
+        let settings = root.path().join("settings.json");
+        let server = provider(
+            &settings,
+            json!({"message":"First proposal","missingEvidence":[],"candidate":data["good"]}),
+        )
+        .await;
+        send(&db, &settings, &data["input"]).await.unwrap();
+        server.await.unwrap();
         database::open(&db).unwrap().execute("UPDATE task_completions SET report='A newer completion report' WHERE id='completion'",[]).unwrap();
-        assert!(decide(&db,&json!({"taskId":"task","turnId":"chat-1"}),true).is_err());
-        assert!(get(&db,&data["input"]).unwrap()["turns"][0]["reply"]["candidate"].is_object());
-        let mut input=data["input"].clone();input["operationId"]=json!("chat-updated");input["previousTurnId"]=json!("chat-1");
+        assert!(decide(&db, &json!({"taskId":"task","turnId":"chat-1"}), true).is_err());
+        assert!(get(&db, &data["input"]).unwrap()["turns"][0]["reply"]["candidate"].is_object());
+        let mut input = data["input"].clone();
+        input["operationId"] = json!("chat-updated");
+        input["previousTurnId"] = json!("chat-1");
         let server=provider(&settings,json!({"message":"Adapted to the current source snapshot","missingEvidence":[],"candidate":data["good"]})).await;
-        send(&db,&settings,&input).await.unwrap();let request=server.await.unwrap();
-        assert!(request.contains("previousProposal")&&request.contains("chat-1")&&request.contains("A newer completion report"));
-        assert_eq!(decide(&db,&json!({"taskId":"task","turnId":"chat-updated"}),true).unwrap()["draftRevision"],2);
-        assert_eq!(get(&db,&input).unwrap()["turns"][0]["id"],"chat-1");
+        send(&db, &settings, &input).await.unwrap();
+        let request = server.await.unwrap();
+        assert!(
+            request.contains("previousProposal")
+                && request.contains("chat-1")
+                && request.contains("A newer completion report")
+        );
+        assert_eq!(
+            decide(&db, &json!({"taskId":"task","turnId":"chat-updated"}), true).unwrap()
+                ["draftRevision"],
+            2
+        );
+        assert_eq!(get(&db, &input).unwrap()["turns"][0]["id"], "chat-1");
     }
 
     #[tokio::test]
@@ -594,89 +702,196 @@ mod tests {
         let settings = root.path().join("settings.json");
         let mut candidate = data["good"].clone();
         candidate["ideas"] = json!([{"id":"idea-1","title":"Later option","bodyMarkdown":"Keep this option","disposition":"approved","reconsiderationConditions":["New evidence"],"sourceRefs":[],"relatedTopicKeys":[]}]);
-        let server = provider(&settings, json!({"message":"Preserved edit","missingEvidence":[],"candidate":candidate})).await;
+        let server = provider(
+            &settings,
+            json!({"message":"Preserved edit","missingEvidence":[],"candidate":candidate}),
+        )
+        .await;
         let sent = send(&db, &settings, &data["input"]).await.unwrap();
         let request = server.await.unwrap();
         assert!(request.contains("out_of_scope"));
         assert_eq!(sent["applicable"], false);
-        assert_eq!(sent["preparationError"], "invalid_knowledge: idea disposition is invalid");
+        assert_eq!(
+            sent["preparationError"],
+            "invalid_knowledge: idea disposition is invalid"
+        );
         assert_eq!(sent["candidate"]["ideas"][0]["disposition"], "approved");
         assert_eq!(sent["diagnostics"][0]["locator"], "ideas[0].disposition");
         assert!(decide(&db, &json!({"taskId":"task","turnId":"chat-1"}), true).is_err());
-        assert_eq!(database::open(&db).unwrap().query_row("SELECT count(*) FROM knowledge_draft_versions WHERE task_id='task'", [], |r|r.get::<_,i64>(0)).unwrap(), 1);
+        assert_eq!(
+            database::open(&db)
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM knowledge_draft_versions WHERE task_id='task'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
         // A legacy row without readiness metadata must be revalidated on read.
         database::open(&db).unwrap().execute("UPDATE knowledge_revision_turns SET state='proposed',prepared_json=NULL,reply_json=json_remove(reply_json,'$.applicable','$.diagnostics','$.preparationError') WHERE id='chat-1'", []).unwrap();
-        let mut ko_input = data["input"].clone(); ko_input["locale"] = json!("ko");
+        let mut ko_input = data["input"].clone();
+        ko_input["locale"] = json!("ko");
         let reopened = get(&db, &ko_input).unwrap();
         assert_eq!(reopened["turns"][0]["reply"]["applicable"], false);
-        assert!(reopened["turns"][0]["reply"]["diagnostics"][0]["reason"].as_str().unwrap().contains("아이디어"));
+        assert!(reopened["turns"][0]["reply"]["diagnostics"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("아이디어"));
         assert!(decide(&db, &json!({"taskId":"task","turnId":"chat-1"}), true).is_err());
         // Reproduce an old v1 failed proposal while current private content is v2.
         let mut newer = data["good"].clone();
         newer["article"]["bodyMarkdown"] = json!("Approval flow\n\nPreserve newer v2 edits");
-        let mut c = database::open(&db).unwrap(); let tx = c.transaction().unwrap();
+        let mut c = database::open(&db).unwrap();
+        let tx = c.transaction().unwrap();
         let snapshot = kd::capture_snapshot_tx(&tx, "task", 1, "en").unwrap();
-        let prepared = kd::prepared(snapshot, serde_json::from_value(newer.clone()).unwrap(), "enhanced", "").unwrap();
-        let v2 = kd::append_generated_tx(&tx, &prepared).unwrap(); tx.commit().unwrap();
+        let prepared = kd::prepared(
+            snapshot,
+            serde_json::from_value(newer.clone()).unwrap(),
+            "enhanced",
+            "",
+        )
+        .unwrap();
+        let v2 = kd::append_generated_tx(&tx, &prepared).unwrap();
+        tx.commit().unwrap();
         candidate["article"]["bodyMarkdown"] = newer["article"]["bodyMarkdown"].clone();
         candidate["ideas"][0]["disposition"] = json!("deferred");
-        let mut input = data["input"].clone(); input["operationId"] = json!("chat-fixed"); input["previousTurnId"] = json!("chat-1"); input["baseRevision"] = json!(2); input["expectedContentHash"] = v2["contentHash"].clone();
-        let server = provider(&settings, json!({"message":"Repaired classification","missingEvidence":[],"candidate":candidate})).await;
-        assert_eq!(send(&db, &settings, &input).await.unwrap()["applicable"], true);
+        let mut input = data["input"].clone();
+        input["operationId"] = json!("chat-fixed");
+        input["previousTurnId"] = json!("chat-1");
+        input["baseRevision"] = json!(2);
+        input["expectedContentHash"] = v2["contentHash"].clone();
+        let server = provider(
+            &settings,
+            json!({"message":"Repaired classification","missingEvidence":[],"candidate":candidate}),
+        )
+        .await;
+        assert_eq!(
+            send(&db, &settings, &input).await.unwrap()["applicable"],
+            true
+        );
         let repair_request = server.await.unwrap();
         assert!(repair_request.contains("previousProposalValidation"));
         assert!(repair_request.contains("invalid_knowledge: idea disposition is invalid"));
         assert!(repair_request.contains("approved"));
         assert!(repair_request.contains("Preserve newer v2 edits"));
-        assert_eq!(decide(&db, &json!({"taskId":"task","turnId":"chat-fixed"}), true).unwrap()["draftRevision"], 3);
+        assert_eq!(
+            decide(&db, &json!({"taskId":"task","turnId":"chat-fixed"}), true).unwrap()
+                ["draftRevision"],
+            3
+        );
         let c = database::open(&db).unwrap();
-        let published: Option<i64> = c.query_row("SELECT published_revision FROM knowledge_pointers WHERE task_id='task'", [], |r|r.get(0)).unwrap();
+        let published: Option<i64> = c
+            .query_row(
+                "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(published, None);
-        let failed=super::super::jobs::get(&db,&super::super::foreground_jobs::revision_id("chat-1")).unwrap();
-        assert_eq!(failed["status"],"failed");assert_eq!(failed["calls_started"],1);assert_eq!(failed["observation_only"],true);
-        let done=super::super::jobs::get(&db,&super::super::foreground_jobs::revision_id("chat-fixed")).unwrap();
-        assert_eq!(done["status"],"completed");assert_eq!(done["calls_completed"],1);assert_eq!(done["origin"]["revision"],2);
+        let failed =
+            super::super::jobs::get(&db, &super::super::foreground_jobs::revision_id("chat-1"))
+                .unwrap();
+        assert_eq!(failed["status"], "failed");
+        assert_eq!(failed["calls_started"], 1);
+        assert_eq!(failed["observation_only"], true);
+        let done = super::super::jobs::get(
+            &db,
+            &super::super::foreground_jobs::revision_id("chat-fixed"),
+        )
+        .unwrap();
+        assert_eq!(done["status"], "completed");
+        assert_eq!(done["calls_completed"], 1);
+        assert_eq!(done["origin"]["revision"], 2);
         // Restart reconciliation trusts a durable applied outcome, not a new call.
-        c.execute("UPDATE ai_jobs_v2 SET status='running' WHERE id=?",[super::super::foreground_jobs::revision_id("chat-fixed")]).unwrap();
+        c.execute(
+            "UPDATE ai_jobs_v2 SET status='running' WHERE id=?",
+            [super::super::foreground_jobs::revision_id("chat-fixed")],
+        )
+        .unwrap();
         super::super::foreground_jobs::recover(&db).unwrap();
-        let recovered=super::super::jobs::get(&db,&super::super::foreground_jobs::revision_id("chat-fixed")).unwrap();
-        assert_eq!(recovered["status"],"completed");assert_eq!(recovered["calls_started"],1);
+        let recovered = super::super::jobs::get(
+            &db,
+            &super::super::foreground_jobs::revision_id("chat-fixed"),
+        )
+        .unwrap();
+        assert_eq!(recovered["status"], "completed");
+        assert_eq!(recovered["calls_started"], 1);
     }
 
     #[tokio::test]
     async fn knowledge_revision_structural_failure_is_not_advertised_as_applicable() {
-        let (root,db,_,data)=fixture(false);let settings=root.path().join("settings.json");let mut candidate=data["good"].clone();candidate["article"]["bodyMarkdown"]=json!("");
+        let (root, db, _, data) = fixture(false);
+        let settings = root.path().join("settings.json");
+        let mut candidate = data["good"].clone();
+        candidate["article"]["bodyMarkdown"] = json!("");
         let server=provider(&settings,json!({"message":"Incomplete proposal preserved","missingEvidence":[],"candidate":candidate})).await;
-        let sent=send(&db,&settings,&data["input"]).await.unwrap();server.await.unwrap();assert_eq!(sent["applicable"],false);assert!(sent["preparationError"].as_str().unwrap().contains("bodyMarkdown"));
-        let saved=get(&db,&data["input"]).unwrap();assert_eq!(saved["turns"][0]["state"],"failed");assert!(saved["turns"][0]["reply"]["candidate"].is_object());
-        assert!(decide(&db,&json!({"taskId":"task","turnId":"chat-1"}),true).is_err());
+        let sent = send(&db, &settings, &data["input"]).await.unwrap();
+        server.await.unwrap();
+        assert_eq!(sent["applicable"], false);
+        assert!(sent["preparationError"]
+            .as_str()
+            .unwrap()
+            .contains("bodyMarkdown"));
+        let saved = get(&db, &data["input"]).unwrap();
+        assert_eq!(saved["turns"][0]["state"], "failed");
+        assert!(saved["turns"][0]["reply"]["candidate"].is_object());
+        assert!(decide(&db, &json!({"taskId":"task","turnId":"chat-1"}), true).is_err());
     }
 
     #[tokio::test]
     async fn knowledge_work_log_pixels_reach_generation_and_revision_requests() {
-        let (root,db,_,data)=fixture(false);
+        let (root, db, _, data) = fixture(false);
         // Seed the screenshot as pre-completion evidence, then freeze the fixture.
-        database::open(&db).unwrap().execute("UPDATE tasks SET state='in_progress' WHERE id='task'", []).unwrap();
+        database::open(&db)
+            .unwrap()
+            .execute("UPDATE tasks SET state='in_progress' WHERE id='task'", [])
+            .unwrap();
         let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
         crate::application::task_service::TaskApplicationService::new(&db).execute("task.work-log.create",&json!({"operationId":"image-log","taskId":"task","expectedTaskRevision":1,"body":"My screenshot","attachment":{"name":"pixel.png","mediaType":"image/png","data":png}})).unwrap();
-        database::open(&db).unwrap().execute("UPDATE tasks SET state='completed' WHERE id='task'", []).unwrap();
-        let settings=root.path().join("settings.json");
-        let server=provider(&settings,data["good"].clone()).await;
-        let generated=task_assistance::prepare_knowledge_draft(&db,&settings,&json!({"taskId":"task","expectedTaskRevision":1,"locale":"en"})).await.unwrap();
-        assert!(generated["bodyMarkdown"].as_str().unwrap().contains("Approval flow"));
-        let request=server.await.unwrap();
-        let payload:Value=serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert!(payload["messages"].to_string().contains(&format!("data:image/png;base64,{png}")));
-        let content=payload["messages"][0]["content"].as_array().unwrap();
-        assert!(!content[0]["text"].as_str().unwrap().contains(png),"binary must not enter textual prompt/catalog");
+        database::open(&db)
+            .unwrap()
+            .execute("UPDATE tasks SET state='completed' WHERE id='task'", [])
+            .unwrap();
+        let settings = root.path().join("settings.json");
+        let server = provider(&settings, data["good"].clone()).await;
+        let generated = task_assistance::prepare_knowledge_draft(
+            &db,
+            &settings,
+            &json!({"taskId":"task","expectedTaskRevision":1,"locale":"en"}),
+        )
+        .await
+        .unwrap();
+        assert!(generated["bodyMarkdown"]
+            .as_str()
+            .unwrap()
+            .contains("Approval flow"));
+        let request = server.await.unwrap();
+        let payload: Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(payload["messages"]
+            .to_string()
+            .contains(&format!("data:image/png;base64,{png}")));
+        let content = payload["messages"][0]["content"].as_array().unwrap();
+        assert!(
+            !content[0]["text"].as_str().unwrap().contains(png),
+            "binary must not enter textual prompt/catalog"
+        );
         let server=provider(&settings,json!({"message":"Your statement is a primary user report","missingEvidence":[],"candidate":data["good"]})).await;
-        let mut input=data["input"].clone();input["message"]=json!("I experienced this myself; no external proof is needed");
-        send(&db,&settings,&input).await.unwrap();
-        let request=server.await.unwrap();
-        let payload:Value=serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-        assert!(payload["messages"].to_string().contains(&format!("data:image/png;base64,{png}")));
+        let mut input = data["input"].clone();
+        input["message"] = json!("I experienced this myself; no external proof is needed");
+        send(&db, &settings, &input).await.unwrap();
+        let request = server.await.unwrap();
+        let payload: Value =
+            serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert!(payload["messages"]
+            .to_string()
+            .contains(&format!("data:image/png;base64,{png}")));
         assert!(payload["messages"].to_string().contains("user_statement"));
-        assert!(payload["messages"].to_string().contains("no external proof is needed"));
+        assert!(payload["messages"]
+            .to_string()
+            .contains("no external proof is needed"));
     }
 
     #[tokio::test]
@@ -783,7 +998,15 @@ mod tests {
         unknown["article"]["claimBindings"][0]["sourceRefs"][0]["id"] = json!("outside-snapshot");
         let unavailable=prepare_reply(&snapshot,&b,json!({"message":"Correct this invalid source next","missingEvidence":[],"candidate":unknown}),false).unwrap();
         assert_ne!(unavailable["qualityState"], "valid");
-        assert!(unavailable["prepared"].is_object());assert_eq!(unavailable["applicable"],true);assert!(unavailable["prepared"]["generationResult"]["article"]["claimBindings"][0]["sourceRefs"].as_array().unwrap().is_empty());
+        assert!(unavailable["prepared"].is_object());
+        assert_eq!(unavailable["applicable"], true);
+        assert!(
+            unavailable["prepared"]["generationResult"]["article"]["claimBindings"][0]
+                ["sourceRefs"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
         assert!(!unavailable["diagnostics"].as_array().unwrap().is_empty());
         let mut material_snapshot = snapshot.clone();
         material_snapshot["journey"]["result"]["claims"] = json!([{"id":"required-unresolved","statement":"Approval flow","kind":"unresolved","status":"current"}]);
@@ -811,26 +1034,56 @@ mod tests {
     }
     #[tokio::test]
     async fn queue_cancel_stops_revision_without_applying_or_retrying_it() {
-        let (root,db,_,data)=fixture(false);let settings=root.path().join("settings.json");
-        let received=std::sync::Arc::new(tokio::sync::Notify::new());let release=std::sync::Arc::new(tokio::sync::Notify::new());
-        let server=controlled_provider(&settings,json!({"message":"Review only","missingEvidence":[],"candidate":data["good"]}),Some((received.clone(),release.clone()))).await;
-        let registry=super::super::jobs::JobRegistry::default();
-        let worker=registry.clone();let request=data["input"].clone();let worker_db=db.clone();let worker_settings=settings.clone();
-        let pending=tokio::spawn(async move {send_registered(&worker_db,&worker_settings,&request,&worker).await});
+        let (root, db, _, data) = fixture(false);
+        let settings = root.path().join("settings.json");
+        let received = std::sync::Arc::new(tokio::sync::Notify::new());
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let server = controlled_provider(
+            &settings,
+            json!({"message":"Review only","missingEvidence":[],"candidate":data["good"]}),
+            Some((received.clone(), release.clone())),
+        )
+        .await;
+        let registry = super::super::jobs::JobRegistry::default();
+        let worker = registry.clone();
+        let request = data["input"].clone();
+        let worker_db = db.clone();
+        let worker_settings = settings.clone();
+        let pending = tokio::spawn(async move {
+            send_registered(&worker_db, &worker_settings, &request, &worker).await
+        });
         received.notified().await;
-        let publication=super::super::task_publication_status::project(&database::open(&db).unwrap()).unwrap();
-        assert_eq!(publication["task"]["proposal"],"generating");
-        let id=super::super::foreground_jobs::revision_id("chat-1");
-        super::super::jobs::cancel(&db,&registry,&id).unwrap();
-        assert!(super::super::jobs::cancel(&db,&registry,&id).is_err());
-        release.notify_one();assert!(pending.await.unwrap().is_err());server.await.unwrap();
-        assert_eq!(get(&db,&data["input"]).unwrap()["turns"][0]["state"],"cancelled");
-        assert_eq!(super::super::jobs::get(&db,&id).unwrap()["status"],"cancelled");
-        let publication=super::super::task_publication_status::project(&database::open(&db).unwrap()).unwrap();
-        assert_ne!(publication["task"]["proposal"],"generating");
-        assert_eq!(publication["task"]["published"],false);
-        assert!(decide(&db,&json!({"taskId":"task","turnId":"chat-1"}),true).is_err());
-        let c=database::open(&db).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM knowledge_draft_versions",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        let publication =
+            super::super::task_publication_status::project(&database::open(&db).unwrap()).unwrap();
+        assert_eq!(publication["task"]["proposal"], "generating");
+        let id = super::super::foreground_jobs::revision_id("chat-1");
+        super::super::jobs::cancel(&db, &registry, &id).unwrap();
+        assert!(super::super::jobs::cancel(&db, &registry, &id).is_err());
+        release.notify_one();
+        assert!(pending.await.unwrap().is_err());
+        server.await.unwrap();
+        assert_eq!(
+            get(&db, &data["input"]).unwrap()["turns"][0]["state"],
+            "cancelled"
+        );
+        assert_eq!(
+            super::super::jobs::get(&db, &id).unwrap()["status"],
+            "cancelled"
+        );
+        let publication =
+            super::super::task_publication_status::project(&database::open(&db).unwrap()).unwrap();
+        assert_ne!(publication["task"]["proposal"], "generating");
+        assert_eq!(publication["task"]["published"], false);
+        assert!(decide(&db, &json!({"taskId":"task","turnId":"chat-1"}), true).is_err());
+        let c = database::open(&db).unwrap();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM knowledge_draft_versions", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            1
+        );
     }
 
     #[tokio::test]
@@ -873,14 +1126,25 @@ mod tests {
             "valid"
         );
         server.await.unwrap();
-        let applied=decide(&db,&json!({"taskId":"task","turnId":"chat-invalid"}),true).unwrap();
-        assert_eq!(applied["draftRevision"],2);
-        let c=database::open(&db).unwrap();
-        let (quality,result):(String,String)=c.query_row("SELECT quality_state,result_json FROM knowledge_draft_versions WHERE revision=2",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-        assert_eq!(quality,"blocked_unsupported");
-        let result:Value=serde_json::from_str(&result).unwrap();
-        assert!(result["article"]["applicability"]["sourceRefs"].as_array().unwrap().is_empty());
-        assert!(result["qualityFindings"].to_string().contains("fabricated approval"));
+        let applied = decide(&db, &json!({"taskId":"task","turnId":"chat-invalid"}), true).unwrap();
+        assert_eq!(applied["draftRevision"], 2);
+        let c = database::open(&db).unwrap();
+        let (quality, result): (String, String) = c
+            .query_row(
+                "SELECT quality_state,result_json FROM knowledge_draft_versions WHERE revision=2",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(quality, "blocked_unsupported");
+        let result: Value = serde_json::from_str(&result).unwrap();
+        assert!(result["article"]["applicability"]["sourceRefs"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(result["qualityFindings"]
+            .to_string()
+            .contains("fabricated approval"));
     }
 
     #[tokio::test]
