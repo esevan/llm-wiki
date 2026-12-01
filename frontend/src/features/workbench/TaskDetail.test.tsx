@@ -1095,22 +1095,44 @@ it("keeps refresh through the runnable Queue gap before its next Run appears",as
  }finally{view.unmount();vi.useRealTimers();}
 });
 
-it("offers reviewed stop-and-complete from the normal Task completion button",async()=>{
- Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
- Object.defineProperty(HTMLDialogElement.prototype,'close',{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
- completion.preview.mockResolvedValue({taskId:task.id,taskRevision:2,taskState:"in_progress",reviewHash:"review",runs:[{id:"run",instruction:"Finish draft",status:"running"}],queued:[],responses:[]});
- window.llmWikiApplication={request:vi.fn(async request=>request.path.endsWith("/completions")?{...response({detail:"active_task_execution"}),ok:false,status:409}:response(task)) as never};
- await act(async()=>{render(<TaskDetail taskId={task.id} onClose={vi.fn()} onChanged={vi.fn()}/>);});
- const reviewTab=document.querySelector<HTMLButtonElement>('[data-control="task-detail-tab-review"]');
- expect(reviewTab).toBeInTheDocument();
- await act(async()=>{fireEvent.click(reviewTab!);});
- const evidence=document.querySelector<HTMLTextAreaElement>('[data-control="task-completion-evidence"]')!;
- expect(evidence).toHaveAccessibleName("Completion evidence");
- fireEvent.change(evidence,{target:{value:"Report saved"}});
- await act(async()=>{fireEvent.click(document.querySelector<HTMLButtonElement>('[data-control="task-completion-complete"]')!);});
- expect(completion.preview).toHaveBeenCalledWith(task.id);
- const dialog=document.querySelector<HTMLDialogElement>('.task-stop-complete-dialog')!;
- expect(dialog.open).toBe(true);
- expect(dialog.querySelector("h2")).toHaveTextContent("Stop executions and complete?");
- expect(dialog).toHaveTextContent("Finish draft");expect(completion.control).not.toHaveBeenCalled();
+it("offers reviewed stop-and-complete from the normal Task completion button", async () => {
+  const prototype = HTMLDialogElement.prototype;
+  const originals = new Map(["showModal", "close"].map(name =>
+    [name, Object.getOwnPropertyDescriptor(prototype, name)]));
+  for (const [name, open] of [["showModal", true], ["close", false]] as const) {
+    Object.defineProperty(prototype, name, {
+      configurable: true,
+      value(this: HTMLDialogElement) { this.open = open; },
+    });
+  }
+  completion.preview.mockResolvedValue({
+    taskId: task.id, taskRevision: 2, taskState: "in_progress", reviewHash: "review",
+    runs: [{ id: "run", instruction: "Finish draft", status: "running" }], queued: [], responses: [],
+  });
+  window.llmWikiApplication = { request: vi.fn(async request =>
+    request.path.endsWith("/completions")
+      ? { ...response({ detail: "active_task_execution" }), ok: false, status: 409 }
+      : response(task)) as never };
+  const view = render(<TaskDetail taskId={task.id} onClose={vi.fn()} onChanged={vi.fn()} />);
+  try {
+    fireEvent.click(await screen.findByRole("tab", { name: "Review" }));
+    const evidence = screen.getByRole("textbox", { name: "Completion evidence" });
+    fireEvent.change(evidence, { target: { value: "Report saved" } });
+    const complete = screen.getByRole("button", { name: "Complete Task" });
+    expect(complete).toBeEnabled();
+    fireEvent.click(complete);
+
+    const dialog = await screen.findByRole("dialog", { name: "Stop executions and complete?" });
+    expect(dialog).toHaveProperty("open", true);
+    expect(await screen.findByText("Finish draft")).toBeVisible();
+    expect(dialog).toHaveTextContent("Finish draft");
+    expect(completion.preview).toHaveBeenCalledWith(task.id);
+    expect(completion.control).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(prototype, name, descriptor);
+      else Reflect.deleteProperty(prototype, name);
+    }
+  }
 });

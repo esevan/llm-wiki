@@ -41,7 +41,7 @@ fn owned(c: &Connection, task: &str, session: &str) -> Result<(), String> {
 }
 fn eligible(c: &Connection, task: &str, session: &str) -> Result<(), String> {
     owned(c, task, session)?;
-    super::task_completion::ensure_execution_allowed(c,task)?;
+    super::task_completion::ensure_execution_allowed(c, task)?;
     super::task_service::ensure_task_mutable(c, task)?;
     let held: bool = c
         .query_row(
@@ -104,8 +104,13 @@ impl TaskExecutionApplicationService {
         let c = database::open(&self.db_path)?;
         self.queue_snapshot_on(&c, task, session)
     }
-    pub(crate) fn queue_snapshot_on(&self, c: &Connection, task: &str, session: &str) -> Result<Value, String> {
-        owned(&c, task, session)?;
+    pub(crate) fn queue_snapshot_on(
+        &self,
+        c: &Connection,
+        task: &str,
+        session: &str,
+    ) -> Result<Value, String> {
+        owned(c, task, session)?;
         let controller=c.query_row("SELECT mode,reason,revision,stop_run_id FROM task_session_queue_control WHERE session_id=?",[session],|r|Ok(json!({"mode":r.get::<_,String>(0)?,"reason":r.get::<_,String>(1)?,"revision":r.get::<_,i64>(2)?,"stopRunId":r.get::<_,Option<String>>(3)?}))).optional().map_err(err)?.unwrap_or(json!({"mode":"active","reason":"","revision":0}));
         let mut stmt=c.prepare("SELECT id,instruction,attachment_json,settings_json,position,revision,state,run_id FROM task_session_queue_items WHERE session_id=? AND state='pending' ORDER BY position,id").map_err(err)?;
         let items=stmt.query_map([session],|r|{let a:Option<String>=r.get(2)?;let s:String=r.get(3)?;Ok(json!({"id":r.get::<_,String>(0)?,"instruction":r.get::<_,String>(1)?,"attachment":a.and_then(|v|serde_json::from_str::<Value>(&v).ok()).map(|mut v|{v.as_object_mut().map(|m|m.remove("data"));v}),"settings":serde_json::from_str::<Value>(&s).unwrap_or(Value::Null),"position":r.get::<_,i64>(4)?,"revision":r.get::<_,i64>(5)?,"state":r.get::<_,String>(6)?,"runId":r.get::<_,Option<String>>(7)?}))}).map_err(err)?.collect::<Result<Vec<_>,_>>().map_err(err)?;

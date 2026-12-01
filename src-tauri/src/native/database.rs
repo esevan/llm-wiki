@@ -26,18 +26,22 @@ fn is_transient_lock(error: &SqliteError) -> bool {
 ///
 /// Retrying is deliberately limited to `BEGIN IMMEDIATE`: no caller-provided operation has run
 /// yet, so a retry cannot replay an external effect or a partially committed database mutation.
-pub(crate) fn immediate_transaction(connection: &mut Connection) -> Result<Transaction<'_>, String> {
-    for attempt in 0..IMMEDIATE_TRANSACTION_ATTEMPTS {
+pub(crate) fn immediate_transaction(
+    connection: &mut Connection,
+) -> Result<Transaction<'_>, String> {
+    let attempts = IMMEDIATE_TRANSACTION_RETRY_DELAYS
+        .into_iter()
+        .map(Some)
+        .chain(std::iter::once(None));
+    for delay in attempts {
         // `new_unchecked` accepts the shared reference needed for retrying this acquisition;
         // this helper still requires a mutable connection, and all callers use a fresh one.
         match Transaction::new_unchecked(connection, TransactionBehavior::Immediate) {
             Ok(transaction) => return Ok(transaction),
-            Err(error)
-                if is_transient_lock(&error) && attempt + 1 < IMMEDIATE_TRANSACTION_ATTEMPTS =>
-            {
-                std::thread::sleep(IMMEDIATE_TRANSACTION_RETRY_DELAYS[attempt]);
-            }
-            Err(error) => return Err(error.to_string()),
+            Err(error) => match delay {
+                Some(delay) if is_transient_lock(&error) => std::thread::sleep(delay),
+                _ => return Err(error.to_string()),
+            },
         }
     }
     unreachable!("the final transaction attempt always returns")
@@ -137,8 +141,13 @@ fn file_hash(path: &Path) -> Result<String, String> {
 }
 
 fn sync_file_and_parent(path: &Path) -> Result<(), String> {
-    OpenOptions::new()
-        .read(true)
+    let mut options = OpenOptions::new();
+    options.read(true);
+    // Windows FlushFileBuffers requires a handle with GENERIC_WRITE. These
+    // app-owned migration files must be flushed before treating them as durable.
+    #[cfg(windows)]
+    options.write(true);
+    options
         .open(path)
         .and_then(|file| file.sync_all())
         .map_err(|error| error.to_string())?;
@@ -276,6 +285,18 @@ pub fn restore_verified_backup(path: &Path, manifest_path: &Path) -> Result<Path
     let backup = verify_backup_manifest(manifest_path)?;
     let temporary = sidecar(path, "restore.tmp");
     fs::copy(backup.database, &temporary).map_err(|error| error.to_string())?;
+    // Windows copies the source's read-only attribute. A protected recovery
+    // artifact stays protected; only the app-owned restore copy must be writable.
+    #[cfg(windows)]
+    {
+        let mut permissions = fs::metadata(&temporary)
+            .map_err(|error| error.to_string())?
+            .permissions();
+        if permissions.readonly() {
+            permissions.set_readonly(false);
+            fs::set_permissions(&temporary, permissions).map_err(|error| error.to_string())?;
+        }
+    }
     sync_file_and_parent(&temporary)?;
     integrity_check(&temporary)?;
     let recovery = sidecar(path, &format!("failed-{}.sqlite3", timestamp()));
@@ -379,6 +400,13 @@ mod tests {
     fn verified_backup_captures_committed_wal_and_detects_tampering() {
         let root = tempfile::tempdir().unwrap();
         let path = wal_database(root.path());
+        let writer = open(&path).unwrap();
+        writer
+            .execute_batch("PRAGMA wal_autocheckpoint=0; UPDATE records SET value='committed WAL' WHERE id='one';")
+            .unwrap();
+        let wal = path.with_file_name("state.db-wal");
+        // Keep the connection open so this committed WAL is not checkpointed on close.
+        assert!(fs::metadata(wal).unwrap().len() > 32);
         let backup = create_verified_backup(&path, 7).unwrap();
         assert_eq!(
             verify_backup_manifest(&backup.manifest).unwrap().hash,
@@ -400,7 +428,7 @@ mod tests {
                     0
                 ))
                 .unwrap(),
-            "before"
+            "committed WAL"
         );
         OpenOptions::new()
             .append(true)
@@ -418,11 +446,25 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let path = wal_database(root.path());
         let backup = create_verified_backup(&path, 7).unwrap();
+        #[cfg(windows)]
+        {
+            let mut permissions = fs::metadata(&backup.database).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&backup.database, permissions).unwrap();
+        }
         Connection::open(&path)
             .unwrap()
             .execute("UPDATE records SET value='after' WHERE id='one'", [])
             .unwrap();
         let recovery = restore_verified_backup(&path, &backup.manifest).unwrap();
+        #[cfg(windows)]
+        {
+            let mut permissions = fs::metadata(&backup.database).unwrap().permissions();
+            assert!(permissions.readonly());
+            assert!(!fs::metadata(&path).unwrap().permissions().readonly());
+            permissions.set_readonly(false);
+            fs::set_permissions(&backup.database, permissions).unwrap();
+        }
         assert!(recovery.exists());
         assert_eq!(
             Connection::open(&path)
@@ -550,7 +592,9 @@ mod tests {
             Connection::open(path)
                 .unwrap()
                 .query_row("SELECT value FROM records WHERE id='one'", [], |row| row
-                    .get::<_, String>(0))
+                    .get::<_, String>(
+                    0
+                ))
                 .unwrap(),
             "after"
         );
@@ -564,7 +608,9 @@ mod tests {
         let mut deferred = open(&path).unwrap();
         let deferred_tx = deferred.transaction().unwrap();
         let _: String = deferred_tx
-            .query_row("SELECT value FROM records WHERE id='one'", [], |row| row.get(0))
+            .query_row("SELECT value FROM records WHERE id='one'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         open(&path)
             .unwrap()
@@ -579,7 +625,9 @@ mod tests {
         let mut immediate = open(&path).unwrap();
         let immediate_tx = immediate_transaction(&mut immediate).unwrap();
         let _: String = immediate_tx
-            .query_row("SELECT value FROM records WHERE id='one'", [], |row| row.get(0))
+            .query_row("SELECT value FROM records WHERE id='one'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         let competing = {
             let connection = open(&path).unwrap();
@@ -598,7 +646,9 @@ mod tests {
             open(&path)
                 .unwrap()
                 .query_row("SELECT value FROM records WHERE id='one'", [], |row| row
-                    .get::<_, String>(0))
+                    .get::<_, String>(
+                    0
+                ))
                 .unwrap(),
             "immediate"
         );

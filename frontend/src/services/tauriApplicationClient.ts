@@ -56,6 +56,20 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   const withIds = (name: string, ids: Record<string, string>): NativeOperation => ({ name, input: { ...body, ...ids } });
   let ids: string[] | undefined;
 
+  if (method === 'POST') {
+    const reports: Record<string, string> = {
+      '/reports/task-candidates': 'report.taskCandidates',
+      '/reports/generate': 'report.generate',
+      '/reports/list': 'report.list',
+      '/reports/status': 'report.status',
+      '/reports/retry-save': 'report.retrySave',
+      '/reports/cancel': 'report.cancel',
+      '/reports/cleanup-preview': 'report.cleanupPreview',
+      '/reports/apply-edit': 'report.applyEdit',
+      '/reports/save-copy': 'report.saveCopy',
+    };
+    if (Object.hasOwn(reports, path)) return { name: reports[path], input: body };
+  }
   const task = taskOperation(method, `${path}${url.search}`, body, locale);
   if (task) return task;
 
