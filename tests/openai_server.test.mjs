@@ -128,3 +128,26 @@ test("multimodal Knowledge fixture parses the JSON context before image labels",
   assert.equal(result.article.title,"Diagram guide");
   assert.equal(result.article.claimBindings[0].sourceRefs[0].quote,source.content.body);
 });
+
+test("report fixture emits distinct English and Korean claims and verifier rejects unsupported claims", async (context) => {
+  const { child, port } = await startFakeProvider();
+  context.after(() => child.kill("SIGTERM"));
+  const call = async (system, input) => {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "deterministic-report", messages: [
+        { role: "system", content: system }, { role: "user", content: JSON.stringify(input) },
+      ] }),
+    });
+    assert.equal(response.status, 200);
+    return JSON.parse((await response.json()).choices[0].message.content);
+  };
+  const sources = [{ id: "s1", taskId: "t1", text: "We verified 12 migrations in the acceptance fixture." }];
+  const blocks = [{ id: "b1", taskId: "t1", type: "task" }, { id: "summary", type: "extra" }, { id: "toc", type: "toc" }];
+  for (const [locale, expected] of [["en", "Verified 12 migrations."], ["ko", "마이그레이션 12건을 검증했습니다."]]) {
+    const draft = await call('Return JSON {"sections":[{"blockId":"id","claims":[] }]}', { sources, blocks, locale });
+    assert.equal(draft.sections[0].claims[0].text, expected);
+    assert.deepEqual(draft.sections[1].claimIds, ["accepted-b1", "rejected-b1"]);
+    assert.deepEqual(await call("Independently verify; return confirmedClaimIds", { claims: draft.sections[0].claims }), { confirmedClaimIds: ["accepted-b1"] });
+  }
+});

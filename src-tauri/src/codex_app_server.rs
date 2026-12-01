@@ -101,11 +101,15 @@ struct Connection {
 }
 
 impl CodexAppServer {
+    #[cfg(test)]
     fn from_optional_executable(executable: Option<PathBuf>) -> Self {
         Self::from_optional_executable_and_home(executable, None)
     }
 
-    fn from_optional_executable_and_home(executable: Option<PathBuf>, codex_home: Option<PathBuf>) -> Self {
+    fn from_optional_executable_and_home(
+        executable: Option<PathBuf>,
+        codex_home: Option<PathBuf>,
+    ) -> Self {
         let (events, event_receiver) = mpsc::channel(EVENT_CAPACITY);
         Self {
             inner: Arc::new(Inner {
@@ -166,7 +170,8 @@ impl CodexAppServer {
         if let Some(home) = &self.inner.codex_home {
             command.env("CODEX_HOME", home);
         }
-        let mut child = command.spawn()
+        let mut child = command
+            .spawn()
             .map_err(|error| classify_spawn_error(&executable, error))?;
         let stdin = child
             .stdin
@@ -379,17 +384,13 @@ impl CodexAppServer {
     ) -> Result<RoutedResponse, String> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
-        self.inner
-            .pending
-            .lock()
-            .await
-            .insert(
-                (generation, id),
-                PendingRequest {
-                    response: sender,
-                    hold_following_events,
-                },
-            );
+        self.inner.pending.lock().await.insert(
+            (generation, id),
+            PendingRequest {
+                response: sender,
+                hold_following_events,
+            },
+        );
         if let Err(error) = self
             .send_for_generation(
                 generation,
@@ -677,10 +678,7 @@ mod tests {
             &events,
         )
         .await;
-        assert_eq!(
-            receiver.await.unwrap().result.unwrap()["thread"]["id"],
-            "t"
-        );
+        assert_eq!(receiver.await.unwrap().result.unwrap()["thread"]["id"], "t");
 
         route_message(
             3,
@@ -761,12 +759,11 @@ mod tests {
 
         let routed = receiver.await.unwrap();
         assert_eq!(routed.result.as_ref().unwrap()["turn"]["id"], "turn-burst");
-        assert!(tokio::time::timeout(
-            std::time::Duration::from_millis(20),
-            received.recv()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), received.recv())
+                .await
+                .is_err()
+        );
         EventBarrierResponse {
             result: routed.result,
             release: routed.release,
@@ -860,9 +857,8 @@ mod tests {
         let fixture = executable_fixture(
             "read _request\necho '{\"id\":1,\"error\":{\"message\":\"authentication required\",\"data\":{\"token\":\"do-not-expose\"}}}'\nsleep 1",
         );
-        let server = CodexAppServer::from_optional_executable(Some(
-            fixture.path().join("codex-fixture"),
-        ));
+        let server =
+            CodexAppServer::from_optional_executable(Some(fixture.path().join("codex-fixture")));
         let error = server.start(7).await.unwrap_err();
         assert_eq!(
             error,
@@ -897,9 +893,8 @@ mod tests {
         let fixture = executable_fixture(
             "read _initialize\necho '{\"id\":1,\"result\":{\"capabilities\":{\"experimentalApi\":true}}}'\nread _initialized\nread _thread_start\necho '{\"id\":2,\"error\":{\"message\":\"thread start refused\",\"data\":{\"secret\":\"hidden\"}}}'\nsleep 1",
         );
-        let server = CodexAppServer::from_optional_executable(Some(
-            fixture.path().join("codex-fixture"),
-        ));
+        let server =
+            CodexAppServer::from_optional_executable(Some(fixture.path().join("codex-fixture")));
         server.start(8).await.unwrap();
         let error = server
             .request("thread/start", json!({"model":"fixture"}))

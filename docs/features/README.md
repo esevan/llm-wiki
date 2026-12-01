@@ -33,6 +33,8 @@ Start with [Product Spirit](../product-spirit.md), or use the
 
 ## Execute and retain knowledge
 
+- [Report writing](report-writing.md) turns selected Task evidence into a separate, unsent Wiki draft.
+
 - [Completion and Knowledge](completion-writeback-archive.md) keeps the private work record while
   publishing completed outcomes.
 - [Evidence-bound Knowledge drafts](knowledge-distillation.md) preserve exact final decisions, separate ideas, and immutable private versions before publication.

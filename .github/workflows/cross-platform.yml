@@ -28,9 +28,10 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Native regression tests
+        env:
+          RUST_TEST_THREADS: 1
+        run: cargo test --manifest-path src-tauri/Cargo.toml
       - run: npm run tauri:build -- --no-bundle
       - name: Packaged desktop E2E (macOS)
         if: runner.os == 'macOS'
@@ -47,6 +48,14 @@ jobs:
       - name: Packaged desktop E2E unavailable (Linux)
         if: runner.os == 'Linux'
         run: echo "Packaged desktop E2E unavailable on this Linux runner; this job only validates the no-bundle build."
+      # Diagnostics remain strict, but do not prevent us from collecting
+      # packaged runtime evidence on an otherwise passing candidate.
+      - name: Rust formatting
+        if: ${{ !cancelled() }}
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - name: Rust lint
+        if: ${{ !cancelled() }}
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - name: Upload desktop E2E failure artifacts
         if: failure() && (runner.os == 'macOS' || runner.os == 'Windows')
         uses: actions/upload-artifact@v4
