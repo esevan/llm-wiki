@@ -1,8 +1,8 @@
 use rusqlite::{
     params, types::ValueRef, Connection, OptionalExtension, Transaction, TransactionBehavior,
 };
-use sha2::{Digest, Sha256};
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const CURRENT_SCHEMA_VERSION: i64 = 29;
@@ -112,16 +112,56 @@ const MIGRATIONS: &[Migration] = &[
         name: "add persistent multi-aspect retrieval units",
         run: add_multiaspect_retrieval,
     },
-    Migration { version:20, name:"add reference-aware work previews", run:add_reference_aware_workbench },
-    Migration { version:21, name:"add immutable Knowledge generation", run:add_knowledge_distillation },
-    Migration { version:22, name:"add Knowledge archive proposals and journal", run:add_knowledge_archive },
-    Migration { version:23, name:"add version-bound Knowledge review notes", run:add_knowledge_review_notes },
-    Migration { version:24, name:"add Task hold and execution backlog", run:add_task_hold },
-    Migration { version:25, name:"add evidence-bound Knowledge revision chat", run:add_knowledge_revision_chat },
-    Migration { version:26, name:"add session reasoning and follow-up queues", run:add_session_queue },
-    Migration { version:27, name:"record first actual Run Task context", run:add_session_initial_context },
-    Migration { version:28, name:"add explicit Knowledge publication choices", run:add_knowledge_publication_choices },
-    Migration { version:29, name:"add reviewed Task completion stops", run:add_task_completion_stops },
+    Migration {
+        version: 20,
+        name: "add reference-aware work previews",
+        run: add_reference_aware_workbench,
+    },
+    Migration {
+        version: 21,
+        name: "add immutable Knowledge generation",
+        run: add_knowledge_distillation,
+    },
+    Migration {
+        version: 22,
+        name: "add Knowledge archive proposals and journal",
+        run: add_knowledge_archive,
+    },
+    Migration {
+        version: 23,
+        name: "add version-bound Knowledge review notes",
+        run: add_knowledge_review_notes,
+    },
+    Migration {
+        version: 24,
+        name: "add Task hold and execution backlog",
+        run: add_task_hold,
+    },
+    Migration {
+        version: 25,
+        name: "add evidence-bound Knowledge revision chat",
+        run: add_knowledge_revision_chat,
+    },
+    Migration {
+        version: 26,
+        name: "add session reasoning and follow-up queues",
+        run: add_session_queue,
+    },
+    Migration {
+        version: 27,
+        name: "record first actual Run Task context",
+        run: add_session_initial_context,
+    },
+    Migration {
+        version: 28,
+        name: "add explicit Knowledge publication choices",
+        run: add_knowledge_publication_choices,
+    },
+    Migration {
+        version: 29,
+        name: "add reviewed Task completion stops",
+        run: add_task_completion_stops,
+    },
 ];
 
 fn add_knowledge_publication_choices(tx: &Transaction<'_>) -> Result<(), String> {
@@ -133,15 +173,17 @@ fn add_knowledge_publication_choices(tx: &Transaction<'_>) -> Result<(), String>
 }
 
 fn add_session_initial_context(tx: &Transaction<'_>) -> Result<(), String> {
-    tx.execute_batch("ALTER TABLE task_work_session_runs ADD COLUMN initial_context_json TEXT;").map_err(|e|e.to_string())
+    tx.execute_batch("ALTER TABLE task_work_session_runs ADD COLUMN initial_context_json TEXT;")
+        .map_err(|e| e.to_string())
 }
 
-fn add_task_completion_stops(tx:&Transaction<'_>)->Result<(),String>{
+fn add_task_completion_stops(tx: &Transaction<'_>) -> Result<(), String> {
     tx.execute_batch("CREATE TABLE task_completion_stops(operation_id TEXT PRIMARY KEY,task_id TEXT NOT NULL REFERENCES tasks(id),state TEXT NOT NULL CHECK(state IN ('stopping','cancelled','completed')),request_json TEXT NOT NULL,review_json TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); CREATE UNIQUE INDEX task_completion_one_active ON task_completion_stops(task_id) WHERE state='stopping';").map_err(|e|e.to_string())
 }
 
 fn add_session_queue(tx: &Transaction<'_>) -> Result<(), String> {
-    tx.execute_batch(include_str!("task_session_queue_schema.sql")).map_err(|e|e.to_string())
+    tx.execute_batch(include_str!("task_session_queue_schema.sql"))
+        .map_err(|e| e.to_string())
 }
 
 fn add_knowledge_revision_chat(tx: &Transaction<'_>) -> Result<(), String> {
@@ -179,12 +221,18 @@ fn add_task_hold(tx: &Transaction<'_>) -> Result<(), String> {
     CREATE INDEX task_state_transitions_task ON task_state_transitions(task_id,created_at);
     CREATE INDEX task_runs_task_status ON task_work_session_runs(task_id,status,dispatch_state);")
         .map_err(|e| e.to_string())?;
-    let invalid: i64 = tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).map_err(|e|e.to_string())?;
-    if invalid != 0 { return Err("Task hold migration broke foreign keys".into()); }
+    let invalid: i64 = tx
+        .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .map_err(|e| e.to_string())?;
+    if invalid != 0 {
+        return Err("Task hold migration broke foreign keys".into());
+    }
     Ok(())
 }
 
-fn add_knowledge_review_notes(tx: &Transaction<'_>) -> Result<(),String> {
+fn add_knowledge_review_notes(tx: &Transaction<'_>) -> Result<(), String> {
     tx.execute_batch("CREATE TABLE knowledge_review_notes (
         id TEXT PRIMARY KEY, task_id TEXT NOT NULL, knowledge_revision INTEGER NOT NULL,
         content_hash TEXT NOT NULL, body TEXT NOT NULL CHECK(length(trim(body))>0),
@@ -194,16 +242,19 @@ fn add_knowledge_review_notes(tx: &Transaction<'_>) -> Result<(),String> {
         .map_err(|e|e.to_string())
 }
 
-fn add_knowledge_archive(tx:&Transaction<'_>)->Result<(),String>{
-    tx.execute_batch(include_str!("knowledge_archive_schema.sql")).map_err(|error|error.to_string())
+fn add_knowledge_archive(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(include_str!("knowledge_archive_schema.sql"))
+        .map_err(|error| error.to_string())
 }
 
-fn add_knowledge_distillation(tx:&Transaction<'_>)->Result<(),String>{
-    tx.execute_batch(include_str!("knowledge_distillation_schema.sql")).map_err(|error|error.to_string())
+fn add_knowledge_distillation(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(include_str!("knowledge_distillation_schema.sql"))
+        .map_err(|error| error.to_string())
 }
 
-fn add_reference_aware_workbench(tx:&Transaction<'_>)->Result<(),String>{
-    tx.execute_batch(include_str!("reference_aware_workbench_schema.sql")).map_err(|error|error.to_string())
+fn add_reference_aware_workbench(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(include_str!("reference_aware_workbench_schema.sql"))
+        .map_err(|error| error.to_string())
 }
 
 fn add_multiaspect_retrieval(tx: &Transaction<'_>) -> Result<(), String> {
@@ -253,15 +304,35 @@ fn add_multiaspect_retrieval(tx: &Transaction<'_>) -> Result<(), String> {
          );",
     ).map_err(|error| error.to_string())?;
     let unit_columns = columns(tx, "vault_search_units")?;
-    for required in ["unit_id","document_id","path","title","source_revision","input_hash","unit_json"] {
+    for required in [
+        "unit_id",
+        "document_id",
+        "path",
+        "title",
+        "source_revision",
+        "input_hash",
+        "unit_json",
+    ] {
         if !unit_columns.iter().any(|column| column == required) {
-            return Err(format!("vault_search_units is missing required column {required}"));
+            return Err(format!(
+                "vault_search_units is missing required column {required}"
+            ));
         }
     }
     let embedding_columns = columns(tx, "vault_search_unit_embeddings")?;
-    for required in ["unit_id","source_revision","input_hash","model_id","model_version","dimensions","vector"] {
+    for required in [
+        "unit_id",
+        "source_revision",
+        "input_hash",
+        "model_id",
+        "model_version",
+        "dimensions",
+        "vector",
+    ] {
         if !embedding_columns.iter().any(|column| column == required) {
-            return Err(format!("vault_search_unit_embeddings is missing required column {required}"));
+            return Err(format!(
+                "vault_search_unit_embeddings is missing required column {required}"
+            ));
         }
     }
     Ok(())
@@ -1611,25 +1682,58 @@ mod tests {
         assert_eq!(schema_version(&connection).unwrap(), CURRENT_SCHEMA_VERSION);
         assert!(table_exists(&connection, "vault_search_units").unwrap());
         assert!(table_exists(&connection, "vault_search_unit_embeddings").unwrap());
-        assert_eq!(connection.query_row("SELECT body FROM vault_documents WHERE path='Knowledge/legacy.md'", [], |row| row.get::<_,String>(0)).unwrap(), "# Legacy");
-        assert_eq!(connection.query_row("SELECT count(*) FROM vault_document_embeddings", [], |row| row.get::<_,i64>(0)).unwrap(), 1);
-        assert_eq!(connection.query_row("SELECT count(*) FROM vault_search_units", [], |row| row.get::<_,i64>(0)).unwrap(), 0);
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| row.get::<_,i64>(0)).unwrap(), 0);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT body FROM vault_documents WHERE path='Knowledge/legacy.md'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "# Legacy"
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT count(*) FROM vault_document_embeddings",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM vault_search_units", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
     fn v19_rejects_an_incompatible_preexisting_unit_table() {
         let mut connection = Connection::open_in_memory().unwrap();
         apply_plan(&mut connection, &MIGRATIONS[..18], 18).unwrap();
-        connection.execute_batch(
-            "DROP TRIGGER vault_search_units_ai;
+        connection
+            .execute_batch(
+                "DROP TRIGGER vault_search_units_ai;
              DROP TRIGGER vault_search_units_ad;
              DROP TRIGGER vault_search_units_au;
              DROP TABLE vault_search_unit_embeddings;
              DROP TABLE vault_search_units_fts;
              DROP TABLE vault_search_units;
-             CREATE TABLE vault_search_units(unit_id TEXT PRIMARY KEY);"
-        ).unwrap();
+             CREATE TABLE vault_search_units(unit_id TEXT PRIMARY KEY);",
+            )
+            .unwrap();
         let error = apply(&mut connection).unwrap_err();
         assert!(error.contains("document_id"), "{error}");
         assert_eq!(schema_version(&connection).unwrap(), 18);
@@ -1638,16 +1742,34 @@ mod tests {
 
     #[test]
     fn v20_preserves_existing_sessions_and_reopens_idempotently() {
-        let mut connection=Connection::open_in_memory().unwrap();
-        apply_plan(&mut connection,&MIGRATIONS[..19],19).unwrap();
-        connection.execute("INSERT INTO captures(id,text) VALUES('c','source')",[]).unwrap();
+        let mut connection = Connection::open_in_memory().unwrap();
+        apply_plan(&mut connection, &MIGRATIONS[..19], 19).unwrap();
+        connection
+            .execute("INSERT INTO captures(id,text) VALUES('c','source')", [])
+            .unwrap();
         connection.execute("INSERT INTO refinement_sessions(id,capture_id,input_draft) VALUES('s','c','draft')",[]).unwrap();
         apply(&mut connection).unwrap();
         apply(&mut connection).unwrap();
         assert_eq!(schema_version(&connection).unwrap(), CURRENT_SCHEMA_VERSION);
-        assert_eq!(connection.query_row("SELECT input_draft FROM refinement_sessions WHERE id='s'",[],|row|row.get::<_,String>(0)).unwrap(),"draft");
-        assert!(table_exists(&connection,"work_preview_versions").unwrap());
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT input_draft FROM refinement_sessions WHERE id='s'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "draft"
+        );
+        assert!(table_exists(&connection, "work_preview_versions").unwrap());
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -1742,22 +1864,72 @@ mod tests {
         apply_plan(&mut connection, &MIGRATIONS[..14], 14).unwrap();
         drop(connection);
         let service = crate::application::task_service::TaskApplicationService::new(&db);
-        let task = service.execute("task.create", &json!({"operationId":"task-v14","inputText":"Original","title":"V14 Task"})).unwrap();
+        let task = service
+            .execute(
+                "task.create",
+                &json!({"operationId":"task-v14","inputText":"Original","title":"V14 Task"}),
+            )
+            .unwrap();
         let task_id = task["id"].as_str().unwrap();
-        let session = service.execute("task.work-session.create", &json!({"operationId":"session-v14","taskId":task_id,"title":"Stable session"})).unwrap();
+        let session = service
+            .execute(
+                "task.work-session.create",
+                &json!({"operationId":"session-v14","taskId":task_id,"title":"Stable session"}),
+            )
+            .unwrap();
         let session_id = session["id"].as_str().unwrap();
         let entry = service.execute("task.work-session.entry.create", &json!({"operationId":"entry-v14","taskId":task_id,"sessionId":session_id,"author":"user","kind":"note","body":"Stable note","attachment":{"name":"proof.txt","mediaType":"text/plain","data":"cHJvb2Y="}})).unwrap();
         let log = service.execute("task.work-log.create", &json!({"operationId":"log-v14","taskId":task_id,"expectedTaskRevision":1,"body":"Manual log body"})).unwrap();
         let log_id = log["id"].as_str().unwrap();
-        service.execute("work-log.comment.create", &json!({"operationId":"comment-v14","entryId":log_id,"body":"Manual comment"})).unwrap();
+        service
+            .execute(
+                "work-log.comment.create",
+                &json!({"operationId":"comment-v14","entryId":log_id,"body":"Manual comment"}),
+            )
+            .unwrap();
         let mut connection = Connection::open(&db).unwrap();
         apply(&mut connection).unwrap();
         assert_eq!(schema_version(&connection).unwrap(), CURRENT_SCHEMA_VERSION);
-        assert_eq!(connection.query_row("SELECT id,title FROM task_work_sessions WHERE id=?",[session_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).unwrap(),(session_id.to_owned(),"Stable session".into()));
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT id,title FROM task_work_sessions WHERE id=?",
+                    [session_id],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                )
+                .unwrap(),
+            (session_id.to_owned(), "Stable session".into())
+        );
         assert_eq!(connection.query_row("SELECT id,body,json_extract(attachment_json,'$.name') FROM task_work_session_entries WHERE id=?",[entry["id"].as_str().unwrap()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).unwrap(),(entry["id"].as_str().unwrap().to_owned(),"Stable note".into(),"proof.txt".into()));
-        assert_eq!(connection.query_row("SELECT body FROM task_work_log_entries WHERE id=?",[log_id],|r|r.get::<_,String>(0)).unwrap(),"Manual log body");
-        assert_eq!(connection.query_row("SELECT body FROM task_work_log_comments WHERE entry_id=?",[log_id],|r|r.get::<_,String>(0)).unwrap(),"Manual comment");
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT body FROM task_work_log_entries WHERE id=?",
+                    [log_id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "Manual log body"
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT body FROM task_work_log_comments WHERE entry_id=?",
+                    [log_id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "Manual comment"
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -1768,21 +1940,61 @@ mod tests {
         apply_plan(&mut connection, &MIGRATIONS[..14], 14).unwrap();
         drop(connection);
         let service = crate::application::task_service::TaskApplicationService::new(&db);
-        let task = service.execute("task.create", &json!({"operationId":"retry-task","inputText":"Original","title":"Retry"})).unwrap();
+        let task = service
+            .execute(
+                "task.create",
+                &json!({"operationId":"retry-task","inputText":"Original","title":"Retry"}),
+            )
+            .unwrap();
         let task_id = task["id"].as_str().unwrap();
-        let session = service.execute("task.work-session.create", &json!({"operationId":"retry-session","taskId":task_id,"title":"Preserved"})).unwrap();
+        let session = service
+            .execute(
+                "task.work-session.create",
+                &json!({"operationId":"retry-session","taskId":task_id,"title":"Preserved"}),
+            )
+            .unwrap();
         let session_id = session["id"].as_str().unwrap();
         let mut connection = Connection::open(&db).unwrap();
         connection.execute_batch("CREATE TABLE task_execution_runtime(singleton INTEGER PRIMARY KEY,connection_generation INTEGER NOT NULL);").unwrap();
         assert!(apply(&mut connection).unwrap_err().contains("migration 15"));
         assert_eq!(schema_version(&connection).unwrap(), 14);
-        assert!(!columns(&connection,"task_work_sessions").unwrap().contains(&"codex_thread_id".to_owned()));
-        assert_eq!(connection.query_row("SELECT title FROM task_work_sessions WHERE id=?",[session_id],|r|r.get::<_,String>(0)).unwrap(),"Preserved");
-        connection.execute_batch("DROP TABLE task_execution_runtime;").unwrap();
+        assert!(!columns(&connection, "task_work_sessions")
+            .unwrap()
+            .contains(&"codex_thread_id".to_owned()));
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT title FROM task_work_sessions WHERE id=?",
+                    [session_id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "Preserved"
+        );
+        connection
+            .execute_batch("DROP TABLE task_execution_runtime;")
+            .unwrap();
         apply(&mut connection).unwrap();
         assert_eq!(schema_version(&connection).unwrap(), CURRENT_SCHEMA_VERSION);
-        assert_eq!(connection.query_row("SELECT title FROM task_work_sessions WHERE id=?",[session_id],|r|r.get::<_,String>(0)).unwrap(),"Preserved");
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT title FROM task_work_sessions WHERE id=?",
+                    [session_id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "Preserved"
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -2098,9 +2310,16 @@ mod tests {
             ).unwrap(),
             ("completed".into(),"{\"report\":true}".into(),"".into(),0,"".into(),"pending".into(),"pending".into())
         );
-        assert!(table_exists(&connection,"workflow_version_provenance").unwrap());
-        assert!(table_exists(&connection,"workflow_document_references").unwrap());
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+        assert!(table_exists(&connection, "workflow_version_provenance").unwrap());
+        assert!(table_exists(&connection, "workflow_document_references").unwrap());
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
@@ -2117,54 +2336,130 @@ mod tests {
         apply(&mut connection).unwrap();
 
         assert_eq!(schema_version(&connection).unwrap(), CURRENT_SCHEMA_VERSION);
-        let head = connection.query_row(
-            "SELECT source_revision,current_revision,context_revision,source_hash,
+        let head = connection
+            .query_row(
+                "SELECT source_revision,current_revision,context_revision,source_hash,
                     initial_distillation_eligible,logical_operation_id,last_user_activity_at
              FROM capture_source_heads WHERE capture_id='legacy-capture'",
-            [],
-            |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?,row.get::<_,i64>(2)?,
-                row.get::<_,String>(3)?,row.get::<_,i64>(4)?,row.get::<_,String>(5)?,row.get::<_,String>(6)?)),
-        ).unwrap();
-        assert_eq!((head.0,head.1,head.2,head.4,head.5.as_str(),head.6.as_str()),
-            (1,1,0,0,"","2026-09-01"));
+                [],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            (
+                head.0,
+                head.1,
+                head.2,
+                head.4,
+                head.5.as_str(),
+                head.6.as_str()
+            ),
+            (1, 1, 0, 0, "", "2026-09-01")
+        );
         assert!(head.3.starts_with("sha256:"));
         assert_eq!(connection.query_row(
             "SELECT authored_text FROM capture_source_snapshots WHERE capture_id='legacy-capture' AND source_revision=1",
             [], |row| row.get::<_,String>(0)).unwrap(), "Original raw text");
-        let images = connection.prepare(
-            "SELECT image_index,name,media_type,data FROM capture_source_images
-             WHERE capture_id='legacy-capture' ORDER BY image_index"
-        ).unwrap().query_map([], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?)))
-            .unwrap().collect::<Result<Vec<_>,_>>().unwrap();
-        assert_eq!(images, vec![
-            (0,"one.png".into(),"image/png".into(),"first-bytes".into()),
-            (1,"two.jpg".into(),"image/jpeg".into(),"second-bytes".into()),
-        ]);
-        assert_eq!(connection.query_row(
-            "SELECT count(*) FROM ai_jobs_v2 WHERE task_kind='capture_distillation'",
-            [], |row| row.get::<_,i64>(0)).unwrap(), 0);
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+        let images = connection
+            .prepare(
+                "SELECT image_index,name,media_type,data FROM capture_source_images
+             WHERE capture_id='legacy-capture' ORDER BY image_index",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(
+            images,
+            vec![
+                (
+                    0,
+                    "one.png".into(),
+                    "image/png".into(),
+                    "first-bytes".into()
+                ),
+                (
+                    1,
+                    "two.jpg".into(),
+                    "image/jpeg".into(),
+                    "second-bytes".into()
+                ),
+            ]
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT count(*) FROM ai_jobs_v2 WHERE task_kind='capture_distillation'",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
     fn v17_distillation_tables_require_owned_source_and_job_provenance() {
         let mut connection = Connection::open_in_memory().unwrap();
         apply(&mut connection).unwrap();
-        connection.execute("INSERT INTO captures(id,text) VALUES('new-capture','raw')", []).unwrap();
+        connection
+            .execute(
+                "INSERT INTO captures(id,text) VALUES('new-capture','raw')",
+                [],
+            )
+            .unwrap();
         connection.execute("INSERT INTO capture_source_heads(capture_id,source_hash,initial_distillation_eligible,logical_operation_id) VALUES('new-capture','sha256:source',1,'capture-distillation:new-capture')", []).unwrap();
         connection.execute("INSERT INTO capture_source_snapshots(capture_id,source_revision,authored_text,source_hash) VALUES('new-capture',1,'raw','sha256:source')", []).unwrap();
         connection.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,prompt_id,prompt_version,source_revision) VALUES('job-1','capture_distillation','captures','new-capture','completed','capture_distillation',1,'new-capture:source:1:sha256:source')", []).unwrap();
         connection.execute("INSERT INTO capture_distillations(capture_id,result_revision,source_revision,bound_current_revision,source_hash,title,content,locale,job_id) VALUES('new-capture',1,1,1,'sha256:source','Title','Content','en','job-1')", []).unwrap();
         assert!(connection.execute("INSERT INTO capture_source_images(capture_id,source_revision,image_index,name,media_type,content_hash,data) VALUES('missing',1,0,'x.png','image/png','sha256:x','bytes')", []).is_err());
         assert!(connection.execute("INSERT INTO capture_distillation_proposals(id,capture_id,job_id,source_revision,bound_current_revision,source_hash,title,content,locale) VALUES('proposal','new-capture','missing-job',1,2,'sha256:source','Title','Content','en')", []).is_err());
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
     fn v18_adds_distillation_projection_tables_without_changing_source_records() {
         let mut connection = Connection::open_in_memory().unwrap();
         apply_plan(&mut connection, &MIGRATIONS[..17], 17).unwrap();
-        connection.execute("INSERT INTO captures(id,text,created_at) VALUES('capture','raw','2026-09-01')", []).unwrap();
+        connection
+            .execute(
+                "INSERT INTO captures(id,text,created_at) VALUES('capture','raw','2026-09-01')",
+                [],
+            )
+            .unwrap();
         connection.execute("INSERT INTO tasks(id,origin_capture_id,created_at,last_user_activity_at) VALUES('task','capture','2026-09-01','2026-09-01')", []).unwrap();
         connection.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('log','task','manual body','2026-09-02')", []).unwrap();
         connection.execute("INSERT INTO task_decisions(id,task_id,task_revision,kind,payload_json,operation_id,created_at) VALUES('decision','task',1,'choice','{\"option\":\"A\"}','decision-op','2026-09-03')", []).unwrap();
@@ -2173,25 +2468,80 @@ mod tests {
         apply(&mut connection).unwrap();
 
         assert_eq!(schema_version(&connection).unwrap(), CURRENT_SCHEMA_VERSION);
-        for table in ["task_distillation_revisions","task_distillation_current","task_distillation_nodes","task_distillation_node_history","task_distillation_relationships","task_distillation_redirects","task_distillation_topics","task_distillation_completion_snapshots","task_distillation_dependencies"] {
+        for table in [
+            "task_distillation_revisions",
+            "task_distillation_current",
+            "task_distillation_nodes",
+            "task_distillation_node_history",
+            "task_distillation_relationships",
+            "task_distillation_redirects",
+            "task_distillation_topics",
+            "task_distillation_completion_snapshots",
+            "task_distillation_dependencies",
+        ] {
             assert!(table_exists(&connection, table).unwrap(), "missing {table}");
         }
-        assert_eq!(connection.query_row("SELECT body FROM task_work_log_entries WHERE id='log'",[],|row|row.get::<_,String>(0)).unwrap(),"manual body");
-        assert_eq!(connection.query_row("SELECT payload_json FROM task_decisions WHERE id='decision'",[],|row|row.get::<_,String>(0)).unwrap(),"{\"option\":\"A\"}");
-        assert_eq!(connection.query_row("SELECT evidence FROM task_completions WHERE id='completion'",[],|row|row.get::<_,String>(0)).unwrap(),"verified evidence");
-        assert_eq!(connection.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|row|row.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT body FROM task_work_log_entries WHERE id='log'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "manual body"
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT payload_json FROM task_decisions WHERE id='decision'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "{\"option\":\"A\"}"
+        );
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT evidence FROM task_completions WHERE id='completion'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "verified evidence"
+        );
+        assert_eq!(
+            connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap(),
+            0
+        );
     }
 
     #[test]
     fn v18_projection_schema_enforces_current_revision_and_keeps_history() {
         let mut connection = Connection::open_in_memory().unwrap();
         apply(&mut connection).unwrap();
-        connection.execute("INSERT INTO captures(id,text) VALUES('capture','raw')", []).unwrap();
+        connection
+            .execute("INSERT INTO captures(id,text) VALUES('capture','raw')", [])
+            .unwrap();
         connection.execute("INSERT INTO tasks(id,origin_capture_id,created_at,last_user_activity_at) VALUES('task','capture',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)", []).unwrap();
         connection.execute("INSERT INTO task_distillation_revisions(owner_type,owner_id,revision,task_id,source_set_hash,prompt_id,prompt_version,rules_version,result_schema_version,locale,result_json,freshness,job_id) VALUES('task_journey','task',1,'task','sha256:a','task_journey_increment',1,'rules','schema','en','{}','current','job')", []).unwrap();
         connection.execute("INSERT INTO task_distillation_current(owner_type,owner_id,revision,source_set_hash,freshness) VALUES('task_journey','task',1,'sha256:a','current')", []).unwrap();
         assert!(connection.execute("UPDATE task_distillation_current SET revision=2 WHERE owner_type='task_journey' AND owner_id='task'", []).is_err());
-        assert_eq!(connection.query_row("SELECT count(*) FROM task_distillation_revisions",[],|row|row.get::<_,i64>(0)).unwrap(),1);
+        assert_eq!(
+            connection
+                .query_row(
+                    "SELECT count(*) FROM task_distillation_revisions",
+                    [],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
@@ -2323,65 +2673,136 @@ mod tests {
 
     #[test]
     fn archive_migration_preserves_v21_rows_and_rolls_back_atomically() {
-        let mut c=Connection::open_in_memory().unwrap();
-        apply_plan(&mut c,&MIGRATIONS[..21],21).unwrap();
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_plan(&mut c, &MIGRATIONS[..21], 21).unwrap();
         c.execute("INSERT INTO tasks(id,current_revision,state,created_at,last_user_activity_at) VALUES('legacy',1,'completed','2026-01-01','2026-01-01')",[]).unwrap();
         c.execute("INSERT INTO knowledge_pointers(task_id,publication_document_id,publication_path,publication_content_hash) VALUES('legacy','stable','Knowledge/Exact.md','exact-hash')",[]).unwrap();
         apply(&mut c).unwrap();
         apply(&mut c).unwrap();
-        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
+        assert_eq!(schema_version(&c).unwrap(), CURRENT_SCHEMA_VERSION);
         assert_eq!(c.query_row("SELECT publication_path||':'||publication_content_hash FROM knowledge_pointers WHERE task_id='legacy'",[],|r|r.get::<_,String>(0)).unwrap(),"Knowledge/Exact.md:exact-hash");
-        assert_eq!(c.query_row("SELECT count(*) FROM knowledge_archive_current",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        assert_eq!(c.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        let mut failed=Connection::open_in_memory().unwrap();
-        apply_plan(&mut failed,&MIGRATIONS[..21],21).unwrap();
-        failed.execute("CREATE TABLE knowledge_archive_steps(dummy INTEGER)",[]).unwrap();
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM knowledge_archive_current", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        let mut failed = Connection::open_in_memory().unwrap();
+        apply_plan(&mut failed, &MIGRATIONS[..21], 21).unwrap();
+        failed
+            .execute("CREATE TABLE knowledge_archive_steps(dummy INTEGER)", [])
+            .unwrap();
         assert!(apply(&mut failed).is_err());
-        assert_eq!(schema_version(&failed).unwrap(),21);
-        assert!(!table_exists(&failed,"knowledge_archive_proposals").unwrap());
+        assert_eq!(schema_version(&failed).unwrap(), 21);
+        assert!(!table_exists(&failed, "knowledge_archive_proposals").unwrap());
     }
 
     #[test]
     fn review_notes_upgrade_preserves_v22_bytes_and_is_atomic() {
-        let mut c=Connection::open_in_memory().unwrap();apply_plan(&mut c,&MIGRATIONS[..22],22).unwrap();
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_plan(&mut c, &MIGRATIONS[..22], 22).unwrap();
         c.execute("INSERT INTO tasks(id,current_revision,state,created_at,last_user_activity_at) VALUES('task',1,'completed','before','before')",[]).unwrap();
         c.execute("INSERT INTO knowledge_applicability(id,summary,representative_questions_json,helps_with_json,conditions_json,exclusions_json) VALUES('a','','[]','[]','[]','[]')",[]).unwrap();
         c.execute("INSERT INTO knowledge_draft_versions(task_id,revision,derivation_kind,article_type,title,body_markdown,content_hash,applicability_id,result_json,quality_state,model_status) VALUES('task',1,'legacy','concept','Exact title','# Exact bytes','exact-hash','a','{}','blocked_unsupported','legacy')",[]).unwrap();
-        apply(&mut c).unwrap();apply(&mut c).unwrap();
+        apply(&mut c).unwrap();
+        apply(&mut c).unwrap();
         assert_eq!(c.query_row("SELECT title||':'||body_markdown||':'||content_hash||':'||quality_state FROM knowledge_draft_versions",[],|r|r.get::<_,String>(0)).unwrap(),"Exact title:# Exact bytes:exact-hash:blocked_unsupported");
-        assert_eq!(schema_version(&c).unwrap(),CURRENT_SCHEMA_VERSION);
+        assert_eq!(schema_version(&c).unwrap(), CURRENT_SCHEMA_VERSION);
         c.execute("INSERT INTO knowledge_review_notes(id,task_id,knowledge_revision,content_hash,body,request_hash) VALUES('note','task',1,'exact-hash','User reviewed source','request')",[]).unwrap();
         assert!(c.execute("INSERT INTO knowledge_review_notes(id,task_id,knowledge_revision,content_hash,body,request_hash) VALUES('bad','task',2,'hash','Unknown version','request')",[]).is_err());
-        assert_eq!(c.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        let mut failed=Connection::open_in_memory().unwrap();apply_plan(&mut failed,&MIGRATIONS[..22],22).unwrap();
-        failed.execute("CREATE TABLE knowledge_review_notes(dummy INTEGER)",[]).unwrap();
-        assert!(apply(&mut failed).is_err());assert_eq!(schema_version(&failed).unwrap(),22);
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        let mut failed = Connection::open_in_memory().unwrap();
+        apply_plan(&mut failed, &MIGRATIONS[..22], 22).unwrap();
+        failed
+            .execute("CREATE TABLE knowledge_review_notes(dummy INTEGER)", [])
+            .unwrap();
+        assert!(apply(&mut failed).is_err());
+        assert_eq!(schema_version(&failed).unwrap(), 22);
         assert_eq!(failed.query_row("SELECT count(*) FROM sqlite_master WHERE type='index' AND name='knowledge_review_notes_version'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     }
 
     #[test]
     fn task_hold_upgrade_preserves_identity_children_and_rolls_back() {
-        let mut c=Connection::open_in_memory().unwrap();
-        apply_plan(&mut c,&MIGRATIONS[..23],23).unwrap();
-        c.execute("INSERT INTO captures(id,text) VALUES('c','Exact capture')",[]).unwrap();
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_plan(&mut c, &MIGRATIONS[..23], 23).unwrap();
+        c.execute(
+            "INSERT INTO captures(id,text) VALUES('c','Exact capture')",
+            [],
+        )
+        .unwrap();
         c.execute("INSERT INTO tasks(id,origin_capture_id,state,created_at,last_user_activity_at,started_at,reopened_at) VALUES('t','c','in_progress','created','activity','first-start','reopened')",[]).unwrap();
         c.execute("INSERT INTO task_revisions(task_id,revision,title,detail,content_hash,created_at) VALUES('t',1,'Exact title','Exact bytes','hash','created')",[]).unwrap();
         c.execute("INSERT INTO task_work_sessions(id,task_id,title,created_at,updated_at) VALUES('s','t','Existing session','created','updated')",[]).unwrap();
         c.execute("INSERT INTO task_readiness_decisions(id,task_id,task_revision,field_key,status,reason,operation_id,created_at) VALUES('r','t',1,'scope','not_applicable','Exact reason','op','created')",[]).unwrap();
-        apply(&mut c).unwrap(); apply(&mut c).unwrap();
+        apply(&mut c).unwrap();
+        apply(&mut c).unwrap();
         assert_eq!(c.query_row("SELECT origin_capture_id||':'||started_at||':'||reopened_at||':'||execution_backlog FROM tasks",[],|r|r.get::<_,String>(0)).unwrap(),"c:first-start:reopened:0");
-        assert_eq!(c.query_row("SELECT title||':'||detail||':'||content_hash FROM task_revisions",[],|r|r.get::<_,String>(0)).unwrap(),"Exact title:Exact bytes:hash");
-        c.execute("UPDATE tasks SET state='on_hold' WHERE id='t'",[]).unwrap();
-        assert_eq!(c.query_row("SELECT task_id FROM task_work_sessions",[],|r|r.get::<_,String>(0)).unwrap(),"t");
-        assert_eq!(c.query_row("SELECT reason FROM task_readiness_decisions",[],|r|r.get::<_,String>(0)).unwrap(),"Exact reason");
-        assert_eq!(c.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        assert!(c.execute("UPDATE tasks SET state='unknown'",[]).is_err());
+        assert_eq!(
+            c.query_row(
+                "SELECT title||':'||detail||':'||content_hash FROM task_revisions",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "Exact title:Exact bytes:hash"
+        );
+        c.execute("UPDATE tasks SET state='on_hold' WHERE id='t'", [])
+            .unwrap();
+        assert_eq!(
+            c.query_row("SELECT task_id FROM task_work_sessions", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "t"
+        );
+        assert_eq!(
+            c.query_row("SELECT reason FROM task_readiness_decisions", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+            "Exact reason"
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        assert!(c.execute("UPDATE tasks SET state='unknown'", []).is_err());
         assert!(c.execute("INSERT INTO task_work_sessions(id,task_id,title,created_at,updated_at) VALUES('bad','missing','','','')",[]).is_err());
-        let mut failed=Connection::open_in_memory().unwrap(); apply_plan(&mut failed,&MIGRATIONS[..23],23).unwrap();
-        failed.execute("CREATE TABLE task_state_transitions(dummy INTEGER)",[]).unwrap();
-        assert!(apply(&mut failed).is_err()); assert_eq!(schema_version(&failed).unwrap(),23);
-        assert!(!columns(&failed,"tasks").unwrap().contains(&"execution_backlog".into()));
-        assert_eq!(failed.pragma_query_value(None,"foreign_keys",|r|r.get::<_,i64>(0)).unwrap(),1);
+        let mut failed = Connection::open_in_memory().unwrap();
+        apply_plan(&mut failed, &MIGRATIONS[..23], 23).unwrap();
+        failed
+            .execute("CREATE TABLE task_state_transitions(dummy INTEGER)", [])
+            .unwrap();
+        assert!(apply(&mut failed).is_err());
+        assert_eq!(schema_version(&failed).unwrap(), 23);
+        assert!(!columns(&failed, "tasks")
+            .unwrap()
+            .contains(&"execution_backlog".into()));
+        assert_eq!(
+            failed
+                .pragma_query_value(None, "foreign_keys", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
@@ -2406,20 +2827,58 @@ fn add_task_hierarchy(tx: &Transaction<'_>) -> Result<(), String> {
 #[cfg(test)]
 #[test]
 fn session_queue_upgrade_preserves_v25_history_and_rolls_back_atomically() {
-    let mut c=Connection::open_in_memory().unwrap();apply_plan(&mut c,&MIGRATIONS[..25],25).unwrap();
+    let mut c = Connection::open_in_memory().unwrap();
+    apply_plan(&mut c, &MIGRATIONS[..25], 25).unwrap();
     c.execute("INSERT INTO tasks(id,state,created_at,last_user_activity_at) VALUES('task','in_progress','created','activity')",[]).unwrap();
     c.execute("INSERT INTO task_work_sessions(id,task_id,title,created_at,updated_at,effective_settings_revision) VALUES('session','task','Legacy title','created','updated','old-preparation')",[]).unwrap();
     c.execute("INSERT INTO task_work_session_entries(id,session_id,author,kind,body,created_at) VALUES('entry','session','user','note','Saved evidence','created')",[]).unwrap();
     apply(&mut c).unwrap();
-    assert_eq!(c.query_row("SELECT title FROM task_work_sessions WHERE id='session'",[],|r|r.get::<_,String>(0)).unwrap(),"Legacy title");
-    assert_eq!(c.query_row("SELECT body FROM task_work_session_entries",[],|r|r.get::<_,String>(0)).unwrap(),"Saved evidence");
-    assert!(c.query_row("SELECT reasoning_effort FROM task_work_sessions",[],|r|r.get::<_,Option<String>>(0)).unwrap().is_none());
-    assert!(c.query_row("SELECT effective_settings_revision FROM task_work_sessions",[],|r|r.get::<_,Option<String>>(0)).unwrap().is_none());
-    assert_eq!(c.query_row("SELECT count(*) FROM pragma_foreign_key_check",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    assert_eq!(
+        c.query_row(
+            "SELECT title FROM task_work_sessions WHERE id='session'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Legacy title"
+    );
+    assert_eq!(
+        c.query_row("SELECT body FROM task_work_session_entries", [], |r| r
+            .get::<_, String>(
+            0
+        ))
+        .unwrap(),
+        "Saved evidence"
+    );
+    assert!(c
+        .query_row("SELECT reasoning_effort FROM task_work_sessions", [], |r| r
+            .get::<_, Option<String>>(0))
+        .unwrap()
+        .is_none());
+    assert!(c
+        .query_row(
+            "SELECT effective_settings_revision FROM task_work_sessions",
+            [],
+            |r| r.get::<_, Option<String>>(0)
+        )
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        0
+    );
     apply(&mut c).unwrap();
-    let mut failed=Connection::open_in_memory().unwrap();apply_plan(&mut failed,&MIGRATIONS[..25],25).unwrap();
-    failed.execute("CREATE TABLE task_session_queue_items(dummy INTEGER)",[]).unwrap();assert!(apply(&mut failed).is_err());
-    assert_eq!(schema_version(&failed).unwrap(),25);
+    let mut failed = Connection::open_in_memory().unwrap();
+    apply_plan(&mut failed, &MIGRATIONS[..25], 25).unwrap();
+    failed
+        .execute("CREATE TABLE task_session_queue_items(dummy INTEGER)", [])
+        .unwrap();
+    assert!(apply(&mut failed).is_err());
+    assert_eq!(schema_version(&failed).unwrap(), 25);
     assert_eq!(failed.query_row("SELECT count(*) FROM pragma_table_info('task_work_sessions') WHERE name='reasoning_effort'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
 }
 
@@ -2489,15 +2948,32 @@ mod publication_choices_upgrade_tests {
     use super::*;
     #[test]
     fn publication_choices_upgrade_preserves_existing_tasks_without_optout() {
-        let mut c=Connection::open_in_memory().unwrap();
-        apply_plan(&mut c,&MIGRATIONS[..27],27).unwrap();
+        let mut c = Connection::open_in_memory().unwrap();
+        apply_plan(&mut c, &MIGRATIONS[..27], 27).unwrap();
         c.execute_batch("INSERT INTO tasks(id,current_revision,state,created_at,last_user_activity_at) VALUES('original',1,'completed','before','before');").unwrap();
-        apply(&mut c).unwrap();apply(&mut c).unwrap();
-        assert_eq!(c.query_row("SELECT state FROM tasks WHERE id='original'",[],|r|r.get::<_,String>(0)).unwrap(),"completed");
-        assert_eq!(c.query_row("SELECT count(*) FROM task_publication_choices",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        let mut failed=Connection::open_in_memory().unwrap();
-        apply_plan(&mut failed,&MIGRATIONS[..27],27).unwrap();
-        failed.execute_batch("CREATE TABLE task_publication_choices(conflicting TEXT);").unwrap();
-        assert!(apply(&mut failed).is_err());assert_eq!(schema_version(&failed).unwrap(),27);
+        apply(&mut c).unwrap();
+        apply(&mut c).unwrap();
+        assert_eq!(
+            c.query_row("SELECT state FROM tasks WHERE id='original'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap(),
+            "completed"
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM task_publication_choices", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            0
+        );
+        let mut failed = Connection::open_in_memory().unwrap();
+        apply_plan(&mut failed, &MIGRATIONS[..27], 27).unwrap();
+        failed
+            .execute_batch("CREATE TABLE task_publication_choices(conflicting TEXT);")
+            .unwrap();
+        assert!(apply(&mut failed).is_err());
+        assert_eq!(schema_version(&failed).unwrap(), 27);
     }
 }

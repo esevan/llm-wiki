@@ -25,13 +25,23 @@ struct StoredUnit {
     modified_at: i64,
 }
 
+pub(crate) struct Document<'a> {
+    pub path: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub source_hash: &'a str,
+    pub modified_at: i64,
+}
+
 pub(crate) fn persist_document(
     connection: &Connection,
-    path: &str,
-    title: &str,
-    body: &str,
-    source_hash: &str,
-    modified_at: i64,
+    Document {
+        path,
+        title,
+        body,
+        source_hash,
+        modified_at,
+    }: Document<'_>,
     units: &[SearchUnit],
     semantic: &SemanticEngine,
     semantic_enabled: bool,
@@ -190,8 +200,8 @@ fn cosine(left: &[f32], bytes: &[u8]) -> f32 {
     let mut dot = 0.0;
     let mut right_norm = 0.0;
     let left_norm = left.iter().map(|value| value * value).sum::<f32>().sqrt();
-    for (left_value, chunk) in left.iter().zip(bytes.chunks_exact(4)) {
-        let right = f32::from_le_bytes(chunk.try_into().expect("four-byte vector component"));
+    for (left_value, chunk) in left.iter().zip(bytes.as_chunks::<4>().0) {
+        let right = f32::from_le_bytes(*chunk);
         dot += left_value * right;
         right_norm += right * right;
     }
@@ -421,8 +431,8 @@ mod tests {
         let first = vault::search(&db, &semantic, "Persistent", 8, 0, false).unwrap();
         assert_eq!(first["results"].as_array().unwrap().len(), 1);
         assert_eq!(
-            vault::search(&db, &semantic, "uniquevaultpath", 8, 0, false).unwrap()["results"]
-                [0]["path"],
+            vault::search(&db, &semantic, "uniquevaultpath", 8, 0, false).unwrap()["results"][0]
+                ["path"],
             "Knowledge/uniquevaultpath.md"
         );
         drop(database::open(&db).unwrap());
@@ -516,9 +526,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(
-            !apply_embedding_if_current(&connection, &current, &vec![0.0; 3], &semantic).unwrap()
-        );
+        assert!(!apply_embedding_if_current(&connection, &current, &[0.0; 3], &semantic).unwrap());
         assert!(
             apply_embedding_if_current(&connection, &current, &vec![0.0; 384], &semantic).unwrap()
         );

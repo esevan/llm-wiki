@@ -33,7 +33,10 @@ impl JobRegistry {
 
     pub(super) fn finish(&self, job_id: &str, generation: &str) {
         if let Ok(mut active) = self.0.lock() {
-            if active.get(job_id).is_some_and(|entry| entry.0 == generation) {
+            if active
+                .get(job_id)
+                .is_some_and(|entry| entry.0 == generation)
+            {
                 active.remove(job_id);
             }
         }
@@ -194,34 +197,55 @@ pub fn update_notification(
 
 pub fn cancel(db_path: &Path, registry: &JobRegistry, job_id: &str) -> Result<Value, String> {
     let mut connection = database::open(db_path)?;
-    let tx=database::immediate_transaction(&mut connection)?;
+    let tx = database::immediate_transaction(&mut connection)?;
     let turn:Option<String>=tx.query_row("SELECT json_extract(input_json,'$.origin.turnId') FROM ai_jobs_v2 WHERE id=? AND task_kind='knowledge_revision'",[job_id],|r|r.get(0)).optional().map_err(|e|e.to_string())?.flatten();
-    if let Some(turn)=&turn {
-        let running:bool=tx.query_row("SELECT state='running' FROM knowledge_revision_turns WHERE id=?",[turn],|r|r.get(0)).map_err(|e|e.to_string())?;
-        if !running {return Err("The revision request already finished. Open the original screen to review its result.".into());}
+    if let Some(turn) = &turn {
+        let running: bool = tx
+            .query_row(
+                "SELECT state='running' FROM knowledge_revision_turns WHERE id=?",
+                [turn],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !running {
+            return Err("The revision request already finished. Open the original screen to review its result.".into());
+        }
     }
     if tx.execute("UPDATE ai_jobs_v2 SET status='cancelled',execution_outcome='cancelled',application_disposition=CASE WHEN application_disposition='pending' THEN 'not_applicable' ELSE application_disposition END,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('queued','running','retryable')", [job_id]).map_err(|e| e.to_string())? == 0 { return Err("AI job cannot be cancelled".into()); }
-    if let Some(turn)=turn {tx.execute("UPDATE knowledge_revision_turns SET state='cancelled' WHERE id=? AND state='running'",[turn]).map_err(|e|e.to_string())?;}
-    tx.commit().map_err(|e|e.to_string())?;
+    if let Some(turn) = turn {
+        tx.execute(
+            "UPDATE knowledge_revision_turns SET state='cancelled' WHERE id=? AND state='running'",
+            [turn],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
     registry.cancel(job_id);
     get(db_path, job_id)
 }
 
-pub(super) fn image_source(connection: &rusqlite::Connection, entity_type: &str, entry_id: &str,
+pub(super) fn image_source(
+    connection: &rusqlite::Connection,
+    entity_type: &str,
+    entry_id: &str,
 ) -> Result<(String, String, String), String> {
     let sql = match entity_type {
         "task_work_log_entries" => "SELECT e.task_id,a.data,a.media_type FROM task_work_log_entries e JOIN task_attachments a ON a.entry_id=e.id WHERE e.id=? AND a.data<>'' AND a.media_type LIKE 'image/%' AND NOT EXISTS(SELECT 1 FROM deleted_entities WHERE entity_type='tasks' AND entity_id=e.task_id) ORDER BY a.rowid LIMIT 1",
         "solution_progress_entries" => "SELECT feature_id,image_data,image_media_type FROM solution_progress_entries WHERE id=? AND image_data<>''",
         _ => return Err("Unsupported image summary target".into()),
     };
-    connection.query_row(sql, [entry_id], |row| {
+    connection
+        .query_row(sql, [entry_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })
         .map_err(|_| "Work Log image is no longer available".to_string())
 }
 
 pub(super) fn image_source_hash(data: &str, media_type: &str) -> String {
-    format!("{:x}", Sha256::digest(format!("{media_type}\0{data}").as_bytes()))
+    format!(
+        "{:x}",
+        Sha256::digest(format!("{media_type}\0{data}").as_bytes())
+    )
 }
 
 pub async fn enqueue(
@@ -241,7 +265,9 @@ pub async fn enqueue(
             .ok_or_else(|| format!("{key} is required"))
     };
     let task_kind = required("taskKind")?;
-    if super::foreground_jobs::observed(&task_kind) {return Err("Foreground observations are created only by their owning request".into());}
+    if super::foreground_jobs::observed(&task_kind) {
+        return Err("Foreground observations are created only by their owning request".into());
+    }
     if task_kind == "conflict_review" {
         return Err("Conflict review uses the current Chat session; start it from Chat".into());
     }
@@ -271,9 +297,12 @@ pub async fn enqueue(
         return Err("Unsupported AI job type".into());
     }
     let image_hash = if task_kind == "image_summary" {
-        let (_, data, media_type) = image_source(&database::open(&db_path)?, &entity_type, &entity_id)?;
+        let (_, data, media_type) =
+            image_source(&database::open(&db_path)?, &entity_type, &entity_id)?;
         Some(image_source_hash(&data, &media_type))
-    } else { None };
+    } else {
+        None
+    };
     let mut idempotency_key = format!(
         "{}:{}:{}:{:x}",
         task_kind,
@@ -281,9 +310,13 @@ pub async fn enqueue(
         entity_id,
         Sha256::digest(input.to_string().as_bytes())
     );
-    idempotency_key = image_hash.map(|hash| format!("image_summary:{entity_type}:{entity_id}:{hash}")).unwrap_or(idempotency_key);
+    idempotency_key = image_hash
+        .map(|hash| format!("image_summary:{entity_type}:{entity_id}:{hash}"))
+        .unwrap_or(idempotency_key);
     let prompt_id = PromptId::for_job(&task_kind, &entity_type);
-    let prompt_version = prompt_id.map(|id| prompt_definition(id).version).unwrap_or(0);
+    let prompt_version = prompt_id
+        .map(|id| prompt_definition(id).version)
+        .unwrap_or(0);
     let source_revision = input
         .get("sourceRevision")
         .or_else(|| input.get("sourceHash"))
@@ -291,17 +324,30 @@ pub async fn enqueue(
         .unwrap_or("")
         .to_owned();
     let mut connection = database::open(&db_path)?;
-    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     if task_kind == "knowledge_draft" {
         let task = input["taskId"].as_str().ok_or("taskId is required")?;
-        if task != entity_id || entity_type != "tasks" { return Err("invalid Knowledge target".into()); }
-        let expected = input["expectedTaskRevision"].as_i64().ok_or("expectedTaskRevision is required")?;
+        if task != entity_id || entity_type != "tasks" {
+            return Err("invalid Knowledge target".into());
+        }
+        let expected = input["expectedTaskRevision"]
+            .as_i64()
+            .ok_or("expectedTaskRevision is required")?;
         let source = super::knowledge_preparation::request_source(&tx, task, expected)?;
-        idempotency_key = format!("knowledge_draft:{task}:{}:{source}", input["locale"].as_str().unwrap_or("en"));
+        idempotency_key = format!(
+            "knowledge_draft:{task}:{}:{source}",
+            input["locale"].as_str().unwrap_or("en")
+        );
         input["knowledgeSourceHash"] = json!(source);
         input["knowledgeStage"] = json!("preparing");
     }
-    let automatic_image = task_kind == "image_summary" && input.get("automatic").and_then(Value::as_bool).unwrap_or(false);
+    let automatic_image = task_kind == "image_summary"
+        && input
+            .get("automatic")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     let existing = tx.query_row(
         "SELECT id FROM ai_jobs_v2 WHERE idempotency_key=? AND (status IN ('queued','running','retryable') OR ?) ORDER BY created_at DESC LIMIT 1",
         params![idempotency_key, automatic_image], |row| row.get::<_,String>(0),
@@ -313,23 +359,29 @@ pub async fn enqueue(
     let stale_ids = if source_revision.is_empty() {
         Vec::new()
     } else {
-        let mut statement = tx.prepare(
-            "SELECT id FROM ai_jobs_v2
+        let mut statement = tx
+            .prepare(
+                "SELECT id FROM ai_jobs_v2
              WHERE task_kind=? AND entity_type=? AND entity_id=?
                AND source_revision<>? AND status IN ('queued','running','retryable')",
-        ).map_err(|error| error.to_string())?;
-        let ids = statement.query_map(
-            params![task_kind,entity_type,entity_id,source_revision],
-            |row| row.get::<_,String>(0),
-        ).map_err(|error| error.to_string())?
-         .collect::<Result<Vec<_>,_>>().map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
+        let ids = statement
+            .query_map(
+                params![task_kind, entity_type, entity_id, source_revision],
+                |row| row.get::<_, String>(0),
+            )
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
         drop(statement);
         for stale_id in &ids {
             tx.execute(
                 "UPDATE ai_jobs_v2 SET status='stale',execution_outcome='cancelled',
                  application_disposition='superseded',finished_at=CURRENT_TIMESTAMP WHERE id=?",
                 [stale_id],
-            ).map_err(|error| error.to_string())?;
+            )
+            .map_err(|error| error.to_string())?;
         }
         ids
     };
@@ -360,7 +412,9 @@ pub async fn enqueue(
     )
     .map_err(|error| error.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
-    for stale_id in stale_ids { registry.cancel(&stale_id); }
+    for stale_id in stale_ids {
+        registry.cancel(&stale_id);
+    }
     let spawned_id = job_id.clone();
     let spawned_db = db_path.clone();
     let spawned_settings = settings_path.clone();
@@ -373,8 +427,7 @@ pub async fn enqueue(
             registry,
             semantic,
             token,
-            generation,
-            spawned_id,
+            (generation, spawned_id),
         )
         .await;
     });
@@ -398,26 +451,40 @@ pub fn retry(
         return Err("This request is tracked only. Open its original screen to review or send a new request; previous calls may have been charged.".into());
     }
     if !prompt.is_empty() {
-        let id: PromptId = prompt.parse().map_err(|error: crate::workflow_foundation::ContractError| error.to_string())?;
+        let id: PromptId = prompt
+            .parse()
+            .map_err(|error: crate::workflow_foundation::ContractError| error.to_string())?;
         if prompt_definition(id).version != prompt_version {
-            return Err(format!("Prompt version {prompt}:{prompt_version} is not registered"));
+            return Err(format!(
+                "Prompt version {prompt}:{prompt_version} is not registered"
+            ));
         }
     }
     if task_kind == "capture_distillation" {
-        if matches!(status.as_str(),"queued"|"running"|"retryable") {
-            return get(db_path,job_id);
+        if matches!(status.as_str(), "queued" | "running" | "retryable") {
+            return get(db_path, job_id);
         }
-        let current = crate::native::capture_distillation::projection(&connection,&entity_id,"en")?
-            .ok_or("Capture is no longer available")?;
+        let current =
+            crate::native::capture_distillation::projection(&connection, &entity_id, "en")?
+                .ok_or("Capture is no longer available")?;
         if current["sourceRevision"].as_str() != Some(source_revision.as_str()) {
-            connection.execute("UPDATE ai_jobs_v2 SET application_disposition='superseded' WHERE id=?",[job_id]).map_err(|error|error.to_string())?;
-            return Err("source_stale: Capture source changed; the old result cannot be retried".into());
+            connection
+                .execute(
+                    "UPDATE ai_jobs_v2 SET application_disposition='superseded' WHERE id=?",
+                    [job_id],
+                )
+                .map_err(|error| error.to_string())?;
+            return Err(
+                "source_stale: Capture source changed; the old result cannot be retried".into(),
+            );
         }
         let active: Option<String> = connection.query_row(
             "SELECT id FROM ai_jobs_v2 WHERE task_kind='capture_distillation' AND entity_id=? AND source_revision=? AND id<>? AND status IN ('queued','running','retryable') ORDER BY created_at DESC,rowid DESC LIMIT 1",
             params![entity_id,source_revision,job_id], |row| row.get(0),
         ).optional().map_err(|error|error.to_string())?;
-        if let Some(active) = active { return get(db_path,&active); }
+        if let Some(active) = active {
+            return get(db_path, &active);
+        }
     }
     if task_kind == "knowledge_draft" {
         connection.execute("UPDATE ai_jobs_v2 SET input_json=json_remove(input_json,'$.knowledgeRefreshJob') WHERE id=? AND status IN ('failed','cancelled','stale')",[job_id]).map_err(|e|e.to_string())?;
@@ -444,8 +511,7 @@ pub fn retry(
             spawned_registry,
             spawned_semantic,
             token,
-            generation,
-            spawned_id,
+            (generation, spawned_id),
         )
         .await;
     });
@@ -470,21 +536,18 @@ pub(crate) fn start_stored(
         job_id.to_owned(),
     );
     tauri::async_runtime::spawn(async move {
-        let _ = run(db, settings, vault, registry, semantic, token, generation, job,
-        ).await;
+        let _ = run(
+            db,
+            settings,
+            vault,
+            registry,
+            semantic,
+            token,
+            (generation, job),
+        )
+        .await;
     });
     Ok(())
-}
-
-fn get_for_id(
-    job_id: &str,
-    task_kind: String,
-    entity_type: String,
-    entity_id: String,
-) -> Result<Value, String> {
-    Ok(
-        json!({"id":job_id,"task_kind":task_kind,"entity_type":entity_type,"entity_id":entity_id,"status":"queued","progress":{"completed":0,"total":1},"result_interface":result_interface(&task_kind,"inline_preview".into()),"error":null}),
-    )
 }
 
 fn run(
@@ -494,80 +557,111 @@ fn run(
     registry: JobRegistry,
     semantic: crate::native::semantic::SemanticEngine,
     token: CancellationToken,
-    generation: String,
-    job_id: String,
+    (generation, job_id): (String, String),
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> {
     Box::pin(async move {
-    let outcome = loop {
-        let outcome = run_inner(&db_path, &settings_path, &vault, (&registry, &semantic), &token, &generation, &job_id,
-        ).await;
-        if token.is_cancelled() || outcome.is_ok() { break outcome; }
-        let error = outcome.as_ref().unwrap_err();
-        let connection = database::open(&db_path)?;
-        let (attempt,prompt_id):(i64,String) = connection.query_row(
-            "SELECT attempt,prompt_id FROM ai_jobs_v2 WHERE id=?", [&job_id],
-            |row| Ok((row.get(0)?,row.get(1)?)),
-        ).map_err(|database_error| database_error.to_string())?;
-        let retry_limit = prompt_id.parse::<PromptId>().ok()
-            .map(|id| {
-                operation_policy(prompt_definition(id).operation_kind).automatic_retry_limit as i64
-            })
-            .unwrap_or(0);
-        if attempt <= retry_limit && transient_error(error) {
-            connection.execute(
+        let outcome = loop {
+            let outcome = run_inner(
+                &db_path,
+                &settings_path,
+                &vault,
+                (&registry, &semantic),
+                &token,
+                &generation,
+                &job_id,
+            )
+            .await;
+            if token.is_cancelled() || outcome.is_ok() {
+                break outcome;
+            }
+            let error = outcome.as_ref().unwrap_err();
+            let connection = database::open(&db_path)?;
+            let (attempt, prompt_id): (i64, String) = connection
+                .query_row(
+                    "SELECT attempt,prompt_id FROM ai_jobs_v2 WHERE id=?",
+                    [&job_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|database_error| database_error.to_string())?;
+            let retry_limit = prompt_id
+                .parse::<PromptId>()
+                .ok()
+                .map(|id| {
+                    operation_policy(prompt_definition(id).operation_kind).automatic_retry_limit
+                        as i64
+                })
+                .unwrap_or(0);
+            if attempt <= retry_limit && transient_error(error) {
+                connection.execute(
                 "UPDATE ai_jobs_v2 SET status='queued',execution_outcome='pending',worker_id='',
                  error_code='transient_retry',error_message=?,available_at=CURRENT_TIMESTAMP
                  WHERE id=? AND status='running' AND worker_id=?",
                 params![error,job_id,generation],
             ).map_err(|database_error| database_error.to_string())?;
-            tokio::time::sleep(Duration::from_millis(50 * (1_u64 << attempt.min(4)))).await;
-            continue;
-        }
-        let error_code = if error.contains("invalid_result") || error.contains("invalid_prompt_output") {
-            "invalid_result"
-        } else if prompt_id == PromptId::CaptureDistillation.as_str() && attempt > retry_limit {
-            "retry_exhausted"
-        } else if prompt_id == PromptId::CaptureDistillation.as_str() {
-            "provider_unavailable"
-        } else {
-            "application_error"
-        };
-        if prompt_id == PromptId::CaptureDistillation.as_str() {
-            let pending: Option<String> = connection.query_row(
+                tokio::time::sleep(Duration::from_millis(50 * (1_u64 << attempt.min(4)))).await;
+                continue;
+            }
+            let error_code = if error.contains("invalid_result")
+                || error.contains("invalid_prompt_output")
+            {
+                "invalid_result"
+            } else if prompt_id == PromptId::CaptureDistillation.as_str() && attempt > retry_limit {
+                "retry_exhausted"
+            } else if prompt_id == PromptId::CaptureDistillation.as_str() {
+                "provider_unavailable"
+            } else {
+                "application_error"
+            };
+            if prompt_id == PromptId::CaptureDistillation.as_str() {
+                let pending: Option<String> = connection.query_row(
                 "SELECT input_json FROM ai_jobs_v2 WHERE id=? AND status='running' AND worker_id=? AND result_json='{}'",
                 params![job_id, generation], |row| row.get(0),
             ).optional().map_err(|error| error.to_string())?;
-            if let Some(raw) = pending {
-                let input = serde_json::from_str(&raw).unwrap_or(Value::Null);
-                crate::native::capture_distillation::record_failure(
-                    &connection,
-                    &job_id,
-                    &generation,
-                    &input,
-                    &crate::native::capture_distillation::ResponseDiagnostics::default(),
-                    "dispatch",
-                    error,
-                )?;
+                if let Some(raw) = pending {
+                    let input = serde_json::from_str(&raw).unwrap_or(Value::Null);
+                    crate::native::capture_distillation::record_failure(
+                        &connection,
+                        &job_id,
+                        &generation,
+                        &input,
+                        &crate::native::capture_distillation::ResponseDiagnostics::default(),
+                        "dispatch",
+                        error,
+                    )?;
+                }
             }
-        }
-        connection.execute(
+            connection.execute(
             "UPDATE ai_jobs_v2 SET status='failed',execution_outcome='failed',error_code=?,error_message=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running' AND worker_id=?",
             params![error_code,error,job_id,generation],
         ).map_err(|database_error| database_error.to_string())?;
-        break outcome;
-    };
-    if token.is_cancelled() {
+            break outcome;
+        };
+        if token.is_cancelled() {
+            registry.finish(&job_id, &generation);
+            return Ok(());
+        }
         registry.finish(&job_id, &generation);
-        return Ok(());
-    }
-    registry.finish(&job_id, &generation);
-    outcome
+        outcome
     })
 }
 
 fn transient_error(error: &str) -> bool {
-    !["invalid_prompt", "invalid_result", "prompt version", "missing", "required", "stale", "cancelled", "not valid JSON", "knowledge_preparation_failed", "outside the affected", "task_completed", "completion snapshot requires"]
-        .iter().any(|marker| error.to_ascii_lowercase().contains(marker))
+    ![
+        "invalid_prompt",
+        "invalid_result",
+        "prompt version",
+        "missing",
+        "required",
+        "stale",
+        "cancelled",
+        "not valid JSON",
+        "knowledge_preparation_failed",
+        "outside the affected",
+        "task_completed",
+        "completion snapshot requires",
+    ]
+    .iter()
+    .any(|marker| error.to_ascii_lowercase().contains(marker))
 }
 
 pub(crate) fn recover_stored(
@@ -579,21 +673,25 @@ pub(crate) fn recover_stored(
 ) -> Result<usize, String> {
     super::foreground_jobs::recover(db_path)?;
     let connection = database::open(db_path)?;
-    connection.execute(
-        "UPDATE ai_jobs_v2 SET status='queued',worker_id='',started_at=NULL
+    connection
+        .execute(
+            "UPDATE ai_jobs_v2 SET status='queued',worker_id='',started_at=NULL
          WHERE status IN ('running','retryable')",
-        [],
-    ).map_err(|error| error.to_string())?;
+            [],
+        )
+        .map_err(|error| error.to_string())?;
     let mut statement = connection.prepare(
         "SELECT j.id FROM ai_jobs_v2 j WHERE j.status='queued' AND NOT (j.task_kind='task_journey_increment' AND EXISTS(SELECT 1 FROM ai_jobs_v2 parent WHERE parent.id=json_extract(j.input_json,'$.sourceRunJobId') AND parent.status IN ('queued','running','retryable'))) ORDER BY j.created_at,j.rowid"
     ).map_err(|error| error.to_string())?;
-    let ids = statement.query_map([], |row| row.get::<_,String>(0))
+    let ids = statement
+        .query_map([], |row| row.get::<_, String>(0))
         .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>,_>>().map_err(|error| error.to_string())?;
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
     drop(statement);
     drop(connection);
     for job_id in &ids {
-        start_stored(db_path,settings_path,vault,registry,semantic,job_id)?;
+        start_stored(db_path, settings_path, vault, registry, semantic, job_id)?;
     }
     Ok(ids.len())
 }
@@ -608,7 +706,9 @@ async fn run_inner(
     job_id: &str,
 ) -> Result<(), String> {
     let (registry, semantic) = services;
-    if token.is_cancelled() { return Ok(()); }
+    if token.is_cancelled() {
+        return Ok(());
+    }
     let (task, entity_type, entity_id, input, prompt_id, prompt_version) = {
         let connection = database::open(db_path)?;
         let claimed = connection.execute("UPDATE ai_jobs_v2 SET status='running',started_at=CURRENT_TIMESTAMP,attempt=attempt+1,worker_id=?,error_code='',error_message='',result_json=CASE WHEN task_kind='capture_distillation' THEN '{}' ELSE result_json END WHERE id=? AND status='queued'", params![generation,job_id]).map_err(|e| e.to_string())?;
@@ -633,9 +733,13 @@ async fn run_inner(
             .map_err(|e| e.to_string())?
     };
     if !prompt_id.is_empty() {
-        let registered: PromptId = prompt_id.parse().map_err(|error: crate::workflow_foundation::ContractError| error.to_string())?;
+        let registered: PromptId = prompt_id
+            .parse()
+            .map_err(|error: crate::workflow_foundation::ContractError| error.to_string())?;
         if prompt_definition(registered).version != prompt_version {
-            return Err(format!("Prompt version {prompt_id}:{prompt_version} is not registered"));
+            return Err(format!(
+                "Prompt version {prompt_id}:{prompt_version} is not registered"
+            ));
         }
     }
     let input = serde_json::from_str::<Value>(&input).unwrap_or_else(|_| json!({}));
@@ -645,7 +749,14 @@ async fn run_inner(
     if task == "run_report_distillation" {
         let saved: Option<String> = database::open(db_path)?.query_row("SELECT result_json FROM task_distillation_revisions WHERE job_id=? AND owner_type='work_log'",[job_id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
         if let Some(saved) = saved {
-            return finalize_run_distillation(db_path,job_id,prompt_version,&input,Ok(serde_json::from_str(&saved).map_err(|e|e.to_string())?),generation);
+            return finalize_run_distillation(
+                db_path,
+                job_id,
+                prompt_version,
+                &input,
+                Ok(serde_json::from_str(&saved).map_err(|e| e.to_string())?),
+                generation,
+            );
         }
     }
     if task == "run_report_distillation" && distillation_input(&input)?.primary_source.is_none() {
@@ -671,7 +782,7 @@ async fn run_inner(
             _ = token.cancelled() => return Ok(()),
             prepared = async {
                 if input["referenceAware"] == true {
-                    crate::native::reference_aware_workbench::prepare(db_path, settings_path, vault, &semantic, &input).await
+                    crate::native::reference_aware_workbench::prepare(db_path, settings_path, vault, semantic, &input).await
                 } else { crate::native::task_assistance::prepare_refinement_preview(settings_path, &input).await }
             } => prepared?,
         };
@@ -682,7 +793,15 @@ async fn run_inner(
             db_path, job_id, attempt, &input, &prepared,
         )? {
             if input["referenceAware"] == true {
-                crate::native::reference_aware_workbench::schedule_investigation(db_path, settings_path, vault, &semantic, &input, &prepared, revision)?;
+                crate::native::reference_aware_workbench::schedule_investigation(
+                    db_path,
+                    settings_path,
+                    vault,
+                    semantic,
+                    &input,
+                    &prepared,
+                    revision,
+                )?;
             }
             if prepared["proposals"]
                 .as_array()
@@ -708,12 +827,8 @@ async fn run_inner(
         let operation_id = input["archiveOperationId"]
             .as_str()
             .ok_or("archiveOperationId is required")?;
-        let result = crate::native::knowledge_archive::finish_index(
-            db_path,
-            vault,
-            &semantic,
-            operation_id,
-        )?;
+        let result =
+            crate::native::knowledge_archive::finish_index(db_path, vault, semantic, operation_id)?;
         if semantic.available() {
             let db = db_path.to_path_buf();
             let root = vault.to_path_buf();
@@ -726,19 +841,43 @@ async fn run_inner(
         return Ok(());
     }
     if task == "knowledge_draft" {
-        super::knowledge_preparation::Preparation {db:db_path,settings:settings_path,vault,registry,semantic}.ensure(token,generation,job_id,&input).await?;
+        super::knowledge_preparation::Preparation {
+            db: db_path,
+            settings: settings_path,
+            vault,
+            registry,
+            semantic,
+        }
+        .ensure(token, generation, job_id, &input)
+        .await?;
         database::open(db_path)?.execute("UPDATE ai_jobs_v2 SET input_json=json_set(input_json,'$.knowledgeStage','generating'),progress_completed=1,progress_total=2 WHERE id=? AND status='running' AND worker_id=?",params![job_id,generation]).map_err(|e|e.to_string())?;
         let prepared = tokio::select! {
             biased;
             _ = token.cancelled() => return Ok(()),
             prepared = crate::native::task_assistance::prepare_knowledge_draft(db_path, settings_path, &input) => prepared?,
         };
-        if token.is_cancelled() { return Ok(()); }
-        return finalize_knowledge_draft_for_worker(db_path, job_id, &input, &prepared, Some(generation));
+        if token.is_cancelled() {
+            return Ok(());
+        }
+        return finalize_knowledge_draft_for_worker(
+            db_path,
+            job_id,
+            &input,
+            &prepared,
+            Some(generation),
+        );
     }
     if task == "lineage_inference" && entity_type == "tasks" {
-        return run_task_journey(db_path, settings_path, token, generation, job_id, &entity_id, &input,
-        ).await;
+        return run_task_journey(
+            db_path,
+            settings_path,
+            token,
+            generation,
+            job_id,
+            &entity_id,
+            &input,
+        )
+        .await;
     }
     let model_task = match (task.as_str(), entity_type.as_str()) {
         ("workflow_draft", "captures") => "problem_drafting",
@@ -751,9 +890,14 @@ async fn run_inner(
     let (base_url, model, api_key) =
         crate::native::settings::provider_credentials_for(settings_path, model_task)?;
     let image = if task == "image_summary" {
-        Some(image_source(&database::open(db_path)?, &entity_type, &entity_id,
+        Some(image_source(
+            &database::open(db_path)?,
+            &entity_type,
+            &entity_id,
         )?)
-    } else { None };
+    } else {
+        None
+    };
     let source_hash = match task.as_str() {
         "image_summary" => {
             let (_, data, media_type) = image.as_ref().ok_or("Image unavailable")?;
@@ -803,16 +947,21 @@ async fn run_inner(
         )
         .map_err(|error| error.to_string())?;
     if task == "embedding_refresh" {
-            let indexing_db = db_path.to_owned();
-            let indexing_vault = vault.to_owned();
-            let indexing_semantic = semantic.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                crate::native::vault::index(&indexing_db, &indexing_vault, &indexing_semantic, true, true,
+        let indexing_db = db_path.to_owned();
+        let indexing_vault = vault.to_owned();
+        let indexing_semantic = semantic.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            crate::native::vault::index(
+                &indexing_db,
+                &indexing_vault,
+                &indexing_semantic,
+                true,
+                true,
             )
-            })
-            .await
-            .map_err(|error| format!("Embedding refresh task failed: {error}"))??;
-            return complete_without_provider(db_path, job_id, result);
+        })
+        .await
+        .map_err(|error| format!("Embedding refresh task failed: {error}"))??;
+        return complete_without_provider(db_path, job_id, result);
     }
     let context = if task == "knowledge_translation" {
         let path = input
@@ -861,7 +1010,10 @@ async fn run_inner(
         crate::native::capture_distillation::provider_content(
             &database::open(db_path)?,
             &entity_id,
-            input.get("sourceNumber").and_then(Value::as_i64).unwrap_or(1),
+            input
+                .get("sourceNumber")
+                .and_then(Value::as_i64)
+                .unwrap_or(1),
             prompt,
         )?
     } else {
@@ -873,7 +1025,14 @@ async fn run_inner(
             base_url.trim_end_matches('/')
         ))
         .bearer_auth(api_key)
-        .json(&crate::workflow_foundation::structured_output::request_body(prompt_id.ok_or("No registered structured prompt")?, &context, &model, message_content)?)
+        .json(
+            &crate::workflow_foundation::structured_output::request_body(
+                prompt_id.ok_or("No registered structured prompt")?,
+                &context,
+                &model,
+                message_content,
+            )?,
+        )
         .send();
     let response = tokio::select! {
         _ = token.cancelled() => return Ok(()),
@@ -892,13 +1051,24 @@ async fn run_inner(
                 capture_response =
                     crate::native::capture_distillation::ResponseDiagnostics::from_payload(&body);
             }
-            crate::workflow_foundation::structured_output::parse_completion(prompt_id.ok_or("No registered structured prompt")?, &context, &body)
+            crate::workflow_foundation::structured_output::parse_completion(
+                prompt_id.ok_or("No registered structured prompt")?,
+                &context,
+                &body,
+            )
         }),
-        Ok(value) => Err(crate::workflow_foundation::structured_output::http_error(value.status())),
+        Ok(value) => Err(crate::workflow_foundation::structured_output::http_error(
+            value.status(),
+        )),
         Err(error) => Err(error.to_string()),
     };
     if task == "run_report_distillation" {
-        return finalize_run_distillation(db_path, job_id, prompt_version, &input, outcome,
+        return finalize_run_distillation(
+            db_path,
+            job_id,
+            prompt_version,
+            &input,
+            outcome,
             generation,
         );
     }
@@ -908,7 +1078,14 @@ async fn run_inner(
                 .map_err(|error| error.to_string())?;
             Ok(value)
         });
-        return finalize_image_summary(db_path, vault, job_id, generation, &entity_id, &input, &model, &source_hash, outcome,
+        return finalize_image_summary(
+            db_path,
+            vault,
+            (job_id, generation),
+            &entity_id,
+            &input,
+            (&model, &source_hash),
+            outcome,
         );
     }
     let connection = database::open(db_path)?;
@@ -935,9 +1112,13 @@ async fn run_inner(
     });
     match outcome {
         Ok(result) => {
-            let disposition = prompt_id.map(|id| {
-                    operation_policy(prompt_definition(id).operation_kind).default_disposition.as_str()
-                }).unwrap_or(ApplicationDisposition::NotApplicable.as_str());
+            let disposition = prompt_id
+                .map(|id| {
+                    operation_policy(prompt_definition(id).operation_kind)
+                        .default_disposition
+                        .as_str()
+                })
+                .unwrap_or(ApplicationDisposition::NotApplicable.as_str());
             connection.execute("UPDATE ai_jobs_v2 SET status='completed',execution_outcome='succeeded',application_disposition=?,result_json=?,progress_completed=1,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'", params![disposition,result.to_string(),job_id]).map_err(|e| e.to_string())?;
             if task == "completion_review" {
                 connection.execute("INSERT OR IGNORE INTO notifications(id,job_id,kind,title,target_json) VALUES (?,?,'completion_review','Completion review ready',?)", params![id(),job_id,json!({"entity_type":entity_type,"entity_id":entity_id}).to_string()]).map_err(|e| e.to_string())?;
@@ -961,21 +1142,37 @@ async fn run_inner(
     Ok(())
 }
 
-fn distillation_input(value:&Value,
-) -> Result<crate::application::task_distillation_service::DistillationInput,String> {
-    serde_json::from_value(value.get("distillationInput").cloned().ok_or("distillationInput is required")?,
-    ).map_err(|error|format!("invalid distillation input: {error}"))
+fn distillation_input(
+    value: &Value,
+) -> Result<crate::application::task_distillation_service::DistillationInput, String> {
+    serde_json::from_value(
+        value
+            .get("distillationInput")
+            .cloned()
+            .ok_or("distillationInput is required")?,
+    )
+    .map_err(|error| format!("invalid distillation input: {error}"))
 }
 
 fn finalize_run_distillation(
-    db_path:&Path, job_id:&str, prompt_version:u32, input:&Value, outcome:Result<Value,String>,
+    db_path: &Path,
+    job_id: &str,
+    prompt_version: u32,
+    input: &Value,
+    outcome: Result<Value, String>,
     generation: &str,
-) -> Result<(),String> {
-    use crate::application::task_distillation_service::{canonicalize_semantic_ids,factual_fallback,DistillationResult,
+) -> Result<(), String> {
+    use crate::application::task_distillation_service::{
+        canonicalize_semantic_ids, factual_fallback, DistillationResult,
     };
-    let manifest=distillation_input(input)?;
-    let mut candidate=if manifest.primary_source.is_none() {
-        factual_fallback(&manifest,input.get("runStatus").and_then(Value::as_str).unwrap_or("unknown"),
+    let manifest = distillation_input(input)?;
+    let mut candidate = if manifest.primary_source.is_none() {
+        factual_fallback(
+            &manifest,
+            input
+                .get("runStatus")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown"),
         )
     } else {
         let parsed = outcome.and_then(|value| {
@@ -992,37 +1189,62 @@ fn finalize_run_distillation(
             }
         }
     };
-    crate::application::task_distillation_service::attach_recorded_completion(&manifest, &mut candidate);
-    let semantic = canonicalize_semantic_ids(&manifest, &mut candidate)
-        .and_then(|_| crate::application::task_distillation_service::validate_result(&manifest, &candidate));
+    crate::application::task_distillation_service::attach_recorded_completion(
+        &manifest,
+        &mut candidate,
+    );
+    let semantic = canonicalize_semantic_ids(&manifest, &mut candidate).and_then(|_| {
+        crate::application::task_distillation_service::validate_result(&manifest, &candidate)
+    });
     if let Err(issue) = semantic {
         // Only model semantics fall back. Publication below still enforces exact
         // sources, task revisions, worker ownership and projection transactions.
         candidate = factual_fallback(&manifest, "unknown");
-        candidate.warnings.push(format!("Semantic metadata unavailable; saved Run report and evidence retained: {issue}"));
+        candidate.warnings.push(format!(
+            "Semantic metadata unavailable; saved Run report and evidence retained: {issue}"
+        ));
         canonicalize_semantic_ids(&manifest, &mut candidate)?;
     }
-    let mut connection=database::open(db_path)?;
-    let work_log=crate::native::task_distillation::publish_for_worker(&mut connection,job_id,&manifest,&candidate,PromptId::RunReportDistillation,prompt_version,
+    let mut connection = database::open(db_path)?;
+    let work_log = crate::native::task_distillation::publish_for_worker(
+        &mut connection,
+        job_id,
+        &manifest,
+        &candidate,
+        PromptId::RunReportDistillation,
+        prompt_version,
         generation,
     )?;
 
-    let expected= manifest.expected_journey_revision;
-    let mut journey_manifest=manifest.clone();
-    journey_manifest.projection_kind="task_journey".into();
-    journey_manifest.expected_projection_revision=expected;
+    let expected = manifest.expected_journey_revision;
+    let mut journey_manifest = manifest.clone();
+    journey_manifest.projection_kind = "task_journey".into();
+    journey_manifest.expected_projection_revision = expected;
 
-    let tx=connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
+    let tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     let owns:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM ai_jobs_v2 WHERE id=? AND worker_id=? AND status='running')",params![job_id,generation],|r|r.get(0)).map_err(|e|e.to_string())?;
-    if !owns { return Err("stale_job: report worker no longer owns publication".into()); }
-    let journey_id = format!("journey-{:x}", Sha256::digest(format!("{job_id}:{}",manifest.source_set_hash).as_bytes()));
-    let journey_input=json!({"distillationInput":journey_manifest,"validatedResult":candidate,"sourceRunJobId":job_id});
+    if !owns {
+        return Err("stale_job: report worker no longer owns publication".into());
+    }
+    let journey_id = format!(
+        "journey-{:x}",
+        Sha256::digest(format!("{job_id}:{}", manifest.source_set_hash).as_bytes())
+    );
+    let journey_input = json!({"distillationInput":journey_manifest,"validatedResult":candidate,"sourceRunJobId":job_id});
     tx.execute("INSERT OR IGNORE INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,idempotency_key,prompt_id,prompt_version,source_revision,execution_outcome,application_disposition) VALUES(?,'task_journey_increment','tasks',?,'queued',?,?, 'task_journey_increment',?,?,'pending','pending')",params![&journey_id,&manifest.owner.task_id,journey_input.to_string(),format!("task-journey-increment:{job_id}:{}",manifest.source_set_hash),prompt_definition(PromptId::TaskJourneyIncrement).version,&manifest.source_set_hash]).map_err(|error|error.to_string())?;
     // A retry of the same report resumes its own child; a new report request
     // never attaches to an older failed child with the same source hash.
     tx.execute("UPDATE ai_jobs_v2 SET status='queued',worker_id='',execution_outcome='pending',error_code='',error_message='' WHERE id=? AND status IN ('failed','cancelled')",[&journey_id]).map_err(|e|e.to_string())?;
-    tx.commit().map_err(|e|e.to_string())?;
-    if let Err(error) = apply_task_journey_increment(db_path, &journey_id, &journey_input, generation, Some(job_id)) {
+    tx.commit().map_err(|e| e.to_string())?;
+    if let Err(error) = apply_task_journey_increment(
+        db_path,
+        &journey_id,
+        &journey_input,
+        generation,
+        Some(job_id),
+    ) {
         connection.execute("UPDATE ai_jobs_v2 SET status='failed',execution_outcome='failed',error_code='application_error',error_message=?,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running' AND worker_id=?",params![error,journey_id,generation]).map_err(|e|e.to_string())?;
         return Err(format!("knowledge_preparation_failed: {error}"));
     }
@@ -1031,27 +1253,66 @@ fn finalize_run_distillation(
     Ok(())
 }
 
-fn apply_task_journey_increment(db_path:&Path,job_id:&str,input:&Value,
-    generation: &str, parent: Option<&str>,
-)->Result<(),String>{
+fn apply_task_journey_increment(
+    db_path: &Path,
+    job_id: &str,
+    input: &Value,
+    generation: &str,
+    parent: Option<&str>,
+) -> Result<(), String> {
     use crate::application::task_distillation_service::DistillationResult;
-    let manifest=distillation_input(input)?;
-    let candidate:DistillationResult=serde_json::from_value(input.get("validatedResult").cloned().ok_or("validatedResult is required")?,
-    ).map_err(|error|format!("invalid validated Distillation result: {error}"))?;
-    let mut connection=database::open(db_path)?;
-    let tx=connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
-    if let Some(parent)=parent {
+    let manifest = distillation_input(input)?;
+    let candidate: DistillationResult = serde_json::from_value(
+        input
+            .get("validatedResult")
+            .cloned()
+            .ok_or("validatedResult is required")?,
+    )
+    .map_err(|error| format!("invalid validated Distillation result: {error}"))?;
+    let mut connection = database::open(db_path)?;
+    let tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if let Some(parent) = parent {
         let owns:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM ai_jobs_v2 WHERE id=? AND worker_id=? AND status='running')",params![parent,generation],|r|r.get(0)).map_err(|e|e.to_string())?;
-        if !owns { return Err("stale_job: report worker no longer owns Journey application".into()); }
+        if !owns {
+            return Err("stale_job: report worker no longer owns Journey application".into());
+        }
     }
-    let completed:bool=tx.query_row("SELECT status='completed' FROM ai_jobs_v2 WHERE id=?",[job_id],|r|r.get(0)).map_err(|e|e.to_string())?;
-    if completed { return Ok(()); }
+    let completed: bool = tx
+        .query_row(
+            "SELECT status='completed' FROM ai_jobs_v2 WHERE id=?",
+            [job_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if completed {
+        return Ok(());
+    }
     tx.execute("UPDATE ai_jobs_v2 SET status='running',worker_id=?,attempt=CASE WHEN attempt=0 THEN 1 ELSE attempt END,started_at=COALESCE(started_at,CURRENT_TIMESTAMP) WHERE id=? AND status='queued'",params![generation,job_id]).map_err(|e|e.to_string())?;
-    tx.commit().map_err(|e|e.to_string())?;
-    let publication=if let Some(parent)=parent {
-        crate::native::task_distillation::publish_for_parent_worker(&mut connection,job_id,&manifest,&candidate,(PromptId::TaskJourneyIncrement,prompt_definition(PromptId::TaskJourneyIncrement).version),(generation,parent))?
+    tx.commit().map_err(|e| e.to_string())?;
+    let publication = if let Some(parent) = parent {
+        crate::native::task_distillation::publish_for_parent_worker(
+            &mut connection,
+            job_id,
+            &manifest,
+            &candidate,
+            (
+                PromptId::TaskJourneyIncrement,
+                prompt_definition(PromptId::TaskJourneyIncrement).version,
+            ),
+            (generation, parent),
+        )?
     } else {
-        crate::native::task_distillation::publish_for_worker(&mut connection,job_id,&manifest,&candidate,PromptId::TaskJourneyIncrement,prompt_definition(PromptId::TaskJourneyIncrement).version,generation)?
+        crate::native::task_distillation::publish_for_worker(
+            &mut connection,
+            job_id,
+            &manifest,
+            &candidate,
+            PromptId::TaskJourneyIncrement,
+            prompt_definition(PromptId::TaskJourneyIncrement).version,
+            generation,
+        )?
     };
     connection.execute("UPDATE ai_jobs_v2 SET status='completed',execution_outcome='succeeded',result_json=?,progress_completed=1,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running' AND worker_id=?",params![json!({"projection":publication,"distillation":candidate}).to_string(),job_id,generation]).map_err(|error|error.to_string())?;
     Ok(())
@@ -1059,11 +1320,16 @@ fn apply_task_journey_increment(db_path:&Path,job_id:&str,input:&Value,
 
 fn journey_fallback_title(event_type: &str, locale: &str) -> String {
     let (en, ko) = match event_type {
-        "origin_capture" => ("Idea", "아이디어"), "task_created" => ("Created", "생성"),
-        "refinement_input" => ("Refinement", "정제"), "refinement_applied" => ("Applied", "적용"),
-        "task_updated" => ("Updated", "수정"), "execution_started" => ("Started", "시작"),
-        "work_recorded" => ("Work log", "작업 기록"), "decision_recorded" => ("Decision", "결정"),
-        "task_completed" => ("Completed", "완료"), _ => ("Activity", "활동"),
+        "origin_capture" => ("Idea", "아이디어"),
+        "task_created" => ("Created", "생성"),
+        "refinement_input" => ("Refinement", "정제"),
+        "refinement_applied" => ("Applied", "적용"),
+        "task_updated" => ("Updated", "수정"),
+        "execution_started" => ("Started", "시작"),
+        "work_recorded" => ("Work log", "작업 기록"),
+        "decision_recorded" => ("Decision", "결정"),
+        "task_completed" => ("Completed", "완료"),
+        _ => ("Activity", "활동"),
     };
     if locale.starts_with("ko") { ko } else { en }.to_owned()
 }
@@ -1204,13 +1470,23 @@ async fn prepare_task_journey(
     match crate::native::settings::provider_credentials_for(settings_path, "lineage_inference") {
         Ok((base_url, model, api_key)) => {
             let context = json!({"locale":locale,"events":recorded});
-            let prompt = build_prompt(PromptId::TaskJourney, &json!({"context":context.clone()}),
-            )
-                .map_err(|error| error.to_string())?.content;
+            let prompt = build_prompt(PromptId::TaskJourney, &json!({"context":context.clone()}))
+                .map_err(|error| error.to_string())?
+                .content;
             let request = crate::native::settings::provider_client(settings_path)?
-                .post(format!("{}/chat/completions",base_url.trim_end_matches('/')))
+                .post(format!(
+                    "{}/chat/completions",
+                    base_url.trim_end_matches('/')
+                ))
                 .bearer_auth(api_key)
-                .json(&crate::workflow_foundation::structured_output::request_body(PromptId::TaskJourney,&context,&model,json!(prompt))?)
+                .json(
+                    &crate::workflow_foundation::structured_output::request_body(
+                        PromptId::TaskJourney,
+                        &context,
+                        &model,
+                        json!(prompt),
+                    )?,
+                )
                 .send();
             let response = if let Some(token) = token {
                 tokio::select! { _ = token.cancelled() => return Ok(None), response = request => response }
@@ -1224,11 +1500,20 @@ async fn prepare_task_journey(
                     } else {
                         response.json::<Value>().await.ok()
                     };
-                    match body.ok_or_else(|| "Provider response body was invalid".to_string()).and_then(|body| {
-                        crate::workflow_foundation::structured_output::parse_completion(PromptId::TaskJourney,&context,&body)
-                    }) {
-                        Ok(value) if validate_prompt_output(PromptId::TaskJourney, &value).is_ok()
-                            && value["titles"].is_object() && value["relationships"].is_array() => {
+                    match body
+                        .ok_or_else(|| "Provider response body was invalid".to_string())
+                        .and_then(|body| {
+                            crate::workflow_foundation::structured_output::parse_completion(
+                                PromptId::TaskJourney,
+                                &context,
+                                &body,
+                            )
+                        }) {
+                        Ok(value)
+                            if validate_prompt_output(PromptId::TaskJourney, &value).is_ok()
+                                && value["titles"].is_object()
+                                && value["relationships"].is_array() =>
+                        {
                             suggested = Some(value);
                             model_status = "ai";
                         }
@@ -1237,7 +1522,8 @@ async fn prepare_task_journey(
                     }
                 }
                 Ok(response) => {
-                    model_error = crate::workflow_foundation::structured_output::http_error(response.status())
+                    model_error =
+                        crate::workflow_foundation::structured_output::http_error(response.status())
                 }
                 Err(error) => model_error = error.to_string(),
             }
@@ -1254,6 +1540,7 @@ async fn prepare_task_journey(
     })))
 }
 
+#[cfg(test)]
 pub(crate) async fn ensure_task_journey(
     db_path: &Path,
     settings_path: &Path,
@@ -1415,7 +1702,11 @@ pub(crate) fn finalize_knowledge_draft(
 }
 
 fn finalize_knowledge_draft_for_worker(
-    db_path: &Path, job_id: &str, input: &Value, prepared: &Value, worker: Option<&str>,
+    db_path: &Path,
+    job_id: &str,
+    input: &Value,
+    prepared: &Value,
+    worker: Option<&str>,
 ) -> Result<(), String> {
     let expected_source = prepared
         .get("sourceHash")
@@ -1436,7 +1727,9 @@ fn finalize_knowledge_draft_for_worker(
     }
     if let Some(expected) = input["knowledgeSourceHash"].as_str() {
         let task = input["taskId"].as_str().ok_or("taskId is required")?;
-        let revision = input["expectedTaskRevision"].as_i64().ok_or("expectedTaskRevision is required")?;
+        let revision = input["expectedTaskRevision"]
+            .as_i64()
+            .ok_or("expectedTaskRevision is required")?;
         if super::knowledge_preparation::request_source(&tx, task, revision)? != expected {
             return Err("source_snapshot_stale: Task evidence changed before draft commit".into());
         }
@@ -1481,7 +1774,10 @@ mod foundation_queue_tests {
 
     #[test]
     fn deterministic_completion_validation_is_not_a_transient_retry() {
-        for error in ["completion snapshot requires claims bound to its canonical completion", "completion snapshot requires its exact canonical completion source"] {
+        for error in [
+            "completion snapshot requires claims bound to its canonical completion",
+            "completion snapshot requires its exact canonical completion source",
+        ] {
             assert!(!transient_error(error));
         }
         assert!(transient_error("temporary provider connection timeout"));
@@ -1489,10 +1785,21 @@ mod foundation_queue_tests {
 
     #[test]
     fn knowledge_preparation_retains_recorded_completion_when_model_claims_are_unusable() {
-        for case in ["unbound", "empty", "malformed", "provider_parse", "wrong_revision", "collision", "fake_verified", "valid"] {
-        let root=tempfile::tempdir().unwrap();let db=root.path().join("state.sqlite3");database::initialize(&db).unwrap();
-        let c=database::open(&db).unwrap();
-        c.execute_batch("INSERT INTO tasks(id,current_revision,state,created_at,last_user_activity_at) VALUES('task',1,'completed','2026-01-01','2026-01-01');
+        for case in [
+            "unbound",
+            "empty",
+            "malformed",
+            "provider_parse",
+            "wrong_revision",
+            "collision",
+            "fake_verified",
+            "valid",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let db = root.path().join("state.sqlite3");
+            database::initialize(&db).unwrap();
+            let c = database::open(&db).unwrap();
+            c.execute_batch("INSERT INTO tasks(id,current_revision,state,created_at,last_user_activity_at) VALUES('task',1,'completed','2026-01-01','2026-01-01');
             INSERT INTO task_revisions(task_id,revision,title,content_hash,created_at) VALUES('task',1,'Work','hash','2026-01-01');
             INSERT INTO task_completions(id,task_id,task_revision,evidence,report,operation_id,created_at) VALUES('completion','task',1,'Recorded evidence','Finished','complete','2026-01-02');
             INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('log','task','Original','2026-01-01');
@@ -1500,58 +1807,162 @@ mod foundation_queue_tests {
             INSERT INTO task_work_session_entries(id,session_id,author,kind,body,created_at) VALUES('entry','session','user','note','Inspect','2026-01-01');
             INSERT INTO task_work_session_runs(id,task_id,session_id,submission_key,payload_hash,instruction,user_entry_id,work_log_entry_id,model,workspace_path,context_hash,status,revision,created_at,updated_at) VALUES('run','task','session','key','hash','Inspect','entry','log','model','','hash','failed',1,'2026-01-01','2026-01-01');").unwrap();
 
-        c.execute("UPDATE task_work_session_runs SET status='succeeded',final_report='I tried the local export and chose SQLite. The command was not independently verified.' WHERE id='run'",[]).unwrap();
-        c.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('older-log','task','Earlier attempt','2025-12-01')",[]).unwrap();
-        c.execute("INSERT INTO task_work_session_entries(id,session_id,author,kind,body,created_at) VALUES('older-entry','session','user','note','Earlier attempt','2025-12-01')",[]).unwrap();
-        c.execute("INSERT INTO task_work_session_runs(id,task_id,session_id,submission_key,payload_hash,instruction,user_entry_id,work_log_entry_id,model,workspace_path,context_hash,status,final_report,revision,created_at,updated_at) SELECT 'older-run',task_id,session_id,'older-key',payload_hash,instruction,'older-entry','older-log',model,workspace_path,context_hash,'failed','I tried an earlier approach without a semantic projection.',1,'2025-12-01','2025-12-01' FROM task_work_session_runs WHERE id='run'",[]).unwrap();
-        c.execute("INSERT INTO task_work_session_run_items(run_id,provider_item_id,provider_order,kind,status,content_json,created_at,completed_at) VALUES('run','check',0,'commandExecution','completed',?,'2026-01-01','2026-01-01')",[json!({"command":"check export","exitCode":1,"aggregatedOutput":"Export check failed"}).to_string()]).unwrap();
-        c.execute("INSERT INTO task_work_session_run_items(run_id,provider_item_id,provider_order,kind,status,content_json,created_at,completed_at) SELECT 'older-run','older-check',provider_order,kind,status,content_json,created_at,completed_at FROM task_work_session_run_items WHERE run_id='run'",[]).unwrap();
-        let service=crate::application::task_execution_service::TaskExecutionApplicationService::new(&db);
-        let input=service.distillation_job_input("run","en").unwrap();
-        let manifest=distillation_input(&input).unwrap();
-        let result=crate::application::task_distillation_service::factual_fallback(&manifest,"succeeded");
-        let mut candidate=serde_json::to_value(result).unwrap();
-        match case {
-            "unbound" => candidate["completionSnapshots"][0]["claimIds"]=json!(["missing-model-claim"]),
-            "empty" => candidate["completionSnapshots"][0]["claimIds"]=json!([]),
-            "malformed" => candidate["claims"]=Value::Null,
-            "wrong_revision" => candidate["completionSnapshots"][0]["completionRevision"]=json!("0"),
-            "collision" => {candidate["claims"][0]["statement"]=json!("Paraphrased completion");},
-            "provider_parse" | "valid" => {},
-            "fake_verified" => candidate["claims"][0]["epistemicState"]=json!("verified"),
-            _ => unreachable!(),
-        }
-        candidate["warnings"].as_array_mut().unwrap().push(json!("model fixture marker"));
-        let original:String=c.query_row("SELECT evidence||report FROM task_completions WHERE id='completion'",[],|r|r.get(0)).unwrap();
-        c.execute("INSERT INTO ai_jobs_v2(id,task_kind,status,worker_id,source_revision) VALUES('report','run_report_distillation','running','worker',?)",[input["sourceRevision"].as_str().unwrap()]).unwrap();
-        let outcome=if case=="provider_parse" {Err("invalid provider claim schema".into())} else {Ok(candidate)};
-        finalize_run_distillation(&db,"report",prompt_definition(PromptId::RunReportDistillation).version,&input,outcome,"worker").unwrap();
-        let raw:String=c.query_row("SELECT result_json FROM ai_jobs_v2 WHERE id='report' AND status='completed'",[],|r|r.get(0)).unwrap();
-        let saved:Value=serde_json::from_str(&raw).unwrap();
-        assert_eq!(saved["completionSnapshots"][0]["verificationState"],"recorded");
-        assert!(!saved["claims"].as_array().unwrap().iter().any(|claim|claim["epistemicState"]=="verified"));
-        if !matches!(case,"unbound"|"empty"|"valid") {
-            assert!(saved["warnings"].to_string().contains("Semantic metadata unavailable"),"{case}");
-        } else {
-            assert!(!saved["warnings"].to_string().contains("Semantic metadata unavailable"),"{case}");
-            assert!(saved["warnings"].to_string().contains("model fixture marker"),"{case}");
-        }
-        let mut connection=database::open(&db).unwrap();let tx=connection.transaction().unwrap();
-        let snapshot=crate::native::knowledge_distillation::capture_snapshot_tx(&tx,"task",1,"en").unwrap();
-        assert!(snapshot["sourceManifest"].as_array().unwrap().iter().any(|source|source["type"]=="run_final_report"&&source["content"].as_str().unwrap_or("").contains("chose SQLite")));
-        assert!(snapshot["sourceManifest"].as_array().unwrap().iter().any(|source|source["type"]=="run_completed_item"&&source["role"]=="failed_check"));
-        assert!(saved["claims"].to_string().contains("Export check failed"));
-        assert!(snapshot["sourceManifest"].as_array().unwrap().iter().any(|source|source["type"]=="run_final_report"&&source["id"]=="older-run"));
-        assert!(snapshot["sourceManifest"].as_array().unwrap().iter().any(|source|source["type"]=="run_completed_item"&&source["id"]=="older-check"));
-        assert_eq!(c.query_row("SELECT evidence||report FROM task_completions WHERE id='completion'",[],|r|r.get::<_,String>(0)).unwrap(),original);
-        assert_eq!(c.query_row("SELECT current_revision FROM tasks WHERE id='task'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+            c.execute("UPDATE task_work_session_runs SET status='succeeded',final_report='I tried the local export and chose SQLite. The command was not independently verified.' WHERE id='run'",[]).unwrap();
+            c.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('older-log','task','Earlier attempt','2025-12-01')",[]).unwrap();
+            c.execute("INSERT INTO task_work_session_entries(id,session_id,author,kind,body,created_at) VALUES('older-entry','session','user','note','Earlier attempt','2025-12-01')",[]).unwrap();
+            c.execute("INSERT INTO task_work_session_runs(id,task_id,session_id,submission_key,payload_hash,instruction,user_entry_id,work_log_entry_id,model,workspace_path,context_hash,status,final_report,revision,created_at,updated_at) SELECT 'older-run',task_id,session_id,'older-key',payload_hash,instruction,'older-entry','older-log',model,workspace_path,context_hash,'failed','I tried an earlier approach without a semantic projection.',1,'2025-12-01','2025-12-01' FROM task_work_session_runs WHERE id='run'",[]).unwrap();
+            c.execute("INSERT INTO task_work_session_run_items(run_id,provider_item_id,provider_order,kind,status,content_json,created_at,completed_at) VALUES('run','check',0,'commandExecution','completed',?,'2026-01-01','2026-01-01')",[json!({"command":"check export","exitCode":1,"aggregatedOutput":"Export check failed"}).to_string()]).unwrap();
+            c.execute("INSERT INTO task_work_session_run_items(run_id,provider_item_id,provider_order,kind,status,content_json,created_at,completed_at) SELECT 'older-run','older-check',provider_order,kind,status,content_json,created_at,completed_at FROM task_work_session_run_items WHERE run_id='run'",[]).unwrap();
+            let service =
+                crate::application::task_execution_service::TaskExecutionApplicationService::new(
+                    &db,
+                );
+            let input = service.distillation_job_input("run", "en").unwrap();
+            let manifest = distillation_input(&input).unwrap();
+            let result = crate::application::task_distillation_service::factual_fallback(
+                &manifest,
+                "succeeded",
+            );
+            let mut candidate = serde_json::to_value(result).unwrap();
+            match case {
+                "unbound" => {
+                    candidate["completionSnapshots"][0]["claimIds"] = json!(["missing-model-claim"])
+                }
+                "empty" => candidate["completionSnapshots"][0]["claimIds"] = json!([]),
+                "malformed" => candidate["claims"] = Value::Null,
+                "wrong_revision" => {
+                    candidate["completionSnapshots"][0]["completionRevision"] = json!("0")
+                }
+                "collision" => {
+                    candidate["claims"][0]["statement"] = json!("Paraphrased completion");
+                }
+                "provider_parse" | "valid" => {}
+                "fake_verified" => candidate["claims"][0]["epistemicState"] = json!("verified"),
+                _ => unreachable!(),
+            }
+            candidate["warnings"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("model fixture marker"));
+            let original: String = c
+                .query_row(
+                    "SELECT evidence||report FROM task_completions WHERE id='completion'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            c.execute("INSERT INTO ai_jobs_v2(id,task_kind,status,worker_id,source_revision) VALUES('report','run_report_distillation','running','worker',?)",[input["sourceRevision"].as_str().unwrap()]).unwrap();
+            let outcome = if case == "provider_parse" {
+                Err("invalid provider claim schema".into())
+            } else {
+                Ok(candidate)
+            };
+            finalize_run_distillation(
+                &db,
+                "report",
+                prompt_definition(PromptId::RunReportDistillation).version,
+                &input,
+                outcome,
+                "worker",
+            )
+            .unwrap();
+            let raw: String = c
+                .query_row(
+                    "SELECT result_json FROM ai_jobs_v2 WHERE id='report' AND status='completed'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let saved: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                saved["completionSnapshots"][0]["verificationState"],
+                "recorded"
+            );
+            assert!(!saved["claims"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|claim| claim["epistemicState"] == "verified"));
+            if !matches!(case, "unbound" | "empty" | "valid") {
+                assert!(
+                    saved["warnings"]
+                        .to_string()
+                        .contains("Semantic metadata unavailable"),
+                    "{case}"
+                );
+            } else {
+                assert!(
+                    !saved["warnings"]
+                        .to_string()
+                        .contains("Semantic metadata unavailable"),
+                    "{case}"
+                );
+                assert!(
+                    saved["warnings"]
+                        .to_string()
+                        .contains("model fixture marker"),
+                    "{case}"
+                );
+            }
+            let mut connection = database::open(&db).unwrap();
+            let tx = connection.transaction().unwrap();
+            let snapshot =
+                crate::native::knowledge_distillation::capture_snapshot_tx(&tx, "task", 1, "en")
+                    .unwrap();
+            assert!(snapshot["sourceManifest"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|source| source["type"] == "run_final_report"
+                    && source["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("chose SQLite")));
+            assert!(snapshot["sourceManifest"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|source| source["type"] == "run_completed_item"
+                    && source["role"] == "failed_check"));
+            assert!(saved["claims"].to_string().contains("Export check failed"));
+            assert!(snapshot["sourceManifest"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|source| source["type"] == "run_final_report" && source["id"] == "older-run"));
+            assert!(snapshot["sourceManifest"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|source| source["type"] == "run_completed_item"
+                    && source["id"] == "older-check"));
+            assert_eq!(
+                c.query_row(
+                    "SELECT evidence||report FROM task_completions WHERE id='completion'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                original
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT current_revision FROM tasks WHERE id='task'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
         }
     }
 
     #[test]
     fn failed_downstream_refresh_does_not_trap_the_next_same_source_request() {
-        let root=tempfile::tempdir().unwrap();let db=root.path().join("state.sqlite3");database::initialize(&db).unwrap();
-        let c=database::open(&db).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("state.sqlite3");
+        database::initialize(&db).unwrap();
+        let c = database::open(&db).unwrap();
         c.execute_batch("INSERT INTO tasks(id,current_revision,state,created_at,last_user_activity_at) VALUES('task',1,'completed','2026-01-01','2026-01-01');
             INSERT INTO task_revisions(task_id,revision,title,content_hash,created_at) VALUES('task',1,'Work','hash','2026-01-01');
             INSERT INTO task_completions(id,task_id,task_revision,evidence,report,operation_id,created_at) VALUES('completion','task',1,'Recorded evidence','Finished','complete','2026-01-02');
@@ -1559,24 +1970,61 @@ mod foundation_queue_tests {
             INSERT INTO task_work_sessions(id,task_id,title,created_at,updated_at) VALUES('session','task','Work','2026-01-01','2026-01-01');
             INSERT INTO task_work_session_entries(id,session_id,author,kind,body,created_at) VALUES('entry','session','user','note','Inspect','2026-01-01');
             INSERT INTO task_work_session_runs(id,task_id,session_id,submission_key,payload_hash,instruction,user_entry_id,work_log_entry_id,model,workspace_path,context_hash,status,revision,created_at,updated_at) VALUES('run','task','session','key','hash','Inspect','entry','log','model','','hash','failed',1,'2026-01-01','2026-01-01');").unwrap();
-        let service=crate::application::task_execution_service::TaskExecutionApplicationService::new(&db);
-        let mut first=service.distillation_job_input("run","en").unwrap();
-        first["distillationInput"]["expectedJourneyRevision"]=json!(9);
+        let service =
+            crate::application::task_execution_service::TaskExecutionApplicationService::new(&db);
+        let mut first = service.distillation_job_input("run", "en").unwrap();
+        first["distillationInput"]["expectedJourneyRevision"] = json!(9);
         c.execute("INSERT INTO ai_jobs_v2(id,task_kind,status,worker_id,source_revision) VALUES('report-1','run_report_distillation','running','worker-1',?)",[first["sourceRevision"].as_str().unwrap()]).unwrap();
-        let failure=finalize_run_distillation(&db,"report-1",5,&first,Ok(json!({})),"worker-1").unwrap_err();
-        assert!(failure.contains("stale_projection"),"{failure}");
-        c.execute("UPDATE ai_jobs_v2 SET status='failed' WHERE id='report-1'",[]).unwrap();
-        let second=service.distillation_job_input("run","en").unwrap();
-        assert_eq!(first["sourceRevision"],second["sourceRevision"]);
+        let failure =
+            finalize_run_distillation(&db, "report-1", 5, &first, Ok(json!({})), "worker-1")
+                .unwrap_err();
+        assert!(failure.contains("stale_projection"), "{failure}");
+        c.execute(
+            "UPDATE ai_jobs_v2 SET status='failed' WHERE id='report-1'",
+            [],
+        )
+        .unwrap();
+        let second = service.distillation_job_input("run", "en").unwrap();
+        assert_eq!(first["sourceRevision"], second["sourceRevision"]);
         c.execute("INSERT INTO ai_jobs_v2(id,task_kind,status,worker_id,source_revision) VALUES('report-2','run_report_distillation','running','worker-2',?)",[second["sourceRevision"].as_str().unwrap()]).unwrap();
-        finalize_run_distillation(&db,"report-2",5,&second,Ok(json!({})),"worker-2").unwrap();
+        finalize_run_distillation(&db, "report-2", 5, &second, Ok(json!({})), "worker-2").unwrap();
         assert_eq!(c.query_row("SELECT count(*) FROM ai_jobs_v2 WHERE task_kind='task_journey_increment' AND status='failed'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
         assert_eq!(c.query_row("SELECT count(*) FROM ai_jobs_v2 WHERE task_kind='task_journey_increment' AND status='completed'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
-        assert_eq!(c.query_row("SELECT count(*) FROM ai_jobs_v2 WHERE status='queued'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        let before: String=c.query_row("SELECT result_json FROM ai_jobs_v2 WHERE id='report-2'",[],|r|r.get(0)).unwrap();
-        c.execute("UPDATE ai_jobs_v2 SET status='running',worker_id='new-worker' WHERE id='report-2'",[]).unwrap();
-        assert!(finalize_run_distillation(&db,"report-2",5,&second,Ok(json!({})),"worker-2").unwrap_err().contains("worker"));
-        assert_eq!(c.query_row("SELECT result_json FROM ai_jobs_v2 WHERE id='report-2'",[],|r|r.get::<_,String>(0)).unwrap(),before);
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM ai_jobs_v2 WHERE status='queued'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        let before: String = c
+            .query_row(
+                "SELECT result_json FROM ai_jobs_v2 WHERE id='report-2'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        c.execute(
+            "UPDATE ai_jobs_v2 SET status='running',worker_id='new-worker' WHERE id='report-2'",
+            [],
+        )
+        .unwrap();
+        assert!(
+            finalize_run_distillation(&db, "report-2", 5, &second, Ok(json!({})), "worker-2")
+                .unwrap_err()
+                .contains("worker")
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT result_json FROM ai_jobs_v2 WHERE id='report-2'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            before
+        );
     }
 
     #[tokio::test]
@@ -1585,19 +2033,28 @@ mod foundation_queue_tests {
         let db = root.path().join("state.sqlite3");
         database::initialize(&db).unwrap();
         let input = json!({"taskKind":"user_generation","entityType":"tasks","entityId":"task-1","sourceRevision":"r1","payload":"same"});
-        let key = format!("user_generation:tasks:task-1:{:x}",Sha256::digest(input.to_string().as_bytes()));
+        let key = format!(
+            "user_generation:tasks:task-1:{:x}",
+            Sha256::digest(input.to_string().as_bytes())
+        );
         database::open(&db).unwrap().execute(
             "INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,idempotency_key,prompt_id,prompt_version,source_revision)
              VALUES('existing','user_generation','tasks','task-1','queued',?,?,?,1,'r1')",
             params![input.to_string(),key,PromptId::UserGeneration.as_str()],
         ).unwrap();
         let result = enqueue(
-            db, root.path().join("settings.json"), root.path().join("vault"),
-            JobRegistry::default(), crate::native::semantic::SemanticEngine::new(None), input,
-        ).await.unwrap();
-        assert_eq!(result["id"],"existing");
-        assert_eq!(result["prompt"]["id"],PromptId::UserGeneration.as_str());
-        assert_eq!(result["source_revision"],"r1");
+            db,
+            root.path().join("settings.json"),
+            root.path().join("vault"),
+            JobRegistry::default(),
+            crate::native::semantic::SemanticEngine::new(None),
+            input,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result["id"], "existing");
+        assert_eq!(result["prompt"]["id"], PromptId::UserGeneration.as_str());
+        assert_eq!(result["source_revision"], "r1");
     }
 
     #[tokio::test]
@@ -1622,20 +2079,44 @@ mod foundation_queue_tests {
             "SELECT status,execution_outcome,application_disposition FROM ai_jobs_v2 WHERE id='old'",[],
             |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)),
         ).unwrap();
-        assert_eq!(stored,("stale".into(),"cancelled".into(),"superseded".into()));
+        assert_eq!(
+            stored,
+            ("stale".into(), "cancelled".into(), "superseded".into())
+        );
     }
 }
 
-fn finalize_image_summary(db_path: &Path, vault: &Path, job_id: &str, generation: &str, entity_id: &str, input: &Value, model: &str, source_hash: &str, outcome: Result<Value, String>,
+fn finalize_image_summary(
+    db_path: &Path,
+    vault: &Path,
+    (job_id, generation): (&str, &str),
+    entity_id: &str,
+    input: &Value,
+    (model, source_hash): (&str, &str),
+    outcome: Result<Value, String>,
 ) -> Result<(), String> {
     let mut connection = database::open(db_path)?;
-    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let tx = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
     let running: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM ai_jobs_v2 WHERE id=? AND status='running' AND worker_id=?)", params![job_id,generation], |r| r.get(0)).map_err(|e| e.to_string())?;
-    if !running { return Ok(()); }
-    let result = outcome.and_then(|value| { crate::native::job_results::prepare_result(crate::native::job_results::JobContext {
-        job_id,
-        connection: &tx, db_path, task: "image_summary", entity_id, input, vault, model, source_hash,
-    }, value,
+    if !running {
+        return Ok(());
+    }
+    let result = outcome.and_then(|value| {
+        crate::native::job_results::prepare_result(
+            crate::native::job_results::JobContext {
+                job_id,
+                connection: &tx,
+                db_path,
+                task: "image_summary",
+                entity_id,
+                input,
+                vault,
+                model,
+                source_hash,
+            },
+            value,
         )
     })?;
     tx.execute("UPDATE ai_jobs_v2 SET status='completed',execution_outcome='succeeded',application_disposition='applied',result_json=?,progress_completed=1,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running' AND worker_id=?", params![result.to_string(),job_id,generation]).map_err(|e| e.to_string())?;
@@ -1647,25 +2128,75 @@ mod image_summary_tests {
     use super::*;
 
     #[tokio::test]
-    async fn structured_jobs_and_journey_http_requests_are_strict_and_parse_real_responses(){
-        let (root,db,_task,entry)=fixture();
-        let settings=root.path().join("settings.json");
-        let (base,server)=crate::workflow_foundation::structured_output::test_server::serve(versions(),200).await;
-        crate::native::settings::save_provider(&settings,&json!({"base_url":base,"model":"fixture","api_key":"fixture-key"})).unwrap();
+    async fn structured_jobs_and_journey_http_requests_are_strict_and_parse_real_responses() {
+        let (root, db, _task, entry) = fixture();
+        let settings = root.path().join("settings.json");
+        let (base, server) =
+            crate::workflow_foundation::structured_output::test_server::serve(versions(), 200)
+                .await;
+        crate::native::settings::save_provider(
+            &settings,
+            &json!({"base_url":base,"model":"fixture","api_key":"fixture-key"}),
+        )
+        .unwrap();
         database::open(&db).unwrap().execute("UPDATE ai_jobs_v2 SET status='queued',prompt_id='image_summary',prompt_version=1,input_json=? WHERE id='image-job'",[json!({"entityType":"task_work_log_entries","locale":"ko"}).to_string()]).unwrap();
-        run_inner(&db,&settings,root.path(),(&JobRegistry::default(),&crate::native::semantic::SemanticEngine::new(None)),&CancellationToken::new(),"image-worker","image-job").await.unwrap();
-        let sent=server.await.unwrap();
-        assert_eq!(sent["response_format"]["json_schema"]["name"],"image_summary");
-        assert_eq!(sent["response_format"]["json_schema"]["strict"],true);
-        assert_eq!(database::open(&db).unwrap().query_row("SELECT image_summary FROM task_work_log_entries WHERE id=?",[entry],|r|r.get::<_,String>(0)).unwrap(),"Evidence in the screenshot");
-        let recorded=json!({"events":[{"id":"recorded","type":"work_recorded","detail":{"summary":"Kept"}}],"edges":[]});
-        let (base,server)=crate::workflow_foundation::structured_output::test_server::serve(json!({"titles":{"recorded":{"en":"Kept","ko":"유지"}},"relationships":[]}),200).await;
-        crate::native::settings::save_provider(&settings,&json!({"base_url":base,"model":"fixture"})).unwrap();
-        let graph=prepare_task_journey(&settings,&recorded,"en",None).await.unwrap().unwrap();
-        assert_eq!(graph["modelStatus"],"ai");
-        let sent=server.await.unwrap();
-        assert_eq!(sent["response_format"]["json_schema"]["name"],"task_journey");
-        assert!(sent["response_format"]["json_schema"]["schema"]["properties"]["titles"]["properties"].get("recorded").is_some());
+        run_inner(
+            &db,
+            &settings,
+            root.path(),
+            (
+                &JobRegistry::default(),
+                &crate::native::semantic::SemanticEngine::new(None),
+            ),
+            &CancellationToken::new(),
+            "image-worker",
+            "image-job",
+        )
+        .await
+        .unwrap();
+        let sent = server.await.unwrap();
+        assert_eq!(
+            sent["response_format"]["json_schema"]["name"],
+            "image_summary"
+        );
+        assert_eq!(sent["response_format"]["json_schema"]["strict"], true);
+        assert_eq!(
+            database::open(&db)
+                .unwrap()
+                .query_row(
+                    "SELECT image_summary FROM task_work_log_entries WHERE id=?",
+                    [entry],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "Evidence in the screenshot"
+        );
+        let recorded = json!({"events":[{"id":"recorded","type":"work_recorded","detail":{"summary":"Kept"}}],"edges":[]});
+        let (base, server) = crate::workflow_foundation::structured_output::test_server::serve(
+            json!({"titles":{"recorded":{"en":"Kept","ko":"유지"}},"relationships":[]}),
+            200,
+        )
+        .await;
+        crate::native::settings::save_provider(
+            &settings,
+            &json!({"base_url":base,"model":"fixture"}),
+        )
+        .unwrap();
+        let graph = prepare_task_journey(&settings, &recorded, "en", None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(graph["modelStatus"], "ai");
+        let sent = server.await.unwrap();
+        assert_eq!(
+            sent["response_format"]["json_schema"]["name"],
+            "task_journey"
+        );
+        assert!(
+            sent["response_format"]["json_schema"]["schema"]["properties"]["titles"]["properties"]
+                .get("recorded")
+                .is_some()
+        );
     }
 
     #[test]
@@ -1693,29 +2224,63 @@ mod image_summary_tests {
     }
 
     fn finish(db: &Path, entry: &str, hash: &str, result: Value) -> Result<(), String> {
-        finalize_image_summary(db, db.parent().unwrap(), "image-job", "image-worker", entry, &json!({"entityType":"task_work_log_entries","locale":"ko"}), "test", hash, Ok(result),
+        finalize_image_summary(
+            db,
+            db.parent().unwrap(),
+            ("image-job", "image-worker"),
+            entry,
+            &json!({"entityType":"task_work_log_entries","locale":"ko"}),
+            ("test", hash),
+            Ok(result),
         )
     }
 
-    fn versions() -> Value { json!({"ko":{"summary":"화면의 작업 근거"},"en":{"summary":"Evidence in the screenshot"}}) }
+    fn versions() -> Value {
+        json!({"ko":{"summary":"화면의 작업 근거"},"en":{"summary":"Evidence in the screenshot"}})
+    }
 
     #[test]
     fn task_image_summary_saves_both_languages_and_queue_result_together() {
         let (_root, db, task, entry) = fixture();
-        finish(&db, &entry, &image_source_hash("aGVsbG8=", "image/png"), versions(),
-        ).unwrap();
+        finish(
+            &db,
+            &entry,
+            &image_source_hash("aGVsbG8=", "image/png"),
+            versions(),
+        )
+        .unwrap();
         let service = crate::application::task_service::TaskApplicationService::new(&db);
-        let saved = service.execute("task.get", &json!({"taskId":task})).unwrap();
-        assert_eq!(saved["workLog"][0]["imageSummary"], "Evidence in the screenshot");
-        assert_eq!(saved["workLog"][0]["imageSummaryVersions"]["ko"]["image_summary"], "화면의 작업 근거");
-        assert_eq!(saved["workLog"][0]["imageSummaryVersions"]["en"]["image_summary"], "Evidence in the screenshot");
-        assert_eq!(saved["workLog"][0]["imageSummaryJob"]["status"], "completed");
+        let saved = service
+            .execute("task.get", &json!({"taskId":task}))
+            .unwrap();
+        assert_eq!(
+            saved["workLog"][0]["imageSummary"],
+            "Evidence in the screenshot"
+        );
+        assert_eq!(
+            saved["workLog"][0]["imageSummaryVersions"]["ko"]["image_summary"],
+            "화면의 작업 근거"
+        );
+        assert_eq!(
+            saved["workLog"][0]["imageSummaryVersions"]["en"]["image_summary"],
+            "Evidence in the screenshot"
+        );
+        assert_eq!(
+            saved["workLog"][0]["imageSummaryJob"]["status"],
+            "completed"
+        );
         assert_eq!(result(&db, "image-job").unwrap()["result"]["taskId"], task);
     }
 
     #[test]
     fn invalid_stale_cancelled_and_deleted_image_jobs_write_no_summaries() {
-        for case in ["missing-language", "blank-language", "stale", "cancelled", "retried", "deleted",
+        for case in [
+            "missing-language",
+            "blank-language",
+            "stale",
+            "cancelled",
+            "retried",
+            "deleted",
         ] {
             let (_root, db, task, entry) = fixture();
             let connection = database::open(&db).unwrap();
@@ -1725,20 +2290,41 @@ mod image_summary_tests {
                 "missing-language" => output = json!({"en":{"summary":"Only English"}}),
                 "blank-language" => output["ko"]["summary"] = json!("  "),
                 "stale" => hash = "outdated".into(),
-                "cancelled" => { connection.execute("UPDATE ai_jobs_v2 SET status='cancelled'", []).unwrap(); }
-                "retried" => { connection.execute("UPDATE ai_jobs_v2 SET attempt=attempt+1,worker_id='retry-worker'", [],
+                "cancelled" => {
+                    connection
+                        .execute("UPDATE ai_jobs_v2 SET status='cancelled'", [])
+                        .unwrap();
+                }
+                "retried" => {
+                    connection
+                        .execute(
+                            "UPDATE ai_jobs_v2 SET attempt=attempt+1,worker_id='retry-worker'",
+                            [],
                         )
                         .unwrap();
                 }
-                "deleted" => { crate::application::task_service::TaskApplicationService::new(&db).execute("task.delete", &json!({"taskId":task})).unwrap(); }
+                "deleted" => {
+                    crate::application::task_service::TaskApplicationService::new(&db)
+                        .execute("task.delete", &json!({"taskId":task}))
+                        .unwrap();
+                }
                 _ => unreachable!(),
             }
             let outcome = finish(&db, &entry, &hash, output);
-            assert_eq!(outcome.is_ok(), matches!(case, "cancelled" | "retried"), "{case}: {outcome:?}");
+            assert_eq!(
+                outcome.is_ok(),
+                matches!(case, "cancelled" | "retried"),
+                "{case}: {outcome:?}"
+            );
             let count: i64 = connection.query_row("SELECT count(*) FROM localized_content WHERE entity_type='task_work_log_entries'", [], |r| r.get(0)).unwrap();
             assert_eq!(count, 0, "{case}");
-            let summary: String = connection.query_row("SELECT image_summary FROM task_work_log_entries WHERE id=?", [&entry], |r| r.get(0),
-                ).unwrap();
+            let summary: String = connection
+                .query_row(
+                    "SELECT image_summary FROM task_work_log_entries WHERE id=?",
+                    [&entry],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert!(summary.is_empty(), "{case}");
         }
     }
@@ -1999,8 +2585,7 @@ mod capture_diagnostics_tests {
                 JobRegistry::default(),
                 crate::native::semantic::SemanticEngine::new(None),
                 CancellationToken::new(),
-                "capture-worker".into(),
-                job_id.clone(),
+                ("capture-worker".into(), job_id.clone()),
             )
             .await
             .unwrap_err();
@@ -2058,8 +2643,7 @@ mod capture_diagnostics_tests {
             JobRegistry::default(),
             crate::native::semantic::SemanticEngine::new(None),
             CancellationToken::new(),
-            "capture-worker".into(),
-            job_id.clone(),
+            ("capture-worker".into(), job_id.clone()),
         )
         .await
         .unwrap_err();

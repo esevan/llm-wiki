@@ -1,33 +1,33 @@
-mod completion;
-pub(crate) mod task_publication_status;
 pub(crate) mod capture_distillation;
+mod completion;
 pub(crate) mod conversation_context;
 pub(crate) mod database;
+pub(crate) mod foreground_jobs;
 mod job_results;
+pub mod jobs;
+pub(crate) mod knowledge_archive;
 pub(crate) mod knowledge_distillation;
 mod knowledge_images;
 mod knowledge_preparation;
 pub(crate) mod knowledge_revision_chat;
-pub(crate) mod foreground_jobs;
-pub mod jobs;
 pub(crate) mod lineage;
 pub(crate) mod localization;
-pub(crate) mod knowledge_archive;
 mod migrations;
 mod patches;
 mod projection;
-mod refinement;
-pub(crate) mod retrieval_index;
 pub(crate) mod reference_aware_workbench;
 pub(crate) mod reference_provenance;
+mod refinement;
+pub(crate) mod retrieval_index;
 pub(crate) mod semantic;
+pub(crate) mod session_context_summary;
 pub mod settings;
 pub(crate) mod task_assistance;
 pub(crate) mod task_distillation;
 pub(crate) mod task_execution_runtime;
-pub(crate) mod session_context_summary;
 pub(crate) mod task_hierarchy;
 pub(crate) mod task_journey;
+pub(crate) mod task_publication_status;
 pub(crate) mod vault;
 mod vault_navigation;
 pub(crate) mod work_tracking;
@@ -134,7 +134,9 @@ impl NativeApplication {
                 semantic.clone(),
             )
             .with_job_registry(jobs.clone());
-        if !recovery_pending && !vault_setup_required { let _ = task_hierarchy::publish_pending(&db_path,&vault); }
+        if !recovery_pending && !vault_setup_required {
+            let _ = task_hierarchy::publish_pending(&db_path, &vault);
+        }
         if !recovery_pending && !vault_setup_required {
             let _ = knowledge_archive::recover_pending(&db_path, &vault, &semantic);
             jobs::recover_stored(&db_path, &settings_path, &vault, &jobs, &semantic)?;
@@ -381,7 +383,10 @@ impl NativeApplication {
     }
 
     pub async fn enqueue_job(&self, input: Value) -> NativeResponse {
-        if let Some(response) = self.recovery_block().or_else(|| self.desktop_e2e_failure("jobs.enqueue")) {
+        if let Some(response) = self
+            .recovery_block()
+            .or_else(|| self.desktop_e2e_failure("jobs.enqueue"))
+        {
             return response;
         }
         match jobs::enqueue(
@@ -415,15 +420,20 @@ impl NativeApplication {
             let task_id = match input.get("taskId").and_then(Value::as_str) {
                 Some(value) if !value.is_empty() => value,
                 _ => {
-                    return NativeResponse { status: 400, body: json!({"detail":"taskId is required"}),
+                    return NativeResponse {
+                        status: 400,
+                        body: json!({"detail":"taskId is required"}),
                     }
                 }
             };
             let locale = input.get("locale").and_then(Value::as_str).unwrap_or("en");
-            let snapshot = match task_assistance::task_lineage_for_locale(&self.db_path, task_id, locale) {
-                Ok(value) => value,
-                Err(error) => {
-                        return NativeResponse { status: error_status(&error), body: json!({"detail":error}),
+            let snapshot =
+                match task_assistance::task_lineage_for_locale(&self.db_path, task_id, locale) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        return NativeResponse {
+                            status: error_status(&error),
+                            body: json!({"detail":error}),
                         }
                     }
                 };
@@ -433,24 +443,67 @@ impl NativeApplication {
             };
         }
         if name == "task.distillation.repair" {
-            let task_id=match input.get("taskId").and_then(Value::as_str){Some(value) if !value.is_empty()=>value,_=> {
-                    return NativeResponse{status:400,body:json!({"detail":"taskId is required"}),
+            let task_id = match input.get("taskId").and_then(Value::as_str) {
+                Some(value) if !value.is_empty() => value,
+                _ => {
+                    return NativeResponse {
+                        status: 400,
+                        body: json!({"detail":"taskId is required"}),
                     }
-                }};
-            let connection=match database::open(&self.db_path){Ok(value)=>value,Err(error)=> {
-                    return NativeResponse{status:500,body:json!({"detail":error}),
+                }
+            };
+            let connection = match database::open(&self.db_path) {
+                Ok(value) => value,
+                Err(error) => {
+                    return NativeResponse {
+                        status: 500,
+                        body: json!({"detail":error}),
                     }
-                }};
-            let requested_run=match input.get("runId") {None|Some(Value::Null)=>None,Some(Value::String(id))=>Some(id.as_str()),_=>return NativeResponse{status:400,body:json!({"detail":"runId must be a string"})}};
-            let run_id=match task_distillation::terminal_run_for_repair(&connection,task_id,requested_run){Ok(id)=>id,Err(error)=>return NativeResponse{status:409,body:json!({"detail":error})}};
-            let service=crate::application::task_execution_service::TaskExecutionApplicationService::new(&self.db_path,
+                }
+            };
+            let requested_run = match input.get("runId") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(id)) => Some(id.as_str()),
+                _ => {
+                    return NativeResponse {
+                        status: 400,
+                        body: json!({"detail":"runId must be a string"}),
+                    }
+                }
+            };
+            let run_id = match task_distillation::terminal_run_for_repair(
+                &connection,
+                task_id,
+                requested_run,
+            ) {
+                Ok(id) => id,
+                Err(error) => {
+                    return NativeResponse {
+                        status: 409,
+                        body: json!({"detail":error}),
+                    }
+                }
+            };
+            let service =
+                crate::application::task_execution_service::TaskExecutionApplicationService::new(
+                    &self.db_path,
                 );
-            let mut repair=match service.distillation_job_input(&run_id,input.get("locale").and_then(Value::as_str).unwrap_or("en"),
-            ){Ok(value)=>value,Err(error)=> {
-                    return NativeResponse{status:error_status(&error),body:json!({"detail":error}),
+            let mut repair = match service.distillation_job_input(
+                &run_id,
+                input.get("locale").and_then(Value::as_str).unwrap_or("en"),
+            ) {
+                Ok(value) => value,
+                Err(error) => {
+                    return NativeResponse {
+                        status: error_status(&error),
+                        body: json!({"detail":error}),
                     }
-                }};
-            repair["distillationInput"]["repairReason"]=input.get("reason").cloned().unwrap_or(json!("explicit repair"));
+                }
+            };
+            repair["distillationInput"]["repairReason"] = input
+                .get("reason")
+                .cloned()
+                .unwrap_or(json!("explicit repair"));
             return self.enqueue_job(repair).await;
         }
         if name.starts_with("task-refinement.")
@@ -480,7 +533,10 @@ impl NativeApplication {
                     | "task-knowledge.publish"
                     | "task-knowledge.archive-retry"
             ) && result.status < 300
-                && matches!(result.body["state"].as_str(), Some("approved" | "index_pending"))
+                && matches!(
+                    result.body["state"].as_str(),
+                    Some("approved" | "index_pending")
+                )
             {
                 if let Some(operation_id) = result.body["operationId"].as_str().map(str::to_owned) {
                     let queued = self.enqueue_job(json!({"taskKind":"publication_index","entityType":"knowledge_archive","entityId":operation_id,"sourceRevision":operation_id,"archiveOperationId":operation_id,"retryNonce":if name=="task-knowledge.archive-retry"{Some(uuid::Uuid::new_v4().to_string())}else{None},"automatic":true})).await;
@@ -499,19 +555,39 @@ impl NativeApplication {
         if !(200..300).contains(&response.status) {
             return response;
         }
-        if matches!(name.as_str(),"task.revision"|"task.decision.create"|"task.completion.create"|"task.reopen"|"task.delete") {
-            if let Some(task_id)=input.get("taskId").and_then(Value::as_str) {
+        if matches!(
+            name.as_str(),
+            "task.revision"
+                | "task.decision.create"
+                | "task.completion.create"
+                | "task.reopen"
+                | "task.delete"
+        ) {
+            if let Some(task_id) = input.get("taskId").and_then(Value::as_str) {
                 let mut affected_semantic_ids = Vec::new();
-                if let Ok(connection)=database::open(&self.db_path) {
-                    let source=match name.as_str(){
-                        "task.decision.create"=>Some(("task_decision",response.body.get("id").and_then(Value::as_str).unwrap_or(""),
+                if let Ok(connection) = database::open(&self.db_path) {
+                    let source = match name.as_str() {
+                        "task.decision.create" => Some((
+                            "task_decision",
+                            response
+                                .body
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or(""),
                         )),
-                        "task.completion.create"=>Some(("task_completion",response.body.get("id").and_then(Value::as_str).unwrap_or(""),
+                        "task.completion.create" => Some((
+                            "task_completion",
+                            response
+                                .body
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or(""),
                         )),
-                        "task.revision"|"task.reopen"=>Some(("task_revision",task_id)),
-                        _=>None,
+                        "task.revision" | "task.reopen" => Some(("task_revision", task_id)),
+                        _ => None,
                     };
-                    if let Some((source_type,source_id))=source.filter(|(_,id)|!id.is_empty()){
+                    if let Some((source_type, source_id)) = source.filter(|(_, id)| !id.is_empty())
+                    {
                         affected_semantic_ids = task_distillation::affected_subgraph(
                             &connection,
                             task_id,
@@ -519,43 +595,75 @@ impl NativeApplication {
                             source_id,
                         )
                         .unwrap_or_default();
-                        let _=task_distillation::mark_source_changed(&connection,source_type,source_id,
+                        let _ = task_distillation::mark_source_changed(
+                            &connection,
+                            source_type,
+                            source_id,
                         );
                     }
                     if name == "task.reopen" {
                         let _ = task_distillation::mark_task_reopened(&connection, task_id);
                     } else if name == "task.delete" {
-                        let _=task_distillation::mark_task_changed(&connection,task_id);
+                        let _ = task_distillation::mark_task_changed(&connection, task_id);
                     } else {
                         let _=connection.execute("UPDATE task_distillation_current SET freshness='stale' WHERE owner_type='task_journey' AND owner_id=?",[task_id]);
                     }
                 }
-                if name!="task.delete" {
+                if name != "task.delete" {
                     let latest_run=database::open(&self.db_path).ok().and_then(|connection|connection.query_row("SELECT id FROM task_work_session_runs WHERE task_id=? AND status IN ('succeeded','failed','cancelled','interrupted','needs_attention') ORDER BY finished_at DESC,id DESC LIMIT 1",[task_id],|row|row.get::<_,String>(0)).optional().ok().flatten());
-                    if let Some(run_id)=latest_run {
+                    if let Some(run_id) = latest_run {
                         let service=crate::application::task_execution_service::TaskExecutionApplicationService::new(&self.db_path);
-                        if let Ok(mut refresh)=service.distillation_job_input(&run_id,input.get("locale").and_then(Value::as_str).unwrap_or("en"),
+                        if let Ok(mut refresh) = service.distillation_job_input(
+                            &run_id,
+                            input.get("locale").and_then(Value::as_str).unwrap_or("en"),
                         ) {
-                            refresh["distillationInput"]["repairReason"]=json!(format!("targeted source change: {name}"));
-                            task_distillation::scope_generation_input(&mut refresh, &affected_semantic_ids);
-                            let queued=self.enqueue_job(refresh).await;
-                            if queued.status<300 {response.body["distillationJob"]=queued.body;} else {response.body["distillationQueueError"]=queued.body;}
+                            refresh["distillationInput"]["repairReason"] =
+                                json!(format!("targeted source change: {name}"));
+                            task_distillation::scope_generation_input(
+                                &mut refresh,
+                                &affected_semantic_ids,
+                            );
+                            let queued = self.enqueue_job(refresh).await;
+                            if queued.status < 300 {
+                                response.body["distillationJob"] = queued.body;
+                            } else {
+                                response.body["distillationQueueError"] = queued.body;
+                            }
                         }
                     }
                 }
             }
         }
-        if name == "task.work-log.create" && input["attachment"]["mediaType"].as_str().is_some_and(|media| media.starts_with("image/")) && input["attachment"]["data"].as_str().is_some_and(|data| !data.is_empty()) {
+        if name == "task.work-log.create"
+            && input["attachment"]["mediaType"]
+                .as_str()
+                .is_some_and(|media| media.starts_with("image/"))
+            && input["attachment"]["data"]
+                .as_str()
+                .is_some_and(|data| !data.is_empty())
+        {
             let entry_id = response.body["id"].as_str().unwrap_or("");
             let queued = self.enqueue_job(json!({"taskKind":"image_summary","entityType":"task_work_log_entries","entityId":entry_id,"automatic":true,"locale":input.get("locale").and_then(Value::as_str).unwrap_or("en")})).await;
-            if queued.status < 300 { response.body["imageSummaryJob"] = queued.body; }
-            else { response.body["imageSummaryQueueError"] = queued.body["detail"].clone(); }
+            if queued.status < 300 {
+                response.body["imageSummaryJob"] = queued.body;
+            } else {
+                response.body["imageSummaryQueueError"] = queued.body["detail"].clone();
+            }
         }
 
         if name == "capture.create" {
-            if let Some(job_id) = response.body.pointer("/distillation/jobId").and_then(Value::as_str) {
+            if let Some(job_id) = response
+                .body
+                .pointer("/distillation/jobId")
+                .and_then(Value::as_str)
+            {
                 if let Err(error) = jobs::start_stored(
-                    &self.db_path,&self.settings_path,&self.vault,&self.jobs,&self.semantic,job_id,
+                    &self.db_path,
+                    &self.settings_path,
+                    &self.vault,
+                    &self.jobs,
+                    &self.semantic,
+                    job_id,
                 ) {
                     let connection = database::open(&self.db_path);
                     if let Ok(connection) = connection {
@@ -597,8 +705,11 @@ impl NativeApplication {
                         "entity_id":response.body["id"],"field":field,"source":source
                     }))
                     .await;
-                if queued.status < 300 { response.body["translationJob"] = queued.body; }
-                else { response.body["translationQueueError"] = queued.body["detail"].clone(); }
+                if queued.status < 300 {
+                    response.body["translationJob"] = queued.body;
+                } else {
+                    response.body["translationQueueError"] = queued.body["detail"].clone();
+                }
             }
         }
         response
@@ -687,14 +798,22 @@ impl NativeApplication {
                     .unwrap_or(false),
             )?,
             "vault.browse" => vault_navigation::browse(&self.vault)?,
-            "vault.image" => if id("source")?.starts_with(knowledge_images::PREFIX) {
-                knowledge_images::read(&self.db_path, id("source")?)?
-            } else { vault_navigation::image(&self.vault, id("path")?, id("source")?)? },
+            "vault.image" => {
+                if id("source")?.starts_with(knowledge_images::PREFIX) {
+                    knowledge_images::read(&self.db_path, id("source")?)?
+                } else {
+                    vault_navigation::image(&self.vault, id("path")?, id("source")?)?
+                }
+            }
             "knowledge.read" => {
-                let mut document = vault::read(&self.vault, id("path")?, input.get("locale").and_then(Value::as_str).unwrap_or("en"))?;
+                let mut document = vault::read(
+                    &self.vault,
+                    id("path")?,
+                    input.get("locale").and_then(Value::as_str).unwrap_or("en"),
+                )?;
                 document["tasks"] = vault_navigation::associated_tasks(&self.db_path, id("path")?)?;
                 document
-            },
+            }
             "locale.get" => settings::locale(
                 &self.settings_path,
                 input
@@ -1013,7 +1132,9 @@ mod recovery_tests {
         let task_id = created.body["id"].as_str().unwrap();
         for _ in 0..100 {
             let result = app
-                .execute_workflow(NativeOperation {name:"task.lineage".into(), input:json!({"taskId":task_id,"locale":"ko"}),
+                .execute_workflow(NativeOperation {
+                    name: "task.lineage".into(),
+                    input: json!({"taskId":task_id,"locale":"ko"}),
                 })
                 .await;
             assert_eq!(result.status, 200, "{}", result.body);

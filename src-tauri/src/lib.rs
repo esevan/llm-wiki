@@ -243,16 +243,33 @@ async fn task_session_external_thread_link(
 }
 
 #[tauri::command]
-async fn task_session_models(runtime: tauri::State<'_,native::task_execution_runtime::TaskExecutionRuntime>) -> Result<NativeResponse,String> {
-    Ok(match runtime.model_catalog().await {Ok(body)=>NativeResponse{status:200,body},Err(e)=>execution_error(e)})
+async fn task_session_models(
+    runtime: tauri::State<'_, native::task_execution_runtime::TaskExecutionRuntime>,
+) -> Result<NativeResponse, String> {
+    Ok(match runtime.model_catalog().await {
+        Ok(body) => NativeResponse { status: 200, body },
+        Err(e) => execution_error(e),
+    })
 }
 #[tauri::command]
-async fn task_completion_control(runtime: tauri::State<'_,native::task_execution_runtime::TaskExecutionRuntime>,input:serde_json::Value)->Result<NativeResponse,String>{
-    Ok(match runtime.completion_control(&input).await {Ok(body)=>NativeResponse{status:200,body},Err(e)=>execution_error(e)})
+async fn task_completion_control(
+    runtime: tauri::State<'_, native::task_execution_runtime::TaskExecutionRuntime>,
+    input: serde_json::Value,
+) -> Result<NativeResponse, String> {
+    Ok(match runtime.completion_control(&input).await {
+        Ok(body) => NativeResponse { status: 200, body },
+        Err(e) => execution_error(e),
+    })
 }
 #[tauri::command]
-async fn task_session_queue(runtime: tauri::State<'_,native::task_execution_runtime::TaskExecutionRuntime>,input:serde_json::Value) -> Result<NativeResponse,String> {
-    Ok(match runtime.queue_action(&input).await {Ok(body)=>NativeResponse{status:200,body},Err(e)=>execution_error(e)})
+async fn task_session_queue(
+    runtime: tauri::State<'_, native::task_execution_runtime::TaskExecutionRuntime>,
+    input: serde_json::Value,
+) -> Result<NativeResponse, String> {
+    Ok(match runtime.queue_action(&input).await {
+        Ok(body) => NativeResponse { status: 200, body },
+        Err(e) => execution_error(e),
+    })
 }
 
 #[tauri::command]
@@ -262,9 +279,7 @@ async fn task_session_prepare(
     _on_event: tauri::ipc::Channel<serde_json::Value>,
 ) -> Result<NativeResponse, String> {
     let response = match runtime.prepare(&input).await {
-        Ok(body) => {
-            NativeResponse { status: 200, body }
-        }
+        Ok(body) => NativeResponse { status: 200, body },
         Err(error) => execution_error(error),
     };
     Ok(response)
@@ -277,9 +292,7 @@ async fn task_session_execute(
     _on_event: tauri::ipc::Channel<serde_json::Value>,
 ) -> Result<NativeResponse, String> {
     let response = match runtime.execute(&input).await {
-        Ok(body) => {
-            NativeResponse { status: 200, body }
-        }
+        Ok(body) => NativeResponse { status: 200, body },
         Err(error) => execution_error(error),
     };
     Ok(response)
@@ -298,7 +311,10 @@ fn task_session_execution_subscribe(
             // cannot leave a newly opened consumer on an obsolete baseline.
             Ok(match runtime.snapshot(&input) {
                 Ok(body) => NativeResponse { status: 200, body },
-                Err(error) => { runtime.unsubscribe_channel(&input)?; execution_error(error) }
+                Err(error) => {
+                    runtime.unsubscribe_channel(&input)?;
+                    execution_error(error)
+                }
             })
         }
         Err(error) => Ok(execution_error(error)),
@@ -306,15 +322,27 @@ fn task_session_execution_subscribe(
 }
 
 #[tauri::command]
-fn task_session_execution_ack(runtime: tauri::State<'_, native::task_execution_runtime::TaskExecutionRuntime>, input: serde_json::Value) -> Result<NativeResponse, String> {
+fn task_session_execution_ack(
+    runtime: tauri::State<'_, native::task_execution_runtime::TaskExecutionRuntime>,
+    input: serde_json::Value,
+) -> Result<NativeResponse, String> {
     runtime.acknowledge_channel(&input)?;
-    Ok(NativeResponse { status: 200, body: serde_json::json!({"acknowledged":true}) })
+    Ok(NativeResponse {
+        status: 200,
+        body: serde_json::json!({"acknowledged":true}),
+    })
 }
 
 #[tauri::command]
-fn task_session_execution_unsubscribe(runtime: tauri::State<'_, native::task_execution_runtime::TaskExecutionRuntime>, input: serde_json::Value) -> Result<NativeResponse, String> {
+fn task_session_execution_unsubscribe(
+    runtime: tauri::State<'_, native::task_execution_runtime::TaskExecutionRuntime>,
+    input: serde_json::Value,
+) -> Result<NativeResponse, String> {
     runtime.unsubscribe_channel(&input)?;
-    Ok(NativeResponse { status: 200, body: serde_json::json!({"disposed":true}) })
+    Ok(NativeResponse {
+        status: 200,
+        body: serde_json::json!({"disposed":true}),
+    })
 }
 
 #[tauri::command]
@@ -541,7 +569,11 @@ pub fn run() {
             }
             let codex_home = native::settings::configured_codex_home(&application.settings_path())?;
             let execution_runtime =
-                native::task_execution_runtime::TaskExecutionRuntime::with_distillation_scheduler(execution_service, codex_home, application.clone());
+                native::task_execution_runtime::TaskExecutionRuntime::with_distillation_scheduler(
+                    execution_service,
+                    codex_home,
+                    application.clone(),
+                );
             let background_projector = application.work_tracking_service();
             let mcp_service = application.work_tracking_service();
             let mcp_listener_shutdown = mcp_ipc::McpListenerShutdown::default();
