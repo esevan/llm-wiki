@@ -1321,10 +1321,18 @@ impl TaskExecutionRuntime {
                         | "item/commandExecution/outputDelta"
                 ) =>
             {
-                let recognized = if method == "item/completed" || method == "turn/completed" {
+                let lifecycle = matches!(method.as_str(), "item/completed" | "turn/completed");
+                // Transient events resolve ownership once, then publish synchronously
+                // without an await or durable write between routing and publishing.
+                let transient_identity = if lifecycle {
+                    None
+                } else {
+                    self.run_for_params(params)
+                };
+                let recognized = if lifecycle {
                     self.persist_lifecycle(method, params).await
                 } else {
-                    self.run_for_params(params).is_some()
+                    transient_identity.is_some()
                 };
                 if !recognized {
                     match self.event_may_precede_acceptance(params) {
@@ -1336,17 +1344,17 @@ impl TaskExecutionRuntime {
                 }
                 if method == "turn/completed" {
                     self.clear_live_status(params);
-                } else if method.ends_with("/delta") || method.ends_with("/outputDelta") {
-                    self.update_live_delta(method, params);
-                } else {
-                    self.update_live_status(
-                        params,
-                        if method == "item/completed" {
-                            "completed"
-                        } else {
-                            "running"
-                        },
-                    );
+                } else if method == "item/completed" {
+                    // Keep the existing lookup after durable item persistence.
+                    if let Some(identity) = self.run_for_params(params) {
+                        self.update_live_status(identity, params, "completed");
+                    }
+                } else if let Some(identity) = transient_identity {
+                    if method.ends_with("/delta") || method.ends_with("/outputDelta") {
+                        self.update_live_delta(identity, method, params);
+                    } else {
+                        self.update_live_status(identity, params, "running");
+                    }
                 }
             }
             AppServerEvent::Request {
@@ -1527,10 +1535,12 @@ impl TaskExecutionRuntime {
         self.inner.server.shutdown().await;
     }
 
-    fn update_live_status(&self, params: &Value, status: &str) {
-        let Some((run_id, task_id, session_id)) = self.run_for_params(params) else {
-            return;
-        };
+    fn update_live_status(
+        &self,
+        (run_id, task_id, session_id): (String, String, String),
+        params: &Value,
+        status: &str,
+    ) {
         let _live_order = self.inner.live_order.lock().unwrap();
         let kind = safe_live_kind(params);
         let item = params.get("item").unwrap_or(&Value::Null);
@@ -1554,10 +1564,12 @@ impl TaskExecutionRuntime {
         });
     }
 
-    fn update_live_delta(&self, method: &str, params: &Value) {
-        let Some((run_id, task_id, session_id)) = self.run_for_params(params) else {
-            return;
-        };
+    fn update_live_delta(
+        &self,
+        (run_id, task_id, session_id): (String, String, String),
+        method: &str,
+        params: &Value,
+    ) {
         let _live_order = self.inner.live_order.lock().unwrap();
         let item_id = params
             .get("itemId")
@@ -2315,16 +2327,28 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             .subscribe_channel(&input, recording_channel().0)
             .is_err());
         let params = |delta: &str| json!({"threadId":"stream-thread","turnId":"stream-turn","itemId":"agent","delta":delta});
-        runtime.update_live_delta("item/agentMessage/delta", &params("first"));
+        runtime.update_live_delta(
+            (run.clone(), task.clone(), session.clone()),
+            "item/agentMessage/delta",
+            &params("first"),
+        );
         wait_stream_events(&events, |events| !events.is_empty()).await;
         assert_eq!(
             events.lock().unwrap()[0]["snapshot"]["selectedRun"]["liveStatus"]["text"],
             "first"
         );
         for _ in 0..500 {
-            runtime.update_live_delta("item/agentMessage/delta", &params(" x"));
+            runtime.update_live_delta(
+                (run.clone(), task.clone(), session.clone()),
+                "item/agentMessage/delta",
+                &params(" x"),
+            );
         }
-        runtime.update_live_delta("item/agentMessage/delta", &params(" FINAL-TAIL"));
+        runtime.update_live_delta(
+            (run.clone(), task.clone(), session.clone()),
+            "item/agentMessage/delta",
+            &params(" FINAL-TAIL"),
+        );
         runtime
             .inner
             .service
@@ -2394,9 +2418,13 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         let input = json!({"taskId":task,"sessionId":session,"subscriptionId":"acknowledged"});
         runtime.subscribe_channel(&input, channel).unwrap();
         let params = |text: &str| json!({"threadId":"stream-thread","turnId":"stream-turn","itemId":"agent","delta":text});
-        runtime.update_live_status(&json!({"threadId":"stream-thread","turnId":"stream-turn","item":{"id":"agent","type":"agentMessage"}}), "running");
+        runtime.update_live_status((run.clone(), task.clone(), session.clone()), &json!({"threadId":"stream-thread","turnId":"stream-turn","item":{"id":"agent","type":"agentMessage"}}), "running");
         wait_stream_events(&events, |events| !events.is_empty()).await;
-        runtime.update_live_delta("item/agentMessage/delta", &params("first content"));
+        runtime.update_live_delta(
+            (run.clone(), task.clone(), session.clone()),
+            "item/agentMessage/delta",
+            &params("first content"),
+        );
         wait_stream_events(&events, |events| events.iter().any(|v| v["kind"] == "live")).await;
         assert!(
             events
@@ -2407,7 +2435,11 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             "first content must bypass the 32ms cadence"
         );
         for _ in 0..100 {
-            runtime.update_live_delta("item/agentMessage/delta", &params(" x"));
+            runtime.update_live_delta(
+                (run.clone(), task.clone(), session.clone()),
+                "item/agentMessage/delta",
+                &params(" x"),
+            );
         }
         tokio::time::sleep(std::time::Duration::from_millis(40)).await;
         assert_eq!(
@@ -2522,8 +2554,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             .unwrap();
         let runtime = TaskExecutionRuntime::new(service, None);
 
-        runtime.update_live_delta("item/agentMessage/delta",&json!({"threadId":"live-thread","turnId":"live-turn","itemId":"agent","delta":"Working"}));
+        runtime.update_live_delta((run.clone(), task.clone(), session.clone()), "item/agentMessage/delta",&json!({"threadId":"live-thread","turnId":"live-turn","itemId":"agent","delta":"Working"}));
         runtime.update_live_delta(
+            (run.clone(), task.clone(), session.clone()),
             "item/agentMessage/delta",
             &json!({"threadId":"live-thread","turnId":"live-turn","itemId":"agent","delta":" now"}),
         );
@@ -2532,6 +2565,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             .unwrap();
         assert_eq!(agent["selectedRun"]["liveStatus"]["text"], "Working now");
         runtime.update_live_delta(
+            (run.clone(), task.clone(), session.clone()),
             "item/commandExecution/outputDelta",
             &json!({"threadId":"live-thread","turnId":"live-turn","itemId":"command","delta":"ok"}),
         );
@@ -2648,6 +2682,15 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         )
         .await
         .expect("persisted terminal event for the parent burst");
+        // Await the end of terminal processing, not just the durable signal
+        // that precedes live-tail cleanup.
+        {
+            let _order = runtime.inner.event_order.lock().await;
+            assert_eq!(
+                runtime.inner.live_revision.load(Ordering::SeqCst),
+                164, // early start + 160 deltas + two item completions + terminal clear
+            );
+        }
         let selected = &completed["selectedRun"];
         assert_eq!(selected["turnId"], turn);
         assert!(selected["error"].is_null());
@@ -2759,6 +2802,15 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         })
         .await
         .expect("persisted terminal event and fixture rejections for the child burst");
+        // Await the end of terminal processing, not just the durable signal
+        // that precedes live-tail cleanup.
+        {
+            let _order = runtime.inner.event_order.lock().await;
+            assert_eq!(
+                runtime.inner.live_revision.load(Ordering::SeqCst),
+                3, // two owned item completions + terminal clear; no foreign deltas
+            );
+        }
         assert!(completed["selectedRun"]["error"].is_null());
         assert!(completed["selectedRun"]["finalReport"]
             .as_str()
