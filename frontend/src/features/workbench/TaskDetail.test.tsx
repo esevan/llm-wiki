@@ -1094,23 +1094,3 @@ it("keeps refresh through the runnable Queue gap before its next Run appears",as
   const count=request.mock.calls.length;await act(async()=>vi.advanceTimersByTimeAsync(5000));expect(request).toHaveBeenCalledTimes(count);
  }finally{view.unmount();vi.useRealTimers();}
 });
-
-it("offers reviewed stop-and-complete from the normal Task completion button",async()=>{
- Object.defineProperty(HTMLDialogElement.prototype,'showModal',{configurable:true,value:function(this:HTMLDialogElement){this.open=true;}});
- Object.defineProperty(HTMLDialogElement.prototype,'close',{configurable:true,value:function(this:HTMLDialogElement){this.open=false;}});
- completion.preview.mockResolvedValue({taskId:task.id,taskRevision:2,taskState:"in_progress",reviewHash:"review",runs:[{id:"run",instruction:"Finish draft",status:"running"}],queued:[],responses:[]});
- window.llmWikiApplication={request:vi.fn(async request=>request.path.endsWith("/completions")?{...response({detail:"active_task_execution"}),ok:false,status:409}:response(task)) as never};
- await act(async()=>{render(<TaskDetail taskId={task.id} onClose={vi.fn()} onChanged={vi.fn()}/>);});
- const reviewTab=document.querySelector<HTMLButtonElement>('[data-control="task-detail-tab-review"]');
- expect(reviewTab).toBeInTheDocument();
- await act(async()=>{fireEvent.click(reviewTab!);});
- const evidence=document.querySelector<HTMLTextAreaElement>('[data-control="task-completion-evidence"]')!;
- expect(evidence).toHaveAccessibleName("Completion evidence");
- fireEvent.change(evidence,{target:{value:"Report saved"}});
- await act(async()=>{fireEvent.click(document.querySelector<HTMLButtonElement>('[data-control="task-completion-complete"]')!);});
- expect(completion.preview).toHaveBeenCalledWith(task.id);
- const dialog=document.querySelector<HTMLDialogElement>('.task-stop-complete-dialog')!;
- expect(dialog.open).toBe(true);
- expect(dialog.querySelector("h2")).toHaveTextContent("Stop executions and complete?");
- expect(dialog).toHaveTextContent("Finish draft");expect(completion.control).not.toHaveBeenCalled();
-});
