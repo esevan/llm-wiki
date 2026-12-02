@@ -20,12 +20,13 @@ export interface ReferenceListProps {
   ) => void;
 }
 const pageSize = 20;
+const noInteractions: ReferenceUsageFact[] = [];
 const documentKey = (reference: ExactReferenceBinding) =>
   JSON.stringify([reference.documentId, reference.documentVersion]);
 
 export function ReferenceList({
   references,
-  interactions = [],
+  interactions = noInteractions,
   disabled,
   onOpen,
   onUsage,
@@ -41,32 +42,59 @@ export function ReferenceList({
   const [accepted, setAccepted] = useState(() => references.map(referenceKey));
   // Freeze row membership during reading. A new source or section is admitted
   // only by an explicit acceptance, filter or sort action.
-  const acceptedSet = useMemo(() => new Set(accepted), [accepted]);
-  const pending = references.filter(
-    (reference) => !acceptedSet.has(referenceKey(reference)),
+  const order = useMemo(
+    () => new Map(accepted.map((key, index) => [key, index])),
+    [accepted],
+  );
+  const index = useMemo(() => {
+    const options = {
+      status: new Set<string>(),
+      aspect: new Set<string>(),
+      informationType: new Set<string>(),
+    };
+    const entries = references.map((reference) => {
+      if (reference.status) options.status.add(reference.status);
+      if (reference.aspect) options.aspect.add(reference.aspect);
+      if (reference.informationType)
+        options.informationType.add(reference.informationType);
+      return {
+        reference,
+        key: referenceKey(reference),
+        document: documentKey(reference),
+        searchText:
+          `${reference.title} ${reference.documentId} ${reference.path ?? ""} ${reference.section ?? ""} ${reference.excerpt ?? ""}`.toLocaleLowerCase(),
+      };
+    });
+    return {
+      entries,
+      status: [...options.status].sort(),
+      aspect: [...options.aspect].sort(),
+      informationType: [...options.informationType].sort(),
+    };
+  }, [references]);
+  const pending = useMemo(
+    () => index.entries.filter(({ key }) => !order.has(key)),
+    [index, order],
   );
   const usageByKey = useMemo(() => {
     const facts = new Map<string, Set<string>>();
-    for (const reference of references) {
+    for (const { key, reference } of index.entries) {
       const kinds = new Set<string>();
       if (reference.claimIds?.length) kinds.add("used");
-      facts.set(referenceKey(reference), kinds);
+      facts.set(key, kinds);
     }
     for (const fact of interactions)
       facts.get(referenceKey(fact))?.add(fact.kind);
     return facts;
-  }, [interactions, references]);
+  }, [interactions, index]);
   const groups = useMemo(() => {
-    const order = new Map(accepted.map((key, index) => [key, index]));
-    const filtered = references
-      .filter((reference) => {
-        const key = referenceKey(reference);
+    const search = query.toLocaleLowerCase();
+    const filtered = index.entries
+      .filter(({ reference, key, searchText }) => {
         const kinds = usageByKey.get(key);
         return (
-          acceptedSet.has(key) &&
-          `${reference.title} ${reference.documentId} ${reference.path ?? ""} ${reference.section ?? ""} ${reference.excerpt ?? ""}`
-            .toLocaleLowerCase()
-            .includes(query.toLocaleLowerCase()) &&
+          order.has(key) &&
+          searchText.includes(search) &&
           (status === "all" || reference.status === status) &&
           (aspect === "all" || reference.aspect === aspect) &&
           (type === "all" || reference.informationType === type) &&
@@ -76,20 +104,16 @@ export function ReferenceList({
       })
       .sort(
         (left, right) =>
-          (order.get(referenceKey(left)) ?? 0) -
-          (order.get(referenceKey(right)) ?? 0),
+          (order.get(left.key) ?? 0) - (order.get(right.key) ?? 0),
       );
     const documents = new Map<string, ExactReferenceBinding[]>();
-    for (const reference of filtered) {
-      const key = documentKey(reference);
-      const sections = documents.get(key) ?? [];
-      if (
-        !sections.some(
-          (section) => referenceKey(section) === referenceKey(reference),
-        )
-      )
-        sections.push(reference);
-      documents.set(key, sections);
+    const seen = new Set<string>();
+    for (const { reference, key, document } of filtered) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const sections = documents.get(document);
+      if (sections) sections.push(reference);
+      else documents.set(document, [reference]);
     }
     const result = [...documents.entries()];
     if (sort === "title")
@@ -99,18 +123,7 @@ export function ReferenceList({
           leftKey.localeCompare(rightKey),
       );
     return result;
-  }, [
-    accepted,
-    acceptedSet,
-    references,
-    query,
-    status,
-    aspect,
-    type,
-    usage,
-    sort,
-    usageByKey,
-  ]);
+  }, [index, order, query, status, aspect, type, usage, sort, usageByKey]);
   const totalPages = Math.max(1, Math.ceil(groups.length / pageSize));
   const currentPage = Math.min(page, totalPages - 1);
   const visibleGroups = groups.slice(
@@ -118,52 +131,45 @@ export function ReferenceList({
     (currentPage + 1) * pageSize,
   );
   const visibleReferences = visibleGroups.flatMap(([, sections]) => sections);
-  const acceptArrivals = () =>
-    setAccepted((previous) => {
-      const known = new Set(previous);
-      return [
-        ...previous,
-        ...references.map(referenceKey).filter((key) => !known.has(key)),
-      ];
-    });
+  const acceptArrivals = () => {
+    if (pending.length) {
+      setAccepted((previous) => {
+        const known = new Set(previous);
+        const arrivals = pending
+          .map(({ key }) => key)
+          .filter((key) => !known.has(key));
+        return arrivals.length ? [...previous, ...arrivals] : previous;
+      });
+    }
+  };
   const changeFilter = (change: () => void) => {
     acceptArrivals();
     setPage(0);
     change();
   };
-  const label = (value: string) => {
-    const labels: Record<string, string> = {
-      content: text.aspectContent,
-      applicability: text.aspectApplicability,
-      decision: text.aspectDecision,
-      exploration: text.aspectExploration,
-      knowledge: text.typeKnowledge,
-      idea: text.typeIdea,
-      reference: text.typeReference,
-      raw: text.typeRaw,
-      moc: text.typeMoc,
-      current: text.currentStatus,
-      historical: text.historicalStatus,
-      unverified: text.unverified,
-      deferred: text.deferred,
-      rejected: text.rejected,
-      viewed: text.usageViewed,
-      mentioned: text.usageMentioned,
-      used: text.usageUsed,
-      adopted: text.usageAdopted,
-      excluded: text.usageExcluded,
-      discovered: text.usageDiscovered,
-    };
-    return labels[value] ?? value;
+  const labels: Record<string, string> = {
+    content: text.aspectContent,
+    applicability: text.aspectApplicability,
+    decision: text.aspectDecision,
+    exploration: text.aspectExploration,
+    knowledge: text.typeKnowledge,
+    idea: text.typeIdea,
+    reference: text.typeReference,
+    raw: text.typeRaw,
+    moc: text.typeMoc,
+    current: text.currentStatus,
+    historical: text.historicalStatus,
+    unverified: text.unverified,
+    deferred: text.deferred,
+    rejected: text.rejected,
+    viewed: text.usageViewed,
+    mentioned: text.usageMentioned,
+    used: text.usageUsed,
+    adopted: text.usageAdopted,
+    excluded: text.usageExcluded,
+    discovered: text.usageDiscovered,
   };
-  const options = (key: "status" | "aspect" | "informationType") =>
-    [
-      ...new Set(
-        references
-          .map((reference) => reference[key])
-          .filter((value): value is string => Boolean(value)),
-      ),
-    ].sort();
+  const label = (value: string) => labels[value] ?? value;
   return (
     <section
       className="reference-aware-reference-list"
@@ -191,7 +197,7 @@ export function ReferenceList({
             }
           >
             <option value="all">{text.all}</option>
-            {options("status").map((value) => (
+            {index.status.map((value) => (
               <option key={value} value={value}>
                 {label(value)}
               </option>
@@ -208,7 +214,7 @@ export function ReferenceList({
             }
           >
             <option value="all">{text.allAspects}</option>
-            {options("aspect").map((value) => (
+            {index.aspect.map((value) => (
               <option key={value} value={value}>
                 {label(value)}
               </option>
@@ -225,7 +231,7 @@ export function ReferenceList({
             }
           >
             <option value="all">{text.allTypes}</option>
-            {options("informationType").map((value) => (
+            {index.informationType.map((value) => (
               <option key={value} value={value}>
                 {label(value)}
               </option>

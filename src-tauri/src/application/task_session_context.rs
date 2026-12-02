@@ -60,7 +60,13 @@ impl TaskExecutionApplicationService {
     ) -> Result<Option<Value>, String> {
         self.initial_task_context_with_size(task, session, query, CONTEXT_BUDGET_BYTES)
     }
-    pub(crate) fn initial_task_context_with_size(&self, task: &str, session: &str, query: &str, size: usize) -> Result<Option<Value>, String> {
+    pub(crate) fn initial_task_context_with_size(
+        &self,
+        task: &str,
+        session: &str,
+        query: &str,
+        size: usize,
+    ) -> Result<Option<Value>, String> {
         let mut c = database::open(&self.db_path)?;
         let tx = c.transaction().map_err(|e| e.to_string())?;
         let owned: bool = tx
@@ -77,7 +83,8 @@ impl TaskExecutionApplicationService {
         if sent {
             return Ok(None);
         }
-        let task_row:Option<(i64,String,String,String,String,String,String,String)>=tx.query_row("SELECT t.current_revision,r.title,r.detail,r.outcome,r.scope,r.non_goals,r.validation_criteria,t.created_at FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=? AND NOT EXISTS(SELECT 1 FROM deleted_entities d WHERE d.entity_type='tasks' AND d.entity_id=t.id)",[task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(|e|e.to_string())?;
+        type TaskContextRow = (i64, String, String, String, String, String, String, String);
+        let task_row:Option<TaskContextRow>=tx.query_row("SELECT t.current_revision,r.title,r.detail,r.outcome,r.scope,r.non_goals,r.validation_criteria,t.created_at FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=? AND NOT EXISTS(SELECT 1 FROM deleted_entities d WHERE d.entity_type='tasks' AND d.entity_id=t.id)",[task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))).optional().map_err(|e|e.to_string())?;
         let (revision, title, detail, outcome, scope, non_goals, validation, created) =
             task_row.ok_or("ownership_failure: context Task unavailable")?;
         let mut references = Vec::new();
@@ -131,13 +138,22 @@ mod tests {
     use super::*;
     #[test]
     fn context_size_threshold_uses_exact_utf8_bytes_and_keeps_originals() {
-        let text="한글 context ".repeat(6000);
-        let make=|size|{let mut b=Builder::new("",size);b.push(json!({"type":"work_log","id":"log","createdAt":"now"}),text.clone());b.finish().unwrap()};
-        let original=make(32*1024*1024);let bytes=original["text"].as_str().unwrap().len();
-        assert_eq!(make(bytes)["metadata"]["mode"],"full");
-        let overflow=make(bytes-1);assert_eq!(overflow["metadata"]["mode"],"summary_required");
+        let text = "한글 context ".repeat(6000);
+        let make = |size| {
+            let mut b = Builder::new("", size);
+            b.push(
+                json!({"type":"work_log","id":"log","createdAt":"now"}),
+                text.clone(),
+            );
+            b.finish().unwrap()
+        };
+        let original = make(32 * 1024 * 1024);
+        let bytes = original["text"].as_str().unwrap().len();
+        assert_eq!(make(bytes)["metadata"]["mode"], "full");
+        let overflow = make(bytes - 1);
+        assert_eq!(overflow["metadata"]["mode"], "summary_required");
         assert!(overflow["text"].as_str().unwrap().contains(&text));
-        assert_eq!(CONTEXT_BUDGET_BYTES,65536);
+        assert_eq!(CONTEXT_BUDGET_BYTES, 65536);
     }
 
     #[test]

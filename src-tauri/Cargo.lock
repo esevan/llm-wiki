@@ -2181,6 +2181,7 @@ dependencies = [
  "futures-util",
  "libc",
  "reqwest 0.12.28",
+ "ring",
  "rmcp",
  "rusqlite",
  "schemars 1.2.2",

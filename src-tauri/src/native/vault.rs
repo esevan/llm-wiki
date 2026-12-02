@@ -1,8 +1,7 @@
-use crate::domain::retrieval::{is_indexable_path, parse_document_at_revision};
+use crate::domain::retrieval::{is_indexable_path, parse_document_at_revision, sha256};
 use crate::native::{database, retrieval_index, semantic::SemanticEngine};
 use rusqlite::params;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path};
@@ -99,15 +98,27 @@ pub fn atomic_write(vault: &Path, relative: &str, content: &str) -> Result<(), S
 }
 
 pub(crate) fn document_title(path: &Path, body: &str) -> String {
-    let normalized=body.replace("\r\n","\n");
-    let (header, content) = normalized.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---"))
-        .map(|(head,body)|(Some(head),body)).unwrap_or((None,normalized.as_str()));
-    let declared = header.and_then(|head|serde_yaml::from_str::<Value>(head).ok())
-        .and_then(|v|v["title"].as_str().map(str::to_owned)).filter(|s|!s.trim().is_empty());
-    declared.or_else(||content.lines().find_map(|line|line.strip_prefix("# ").map(str::trim)).filter(|s|!s.is_empty()).map(str::to_owned))
-        .or_else(||path.file_stem().map(|s|s.to_string_lossy().into_owned())).unwrap_or_else(||"Knowledge".into())
+    let normalized = body.replace("\r\n", "\n");
+    let (header, content) = normalized
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---"))
+        .map(|(head, body)| (Some(head), body))
+        .unwrap_or((None, normalized.as_str()));
+    let declared = header
+        .and_then(|head| serde_yaml::from_str::<Value>(head).ok())
+        .and_then(|v| v["title"].as_str().map(str::to_owned))
+        .filter(|s| !s.trim().is_empty());
+    declared
+        .or_else(|| {
+            content
+                .lines()
+                .find_map(|line| line.strip_prefix("# ").map(str::trim))
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+        .or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "Knowledge".into())
 }
-
 
 pub fn index(
     db_path: &Path,
@@ -134,7 +145,10 @@ pub fn index(
             continue;
         }
         let body = fs::read_to_string(entry.path()).map_err(|error| error.to_string())?;
-        let source_hash = format!("{:x}", Sha256::digest(body.as_bytes()));
+        if crate::domain::report::private_report(&path, &body) {
+            continue;
+        }
+        let source_hash = sha256(body.as_bytes());
         let modified_at = entry
             .metadata()
             .map_err(|error| error.to_string())?
@@ -179,11 +193,13 @@ pub fn index(
         }
         let (mut pending, reused) = retrieval_index::persist_document(
             &transaction,
-            &path,
-            &document_title,
-            &body,
-            &source_hash,
-            modified_at,
+            retrieval_index::Document {
+                path: &path,
+                title: &document_title,
+                body: &body,
+                source_hash: &source_hash,
+                modified_at,
+            },
             &units,
             semantic,
             semantic_enabled,
@@ -316,13 +332,25 @@ pub fn read(vault: &Path, relative: &str, requested_locale: &str) -> Result<Valu
     {
         return Err("Knowledge path is outside the Vault".into());
     }
-    if fs::metadata(&canonical).map_err(|_| "Knowledge document is unavailable")?.len() > NOTE_READ_LIMIT {
+    if fs::metadata(&canonical)
+        .map_err(|_| "Knowledge document is unavailable")?
+        .len()
+        > NOTE_READ_LIMIT
+    {
         return Err("Knowledge document exceeds the 10 MiB reader size limit".into());
     }
     let content = fs::read_to_string(&canonical).map_err(|error| error.to_string())?;
+    let inner = canonical
+        .strip_prefix(&canonical_root)
+        .map_err(|_| "Knowledge document not found")?;
+    if crate::domain::report::private_report(relative, &content)
+        || crate::domain::report::private_report(&inner.to_string_lossy(), &content)
+    {
+        return Err("Knowledge document not found".into());
+    }
     let managed =
         content.contains("llm_wiki_managed: true") && content.contains("canonical_locale: en");
-    let source_hash = format!("{:x}", Sha256::digest(content.as_bytes()));
+    let source_hash = sha256(content.as_bytes());
     if managed && requested_locale.to_ascii_lowercase().starts_with("ko") {
         let derived_path = vault.join("Translations").join("ko").join(relative);
         if let Ok(translated) = fs::read_to_string(derived_path) {

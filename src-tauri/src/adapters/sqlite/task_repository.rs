@@ -95,38 +95,31 @@ pub(crate) fn sync_linked_sessions_tx(
     origin_session_id: Option<&str>,
     at: &str,
 ) -> Result<(), String> {
-    let prefix = format!("{operation_id}:");
-    let mut activity = tx
-        .prepare(
-            "SELECT entity_type,entity_id FROM user_activity_events
-             WHERE operation_id=? OR substr(operation_id,1,length(?))=?",
+    let has_sessions: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM work_tracking_sessions)",
+            [],
+            |r| r.get(0),
         )
         .map_err(|error| error.to_string())?;
-    let changed = activity
-        .query_map(params![operation_id, prefix, prefix], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })
-        .map_err(|error| error.to_string())?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.to_string())?;
-    drop(activity);
-    if changed.is_empty() {
+    if !has_sessions {
         return Ok(());
     }
-    // Session events are readable by their owners. Do not copy a cross-connection list of
-    // affected aggregate IDs into every linked session merely to explain a refresh.
-    let payload = serde_json::json!({
-        "operationId": operation_id,
-        "operation": operation,
-    });
-    let payload_text = payload.to_string();
-    let payload_hash = content_hash(&[&payload_text]);
-
+    let prefix = format!("{operation_id}:");
+    // Operation IDs are literal, not patterns. In the binary index ';' is
+    // the byte immediately after ':', so this range selects exactly suffixes
+    // of the operation key without scanning unrelated activity. SQLite's old
+    // text substr/length test matched only the exact key for embedded NULs.
+    let upper_bound = if operation_id.contains('\0') {
+        prefix.clone()
+    } else {
+        format!("{operation_id};")
+    };
     let mut sessions = tx
         .prepare(
-            "WITH changed AS (
+            "WITH changed AS MATERIALIZED (
                 SELECT entity_type,entity_id FROM user_activity_events
-                WHERE operation_id=? OR substr(operation_id,1,length(?))=?
+                WHERE operation_id=? OR (operation_id>=? AND operation_id<?)
              ), affected_sessions AS (
                 SELECT l.session_id FROM work_tracking_links l
                   JOIN changed c ON c.entity_type='task' AND l.entity_type='tasks' AND l.entity_id=c.entity_id
@@ -147,13 +140,25 @@ pub(crate) fn sync_linked_sessions_tx(
         )
         .map_err(|error| error.to_string())?;
     let session_ids = sessions
-        .query_map(params![operation_id, prefix, prefix], |row| {
+        .query_map(params![operation_id, prefix, upper_bound], |row| {
             row.get::<_, String>(0)
         })
         .map_err(|error| error.to_string())?
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| error.to_string())?;
     drop(sessions);
+    if session_ids.is_empty() {
+        return Ok(());
+    }
+
+    // Session events are readable by their owners. Do not copy a cross-connection list of
+    // affected aggregate IDs into every linked session merely to explain a refresh.
+    let payload = serde_json::json!({
+        "operationId": operation_id,
+        "operation": operation,
+    });
+    let payload_text = payload.to_string();
+    let payload_hash = content_hash(&[&payload_text]);
 
     for session_id in session_ids {
         if origin_session_id == Some(session_id.as_str()) {

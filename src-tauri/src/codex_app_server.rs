@@ -83,6 +83,8 @@ pub(crate) struct CodexAppServer {
 
 struct Inner {
     executable: Option<PathBuf>,
+    #[cfg(test)]
+    fixture_script: Option<PathBuf>,
     codex_home: Option<PathBuf>,
     startup: Mutex<()>,
     connection: Mutex<Option<Connection>>,
@@ -101,15 +103,21 @@ struct Connection {
 }
 
 impl CodexAppServer {
+    #[cfg(test)]
     fn from_optional_executable(executable: Option<PathBuf>) -> Self {
         Self::from_optional_executable_and_home(executable, None)
     }
 
-    fn from_optional_executable_and_home(executable: Option<PathBuf>, codex_home: Option<PathBuf>) -> Self {
+    fn from_optional_executable_and_home(
+        executable: Option<PathBuf>,
+        codex_home: Option<PathBuf>,
+    ) -> Self {
         let (events, event_receiver) = mpsc::channel(EVENT_CAPACITY);
         Self {
             inner: Arc::new(Inner {
                 executable,
+                #[cfg(test)]
+                fixture_script: None,
                 codex_home,
                 startup: Mutex::new(()),
                 connection: Mutex::new(None),
@@ -125,6 +133,13 @@ impl CodexAppServer {
     #[cfg(test)]
     pub(crate) fn from_test_executable(executable: PathBuf) -> Self {
         Self::from_optional_executable(Some(executable))
+    }
+
+    #[cfg(test)]
+    fn from_node_fixture(script: PathBuf) -> Self {
+        let mut server = Self::from_test_executable(PathBuf::from("node"));
+        Arc::get_mut(&mut server.inner).unwrap().fixture_script = Some(script);
+        server
     }
 
     pub(crate) fn with_codex_home(codex_home: Option<PathBuf>) -> Self {
@@ -155,6 +170,12 @@ impl CodexAppServer {
             .map(Ok)
             .unwrap_or_else(resolve_codex_executable)?;
         let mut command = Command::new(&executable);
+        // Exercise the real stdio process on every host. Windows cannot execute
+        // a shebang .mjs file; invoke Node explicitly only for this fixture.
+        #[cfg(test)]
+        if let Some(script) = &self.inner.fixture_script {
+            command.arg(script);
+        }
         command
             .arg("app-server")
             .stdin(Stdio::piped())
@@ -166,7 +187,8 @@ impl CodexAppServer {
         if let Some(home) = &self.inner.codex_home {
             command.env("CODEX_HOME", home);
         }
-        let mut child = command.spawn()
+        let mut child = command
+            .spawn()
             .map_err(|error| classify_spawn_error(&executable, error))?;
         let stdin = child
             .stdin
@@ -379,17 +401,13 @@ impl CodexAppServer {
     ) -> Result<RoutedResponse, String> {
         let id = self.inner.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
-        self.inner
-            .pending
-            .lock()
-            .await
-            .insert(
-                (generation, id),
-                PendingRequest {
-                    response: sender,
-                    hold_following_events,
-                },
-            );
+        self.inner.pending.lock().await.insert(
+            (generation, id),
+            PendingRequest {
+                response: sender,
+                hold_following_events,
+            },
+        );
         if let Err(error) = self
             .send_for_generation(
                 generation,
@@ -677,10 +695,7 @@ mod tests {
             &events,
         )
         .await;
-        assert_eq!(
-            receiver.await.unwrap().result.unwrap()["thread"]["id"],
-            "t"
-        );
+        assert_eq!(receiver.await.unwrap().result.unwrap()["thread"]["id"], "t");
 
         route_message(
             3,
@@ -761,12 +776,11 @@ mod tests {
 
         let routed = receiver.await.unwrap();
         assert_eq!(routed.result.as_ref().unwrap()["turn"]["id"], "turn-burst");
-        assert!(tokio::time::timeout(
-            std::time::Duration::from_millis(20),
-            received.recv()
-        )
-        .await
-        .is_err());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), received.recv())
+                .await
+                .is_err()
+        );
         EventBarrierResponse {
             result: routed.result,
             release: routed.release,
@@ -860,9 +874,8 @@ mod tests {
         let fixture = executable_fixture(
             "read _request\necho '{\"id\":1,\"error\":{\"message\":\"authentication required\",\"data\":{\"token\":\"do-not-expose\"}}}'\nsleep 1",
         );
-        let server = CodexAppServer::from_optional_executable(Some(
-            fixture.path().join("codex-fixture"),
-        ));
+        let server =
+            CodexAppServer::from_optional_executable(Some(fixture.path().join("codex-fixture")));
         let error = server.start(7).await.unwrap_err();
         assert_eq!(
             error,
@@ -897,9 +910,8 @@ mod tests {
         let fixture = executable_fixture(
             "read _initialize\necho '{\"id\":1,\"result\":{\"capabilities\":{\"experimentalApi\":true}}}'\nread _initialized\nread _thread_start\necho '{\"id\":2,\"error\":{\"message\":\"thread start refused\",\"data\":{\"secret\":\"hidden\"}}}'\nsleep 1",
         );
-        let server = CodexAppServer::from_optional_executable(Some(
-            fixture.path().join("codex-fixture"),
-        ));
+        let server =
+            CodexAppServer::from_optional_executable(Some(fixture.path().join("codex-fixture")));
         server.start(8).await.unwrap();
         let error = server
             .request("thread/start", json!({"model":"fixture"}))
@@ -915,10 +927,11 @@ mod tests {
     async fn controlled_process_routes_requests_and_terminal_events() {
         let fixture =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fakes/codex_app_server.mjs");
-        if !fixture.is_file() {
-            return;
-        }
-        let server = CodexAppServer::from_optional_executable(Some(fixture));
+        assert!(
+            fixture.is_file(),
+            "Missing Codex app-server process fixture"
+        );
+        let server = CodexAppServer::from_node_fixture(fixture);
         let mut events = server.subscribe().unwrap();
         server.start(11).await.unwrap();
         let (_, started) = server

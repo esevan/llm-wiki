@@ -1,7 +1,9 @@
 mod runtime;
-pub(crate) use runtime::*;
 use crate::workflow_foundation::{validate_retrieval_intent, RetrievalIntent};
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+pub(crate) use runtime::*;
+#[cfg(test)]
+use rusqlite::TransactionBehavior;
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -37,13 +39,46 @@ fn required_fields(value: &Value) -> Result<(), String> {
     Ok(())
 }
 pub(crate) fn validate_planner(value: &Value) -> Result<RetrievalIntent, String> {
-    if value["retrieval"].as_object().is_none_or(|o|o.keys().any(|k| !["needed","reason","queries","aspects","filters","requery"].contains(&k.as_str()))) {return Err("invalid_retrieval_intent".into());}
+    if value["retrieval"].as_object().is_none_or(|o| {
+        o.keys().any(|k| {
+            ![
+                "needed", "reason", "queries", "aspects", "filters", "requery",
+            ]
+            .contains(&k.as_str())
+        })
+    }) {
+        return Err("invalid_retrieval_intent".into());
+    }
     let intent: RetrievalIntent = serde_json::from_value(value["retrieval"].clone())
         .map_err(|e| format!("invalid_retrieval_intent: {e}"))?;
     validate_retrieval_intent(&intent).map_err(|e| e.to_string())?;
-    if intent.queries.len()>4 || intent.aspects.iter().any(|a| !matches!(a.as_str(),"content"|"applicability"|"decision"|"exploration")) || intent.filters.keys().any(|k| !matches!(k.as_str(),"informationTypes"|"statuses")) { return Err("invalid_retrieval_intent".into()); }
-    if intent.filters.values().any(|v|v.as_array().is_none_or(|a|a.len()>16||a.iter().any(|v|!v.is_string()))) {return Err("invalid_retrieval_intent: filters".into());}
-    if intent.requery.as_ref().is_some_and(|r|r.queries.len()>2||r.queries.iter().any(|q|q.chars().count()>500)) {return Err("invalid_retrieval_intent: requery budget".into());}
+    if intent.queries.len() > 4
+        || intent.aspects.iter().any(|a| {
+            !matches!(
+                a.as_str(),
+                "content" | "applicability" | "decision" | "exploration"
+            )
+        })
+        || intent
+            .filters
+            .keys()
+            .any(|k| !matches!(k.as_str(), "informationTypes" | "statuses"))
+    {
+        return Err("invalid_retrieval_intent".into());
+    }
+    if intent.filters.values().any(|v| {
+        v.as_array()
+            .is_none_or(|a| a.len() > 16 || a.iter().any(|v| !v.is_string()))
+    }) {
+        return Err("invalid_retrieval_intent: filters".into());
+    }
+    if intent
+        .requery
+        .as_ref()
+        .is_some_and(|r| r.queries.len() > 2 || r.queries.iter().any(|q| q.chars().count() > 500))
+    {
+        return Err("invalid_retrieval_intent: requery budget".into());
+    }
     Ok(intent)
 }
 pub(crate) fn finalize(preview: &Value, references: &[Value]) -> Result<Value, String> {
@@ -76,15 +111,14 @@ pub(crate) fn finalize(preview: &Value, references: &[Value]) -> Result<Value, S
     }
     Ok(fields.clone())
 }
+#[cfg(test)]
 pub(crate) fn append_generated(
     db: &Path,
     session_id: &str,
-    expected_context: i64,
-    task_revision: Option<i64>,
+    (expected_context, task_revision): (i64, Option<i64>),
     locale: &str,
     fields: &Value,
-    assumptions: &[Value],
-    references: &[Value],
+    (assumptions, references): (&[Value], &[Value]),
     job_id: &str,
 ) -> Result<Value, String> {
     required_fields(fields)?;
@@ -156,6 +190,7 @@ pub(crate) fn compare(db: &Path, preview_id: &str, left: i64, right: i64) -> Res
     .map(|k| json!({"key":k,"state":if a[k]==b[k]{"unchanged"}else{"changed"}}));
     Ok(json!({"left":a,"right":b,"fields":fields}))
 }
+#[cfg(test)]
 pub(crate) fn restore(
     db: &Path,
     preview_id: &str,
@@ -186,7 +221,13 @@ pub(crate) fn restore(
     Ok(json!({"version":next,"derivedFromVersion":source}))
 }
 fn ensure_preview_mutable(c: &rusqlite::Connection, preview: &str) -> Result<(), String> {
-    let session: String = c.query_row("SELECT session_id FROM work_previews WHERE id=?",[preview],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let session: String = c
+        .query_row(
+            "SELECT session_id FROM work_previews WHERE id=?",
+            [preview],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     super::task_assistance::ensure_refinement_mutable(c, &session)
 }
 
@@ -203,7 +244,7 @@ pub(crate) fn start_investigation(
     c.execute("UPDATE work_preview_investigations SET state='changed_context',finished_at=CURRENT_TIMESTAMP WHERE preview_id=? AND kind=? AND state IN ('queued','running')",params![preview_id,kind]).map_err(|e|e.to_string())?;
     let investigation = id();
     c.execute("INSERT INTO work_preview_investigations(id,preview_id,context_revision,kind,state,request_json) VALUES(?,?,?,?,'queued',?)",params![investigation,preview_id,context,kind,request.to_string()]).map_err(|e|e.to_string())?;
-    c.commit().map_err(|e|e.to_string())?;
+    c.commit().map_err(|e| e.to_string())?;
     Ok(investigation)
 }
 pub(crate) fn record_use(
@@ -220,11 +261,13 @@ pub(crate) fn record_use(
     let mut connection = super::database::open(db)?;
     let c = super::database::immediate_transaction(&mut connection)?;
     if let Err(error) = ensure_preview_mutable(&c, preview_id) {
-        if kind == "viewed" { return Ok(()); }
+        if kind == "viewed" {
+            return Ok(());
+        }
         return Err(error);
     }
     c.execute("INSERT INTO reference_interactions(id,preview_id,context_revision,document_id,document_version,section,kind,reason) VALUES(?,?,?,?,?,?,?,?)",params![id(),preview_id,context,reference["documentId"].as_str().unwrap_or(""),reference["documentVersion"].as_str().unwrap_or(""),reference["section"].as_str().unwrap_or(""),kind,reason]).map_err(|e|e.to_string())?;
-    c.commit().map_err(|e|e.to_string())
+    c.commit().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -257,23 +300,26 @@ mod tests {
         let output = json!({"preview":fields("Ship safely"),"claimSources":[{"claimId":"background:approval","documentId":"d","documentVersion":"v1","section":"Approval"}]});
         let final_fields = finalize(&output, &refs).unwrap();
         let first =
-            append_generated(&db, "s", 1, None, "en", &final_fields, &[], &refs, "j1").unwrap();
+            append_generated(&db, "s", (1, None), "en", &final_fields, (&[], &refs), "j1").unwrap();
         let preview = first["previewId"].as_str().unwrap();
         let second = append_generated(
             &db,
             "s",
-            1,
-            None,
+            (1, None),
             "en",
             &fields("Ship carefully"),
-            &[],
-            &refs,
+            (&[], &refs),
             "j2",
         )
         .unwrap();
         assert_eq!(second["version"], 2);
         assert_eq!(
-            compare(&db, preview, 1, 2).unwrap()["fields"].as_array().unwrap().iter().find(|f| f["key"] == "goal").unwrap()["state"],
+            compare(&db, preview, 1, 2).unwrap()["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["key"] == "goal")
+                .unwrap()["state"],
             "changed"
         );
         assert_eq!(restore(&db, preview, 1, 2).unwrap()["version"], 3);
@@ -298,7 +344,8 @@ mod tests {
     #[test]
     fn newer_investigation_marks_prior_context_changed() {
         let (_root, db) = fixture();
-        let p = append_generated(&db, "s", 1, None, "en", &fields("Goal"), &[], &[], "j").unwrap();
+        let p =
+            append_generated(&db, "s", (1, None), "en", &fields("Goal"), (&[], &[]), "j").unwrap();
         let preview = p["previewId"].as_str().unwrap();
         let old = start_investigation(&db, preview, 1, "speculative_search", &json!({})).unwrap();
         start_investigation(&db, preview, 2, "speculative_search", &json!({})).unwrap();
