@@ -1,0 +1,61 @@
+name: Windows write latency ABBA (diagnostic)
+
+# A new workflow cannot be dispatched before it exists on the default branch.
+# Restrict this one-off diagnostic to its dedicated branch; do not merge it.
+on:
+  push:
+    branches: [debug/report-windows-abba-verified]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      BASELINE_SHA: 46a14f53975ee5a4242ca4bb0d4d8d3c48d1ddb9
+      CANDIDATE_SHA: ce8877a2828a8a4763430cc7bc8e174b76e4487a
+      RUST_TEST_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Parse PowerShell diagnostic before builds
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $parseErrors = $null
+          $scriptPath = (Resolve-Path ./diagnostic/.github/diagnostics/windows-write-abba.ps1).Path
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            $scriptPath, [ref]$tokens, [ref]$parseErrors
+          ) | Out-Null
+          if ($parseErrors.Count -gt 0) {
+            $parseErrors | Format-List | Out-String | Write-Host
+            throw 'Windows diagnostic script failed PowerShell parsing.'
+          }
+      - name: Run unchanged native benchmark in ABBA order
+        shell: pwsh
+        run: ./diagnostic/.github/diagnostics/windows-write-abba.ps1
+      - name: Upload diagnostic receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-write-abba-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/windows-write-abba
+          if-no-files-found: warn
+          retention-days: 7
