@@ -1,3 +1,4 @@
+import { prepareReportWriting, restoreReportWriting } from "./reportWritingScenario";
 import { profilePreviewTransition } from "./previewTransitionProfile";
 import { taskClient } from "../services/taskClient";
 import { waitFor, waitForAsync } from "./desktopWait";
@@ -1415,7 +1416,7 @@ export function installDesktopScenario() {
     const introScenario = state.scenario.startsWith("global-intro-");
     if (introSurface !== introScenario) return;
     e2eProviderUrl = state.providerUrl;
-    const steps: string[] = [];
+    const steps: string[] = state.scenario === "report-writing" ? [...state.restoreSteps] : [];
     const step: Step = async (message) => {
       steps.push(message);
       await reportDesktopE2eProgress(steps);
@@ -1440,6 +1441,11 @@ export function installDesktopScenario() {
         executionCwd: state.executionCwd,
       };
       if (state.restoreCapture) {
+        if (state.scenario === "report-writing") {
+          await restoreReportWriting(scenarioHarness, state.restoreCapture);
+          await report({ status: "passed", steps, error: null, coverage: coverage.report() });
+          return;
+        }
         if (state.scenario === "task-refinement-relaunch") return restoredRefinement(state.restoreCapture, state.restoreSteps);
         if (state.scenario === "task-work-session-restart") {
           try {
@@ -1517,6 +1523,10 @@ export function installDesktopScenario() {
         },
         "task-codex-execution": () => runTaskCodexExecutionScenario({...scenarioHarness,providerUrl:e2eProviderUrl}),
         "task-mcp-continuation": taskMcpContinuation,
+        "report-writing": async () => {
+          const captureId = await prepareReportWriting(scenarioHarness, e2eProviderUrl);
+          await report({ status: "relaunch", steps, error: null, capture: captureId, coverage: coverage.report() });
+        },
         "global-shell": () => runShellNavigationScenario(scenarioHarness),
         "global-search": async () => {
           await activateView("search");
@@ -1556,7 +1566,7 @@ export function installDesktopScenario() {
       if (!run)
         throw new Error(`Unknown Task desktop scenario ${state.scenario}`);
       await run(step);
-      if (!["task-persistence", "task-refinement-relaunch", "task-work-session-restart"].includes(state.scenario))
+      if (!["task-persistence", "task-refinement-relaunch", "task-work-session-restart", "report-writing"].includes(state.scenario))
         await report({ status: "passed", steps, error: null, coverage: coverage.report() });
     } catch (error) {
       await report({

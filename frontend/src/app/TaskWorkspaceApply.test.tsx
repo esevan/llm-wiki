@@ -53,6 +53,39 @@ describe('App Task application and lane refresh',()=>{
     expect(document.querySelector('[data-lane="tasks"]')).toHaveTextContent('Applied work');
     expect(document.querySelector('[data-lane="refining"]')).not.toHaveTextContent('Source work');
   });
+  it('continues an in-flight automatic Capture refinement after a newer board is accepted', async () => {
+    let boardRevision = 1;
+    let releaseRefinement!: () => void;
+    const pendingRefinement = new Promise<void>(resolve => { releaseRefinement = resolve; });
+    const request = vi.fn(async ({ path }: { path: string }) => {
+      if (path === '/workbench') return reply({
+        revision: boardRevision, activeShortcuts: [], refiningShortcuts: [],
+        categories: [{ id: 'General', label: 'General', items: [
+          { kind: 'capture', id: 'source', text: 'Source capture' },
+          ...(boardRevision === 2 ? [{ kind: 'capture', id: 'new', text: 'New board capture' }] : []),
+        ] }],
+      });
+      if (path === '/captures/source/refinement') {
+        await pendingRefinement;
+        return reply({ id: 'session', state: 'active', draftRevision: 0, messages: [] });
+      }
+      if (path === '/refinement/session/reference-workspace') return reply({});
+      if (path === '/refinement/session/preview-generations') return reply({ jobId: 'job', status: 'queued' });
+      return reply({ connections: [] });
+    });
+    window.llmWikiApplication = { request };
+    render(<App />);
+    await screen.findByText('Source capture');
+    act(() => window.dispatchEvent(new Event('llm-wiki:task-workbench-refresh')));
+    await waitFor(() => expect(request.mock.calls.some(([input]) => input.path === '/captures/source/refinement')).toBe(true));
+
+    boardRevision = 2;
+    act(() => window.dispatchEvent(new Event('llm-wiki:task-workbench-refresh')));
+    await screen.findByText('New board capture');
+    await act(async () => releaseRefinement());
+    await waitFor(() => expect(request.mock.calls.filter(([input]) =>
+      input.path === '/refinement/session/preview-generations')).toHaveLength(1));
+  });
   it('does not move the card when Apply fails',async()=>{
     const f=fixture('task',true); render(<App/>); fireEvent.click(await open());
     await waitFor(()=>expect(f.request.mock.calls.some(([input])=>input.path.endsWith('/apply'))).toBe(true));

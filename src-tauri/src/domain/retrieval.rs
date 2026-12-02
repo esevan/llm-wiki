@@ -8,17 +8,12 @@ pub const MAX_CONTEXT_TOKENS: usize = 6_000;
 const MAX_UNIT_CHARS: usize = 4_000;
 const RRF_K: f64 = 60.0;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InformationType {
+    #[default]
     Knowledge,
     Idea,
-}
-
-impl Default for InformationType {
-    fn default() -> Self {
-        Self::Knowledge
-    }
 }
 
 impl InformationType {
@@ -244,6 +239,7 @@ pub fn embedding_is_compatible(
         && stored.dimensions.checked_mul(4) == Some(vector_bytes.len())
 }
 
+#[cfg(test)]
 pub fn parse_document(path: &str, markdown: &str) -> ParsedDocument {
     let source_revision = sha256(markdown.as_bytes());
     parse_document_at_revision(path, markdown, source_revision)
@@ -434,18 +430,21 @@ pub fn parse_document_at_revision(
             format!("{section} [{}]", *occurrence)
         };
         let published_knowledge = information_type == InformationType::Knowledge
-            && metadata.as_ref().is_some_and(|m|m.provenance["userApprovedForPublication"] == true);
+            && metadata
+                .as_ref()
+                .is_some_and(|m| m.provenance["userApprovedForPublication"] == true);
         let aspect = if is_applicability_heading(&section) {
             SearchAspect::Applicability
         } else if information_type == InformationType::Idea
-            || (!published_knowledge && matches!(
-                status,
-                Some(
-                    KnowledgeStatus::Unverified
-                        | KnowledgeStatus::Deferred
-                        | KnowledgeStatus::Rejected
-                )
-            ))
+            || (!published_knowledge
+                && matches!(
+                    status,
+                    Some(
+                        KnowledgeStatus::Unverified
+                            | KnowledgeStatus::Deferred
+                            | KnowledgeStatus::Rejected
+                    )
+                ))
         {
             SearchAspect::Exploration
         } else {
@@ -894,9 +893,15 @@ mod tests {
     #[test]
     fn approved_citation_free_knowledge_is_content_without_becoming_verified() {
         let parsed=parse_document("Personal.md","---\nllm_wiki:\n  schema: 1\n  document_id: personal\n  information_type: knowledge\n  status: unverified\n  provenance:\n    userApprovedForPublication: true\n    verification: not_verified\n---\n# My experience\n\nI tried this and it worked for me.");
-        assert!(parsed.units.iter().all(|u|u.aspect==SearchAspect::Content));
-        assert!(parsed.units.iter().all(|u|u.status==Some(KnowledgeStatus::Unverified) && u.decision.is_none()));
-        assert!(parsed.units.iter().all(|u|u.warnings.is_empty()));
+        assert!(parsed
+            .units
+            .iter()
+            .all(|u| u.aspect == SearchAspect::Content));
+        assert!(parsed
+            .units
+            .iter()
+            .all(|u| u.status == Some(KnowledgeStatus::Unverified) && u.decision.is_none()));
+        assert!(parsed.units.iter().all(|u| u.warnings.is_empty()));
     }
     #[test]
     fn parses_standard_yaml_and_explicit_aspects() {
@@ -1087,7 +1092,7 @@ llm_wiki:
             SuccessorResolution::Current(new.unit_id.clone())
         );
         assert!(matches!(
-            resolve_successor(&old, &[old.clone()], &[]),
+            resolve_successor(&old, std::slice::from_ref(&old), &[]),
             SuccessorResolution::Unresolved(_)
         ));
         assert!(matches!(
@@ -1106,11 +1111,11 @@ llm_wiki:
             matches!(resolve_successor(&old, &[old.clone(), cycle], &[]), SuccessorResolution::Unresolved(message) if message.contains("cycle"))
         );
         assert!(matches!(
-            resolve_successor(&new, &[new.clone()], &[]),
+            resolve_successor(&new, std::slice::from_ref(&new), &[]),
             SuccessorResolution::Unresolved(message) if message.contains("conditions")
         ));
         assert!(matches!(
-            resolve_successor(&new, &[new.clone()], &["cloud".into()]),
+            resolve_successor(&new, std::slice::from_ref(&new), &["cloud".into()]),
             SuccessorResolution::Unresolved(message) if message.contains("conditions")
         ));
     }

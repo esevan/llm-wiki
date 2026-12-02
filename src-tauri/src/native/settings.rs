@@ -77,7 +77,9 @@ impl SettingsStore {
     }
 
     fn read(&self, path: &Path) -> Result<AppSettings, String> {
-        let mut snapshots = self.snapshots.lock()
+        let mut snapshots = self
+            .snapshots
+            .lock()
             .map_err(|_| "Application settings lock is unavailable")?;
         if let Some(settings) = snapshots.get(path) {
             return Ok(settings.clone());
@@ -87,8 +89,14 @@ impl SettingsStore {
         Ok(settings)
     }
 
-    fn update(&self, path: &Path, change: impl FnOnce(&mut AppSettings)) -> Result<AppSettings, String> {
-        let mut snapshots = self.snapshots.lock()
+    fn update(
+        &self,
+        path: &Path,
+        change: impl FnOnce(&mut AppSettings),
+    ) -> Result<AppSettings, String> {
+        let mut snapshots = self
+            .snapshots
+            .lock()
             .map_err(|_| "Application settings lock is unavailable")?;
         let mut settings = match snapshots.get(path) {
             Some(settings) => settings.clone(),
@@ -438,14 +446,24 @@ pub fn save_provider(settings_path: &Path, input: &Value) -> Result<Value, Strin
     if !(1..=32).contains(&workers) {
         return Err("Async worker count must be between 1 and 32".into());
     }
-    let timeout = input.get("request_timeout_seconds").map(|value| {
-        value.as_u64().filter(|seconds| (1..=3600).contains(seconds))
-            .ok_or("AI request timeout must be a whole number between 1 and 3600 seconds")
-    }).transpose()?;
-    let context_size = input.get("context_size_bytes").map(|value| {
-        value.as_u64().filter(|bytes| (1024..=32*1024*1024).contains(bytes) && bytes % 1024 == 0)
-            .ok_or("Context Size must be a whole number of KiB between 1 and 32768")
-    }).transpose()?;
+    let timeout = input
+        .get("request_timeout_seconds")
+        .map(|value| {
+            value
+                .as_u64()
+                .filter(|seconds| (1..=3600).contains(seconds))
+                .ok_or("AI request timeout must be a whole number between 1 and 3600 seconds")
+        })
+        .transpose()?;
+    let context_size = input
+        .get("context_size_bytes")
+        .map(|value| {
+            value
+                .as_u64()
+                .filter(|bytes| (1024..=32 * 1024 * 1024).contains(bytes) && bytes % 1024 == 0)
+                .ok_or("Context Size must be a whole number of KiB between 1 and 32768")
+        })
+        .transpose()?;
     let api_key = input
         .get("api_key")
         .and_then(Value::as_str)
@@ -463,10 +481,20 @@ pub fn save_provider(settings_path: &Path, input: &Value) -> Result<Value, Strin
             advanced_tasks,
             report_language: report_language.into(),
             async_worker_count: workers,
-            request_timeout_seconds: timeout.unwrap_or_else(|| settings.provider.as_ref()
-                .map(|provider| provider.request_timeout_seconds)
-                .unwrap_or(DEFAULT_AI_TIMEOUT_SECONDS)),
-            context_size_bytes: context_size.unwrap_or_else(|| settings.provider.as_ref().map(|p|p.context_size_bytes).unwrap_or(DEFAULT_CONTEXT_SIZE_BYTES)),
+            request_timeout_seconds: timeout.unwrap_or_else(|| {
+                settings
+                    .provider
+                    .as_ref()
+                    .map(|provider| provider.request_timeout_seconds)
+                    .unwrap_or(DEFAULT_AI_TIMEOUT_SECONDS)
+            }),
+            context_size_bytes: context_size.unwrap_or_else(|| {
+                settings
+                    .provider
+                    .as_ref()
+                    .map(|p| p.context_size_bytes)
+                    .unwrap_or(DEFAULT_CONTEXT_SIZE_BYTES)
+            }),
             api_key: api_key.or(existing_api_key),
         });
     })?;
@@ -476,7 +504,10 @@ pub fn save_provider(settings_path: &Path, input: &Value) -> Result<Value, Strin
 /// All provider HTTP requests use the latest persisted application setting.
 /// Existing requests retain their deadline; saving applies to the next request.
 pub(crate) fn provider_client(settings_path: &Path) -> Result<reqwest::Client, String> {
-    let seconds = read(settings_path)?.provider.unwrap_or_default().request_timeout_seconds;
+    let seconds = read(settings_path)?
+        .provider
+        .unwrap_or_default()
+        .request_timeout_seconds;
     if !(1..=3600).contains(&seconds) {
         return Err("AI request timeout must be between 1 and 3600 seconds".into());
     }
@@ -487,8 +518,13 @@ pub(crate) fn provider_client(settings_path: &Path) -> Result<reqwest::Client, S
 }
 
 pub(crate) fn context_size_bytes(settings: &Path) -> Result<usize, String> {
-    let size=read(settings)?.provider.unwrap_or_default().context_size_bytes;
-    if !(1024..=32*1024*1024).contains(&size) || size%1024!=0 {return Err("Context Size setting is invalid; save a whole KiB value from 1 to 32768 in AI settings".into());}
+    let size = read(settings)?
+        .provider
+        .unwrap_or_default()
+        .context_size_bytes;
+    if !(1024..=32 * 1024 * 1024).contains(&size) || size % 1024 != 0 {
+        return Err("Context Size setting is invalid; save a whole KiB value from 1 to 32768 in AI settings".into());
+    }
     Ok(size as usize)
 }
 
@@ -527,26 +563,76 @@ mod tests {
 
     #[test]
     fn context_size_defaults_validates_preserves_and_survives_fresh_store() {
-        let parent=Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(".tmp");fs::create_dir_all(&parent).unwrap();
-        let root=tempfile::tempdir_in(parent).unwrap();let path=root.path().join("settings.json");
-        assert_eq!(context_size_bytes(&path).unwrap(),65536);
-        fs::write(&path,r#"{"version":2,"provider":{"baseUrl":"https://example.test/v1","model":"old"}}"#).unwrap();
-        assert_eq!(SettingsStore::default().read(&path).unwrap().provider.unwrap().context_size_bytes,65536);
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join(".tmp");
+        fs::create_dir_all(&parent).unwrap();
+        let root = tempfile::tempdir_in(parent).unwrap();
+        let path = root.path().join("settings.json");
+        assert_eq!(context_size_bytes(&path).unwrap(), 65536);
+        fs::write(
+            &path,
+            r#"{"version":2,"provider":{"baseUrl":"https://example.test/v1","model":"old"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            SettingsStore::default()
+                .read(&path)
+                .unwrap()
+                .provider
+                .unwrap()
+                .context_size_bytes,
+            65536
+        );
         save_provider(&path,&json!({"base_url":"https://example.test/v1","model":"session-unchanged","context_size_bytes":98304})).unwrap();
-        assert_eq!(SettingsStore::default().read(&path).unwrap().provider.unwrap().context_size_bytes,98304);
-        save_provider(&path,&json!({"base_url":"https://example.test/v1","model":"session-unchanged"})).unwrap();assert_eq!(context_size_bytes(&path).unwrap(),98304);
-        for bad in [json!(0),json!(-1),json!(1025),json!(1.5),json!("64"),json!(33555456)] {
-            assert!(save_provider(&path,&json!({"base_url":"https://example.test/v1","context_size_bytes":bad})).is_err());
-            assert_eq!(context_size_bytes(&path).unwrap(),98304);
+        assert_eq!(
+            SettingsStore::default()
+                .read(&path)
+                .unwrap()
+                .provider
+                .unwrap()
+                .context_size_bytes,
+            98304
+        );
+        save_provider(
+            &path,
+            &json!({"base_url":"https://example.test/v1","model":"session-unchanged"}),
+        )
+        .unwrap();
+        assert_eq!(context_size_bytes(&path).unwrap(), 98304);
+        for bad in [
+            json!(0),
+            json!(-1),
+            json!(1025),
+            json!(1.5),
+            json!("64"),
+            json!(33555456),
+        ] {
+            assert!(save_provider(
+                &path,
+                &json!({"base_url":"https://example.test/v1","context_size_bytes":bad})
+            )
+            .is_err());
+            assert_eq!(context_size_bytes(&path).unwrap(), 98304);
         }
-        let malformed=root.path().join("malformed-settings.json");
-        fs::write(&malformed,r#"{"version":2,"provider":{"contextSizeBytes":1025}}"#).unwrap();
-        assert!(context_size_bytes(&malformed).unwrap_err().contains("Context Size setting is invalid"));
+        let malformed = root.path().join("malformed-settings.json");
+        fs::write(
+            &malformed,
+            r#"{"version":2,"provider":{"contextSizeBytes":1025}}"#,
+        )
+        .unwrap();
+        assert!(context_size_bytes(&malformed)
+            .unwrap_err()
+            .contains("Context Size setting is invalid"));
     }
 
     #[test]
     fn singleton_reuses_snapshots_and_keeps_settings_homes_isolated() {
-        assert!(std::ptr::eq(SettingsStore::shared(), SettingsStore::shared()));
+        assert!(std::ptr::eq(
+            SettingsStore::shared(),
+            SettingsStore::shared()
+        ));
         let state = tempfile::tempdir().unwrap();
         let first = state.path().join("first.json");
         let second = state.path().join("second.json");
@@ -582,14 +668,19 @@ mod tests {
             save_locale(&locale_path, &json!({"locale":"ko"})).unwrap();
         });
         let provider = std::thread::spawn(move || {
-            save_provider(&provider_path, &json!({"base_url":"https://example.test/v1","request_timeout_seconds":600})).unwrap();
+            save_provider(
+                &provider_path,
+                &json!({"base_url":"https://example.test/v1","request_timeout_seconds":600}),
+            )
+            .unwrap();
         });
         locale.join().unwrap();
         provider.join().unwrap();
         let settings = read(&path).unwrap();
         assert_eq!(settings.locale.unwrap().value, "ko");
         assert_eq!(settings.provider.unwrap().request_timeout_seconds, 600);
-        let persisted: AppSettings = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let persisted: AppSettings =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(persisted.locale.unwrap().value, "ko");
         assert_eq!(persisted.provider.unwrap().request_timeout_seconds, 600);
     }
@@ -598,26 +689,71 @@ mod tests {
     fn provider_timeout_defaults_persists_and_survives_unrelated_updates() {
         let state = tempfile::tempdir().unwrap();
         let settings_path = state.path().join("settings.json");
-        assert_eq!(provider(&settings_path).unwrap()["request_timeout_seconds"], 180);
+        assert_eq!(
+            provider(&settings_path).unwrap()["request_timeout_seconds"],
+            180
+        );
         let legacy_path = state.path().join("legacy-settings.json");
-        fs::write(&legacy_path, r#"{"provider":{"baseUrl":"https://example.test/v1"}}"#).unwrap();
-        assert_eq!(provider(&legacy_path).unwrap()["request_timeout_seconds"], 180);
-        assert_eq!(provider(&settings_path).unwrap()["request_timeout_seconds"], 180);
+        fs::write(
+            &legacy_path,
+            r#"{"provider":{"baseUrl":"https://example.test/v1"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            provider(&legacy_path).unwrap()["request_timeout_seconds"],
+            180
+        );
+        assert_eq!(
+            provider(&settings_path).unwrap()["request_timeout_seconds"],
+            180
+        );
         let input = json!({"base_url":"https://example.test/v1","request_timeout_seconds":600});
-        assert_eq!(save_provider(&settings_path, &input).unwrap()["request_timeout_seconds"], 600);
-        assert_eq!(read(&settings_path).unwrap().provider.unwrap().request_timeout_seconds, 600);
-        save_provider(&settings_path, &json!({"base_url":"https://example.test/v1","model":"updated"})).unwrap();
-        assert_eq!(provider(&settings_path).unwrap()["request_timeout_seconds"], 600);
+        assert_eq!(
+            save_provider(&settings_path, &input).unwrap()["request_timeout_seconds"],
+            600
+        );
+        assert_eq!(
+            read(&settings_path)
+                .unwrap()
+                .provider
+                .unwrap()
+                .request_timeout_seconds,
+            600
+        );
+        save_provider(
+            &settings_path,
+            &json!({"base_url":"https://example.test/v1","model":"updated"}),
+        )
+        .unwrap();
+        assert_eq!(
+            provider(&settings_path).unwrap()["request_timeout_seconds"],
+            600
+        );
     }
 
     #[test]
     fn invalid_provider_timeouts_do_not_change_saved_configuration() {
         let state = tempfile::tempdir().unwrap();
         let settings_path = state.path().join("settings.json");
-        save_provider(&settings_path, &json!({"base_url":"https://example.test/v1","request_timeout_seconds":240})).unwrap();
+        save_provider(
+            &settings_path,
+            &json!({"base_url":"https://example.test/v1","request_timeout_seconds":240}),
+        )
+        .unwrap();
         let before = fs::read_to_string(&settings_path).unwrap();
-        for timeout in [json!(0), json!(-1), json!(3601), json!(1.5), json!("180"), Value::Null] {
-            assert!(save_provider(&settings_path, &json!({"base_url":"https://example.test/v1","request_timeout_seconds":timeout})).is_err());
+        for timeout in [
+            json!(0),
+            json!(-1),
+            json!(3601),
+            json!(1.5),
+            json!("180"),
+            Value::Null,
+        ] {
+            assert!(save_provider(
+                &settings_path,
+                &json!({"base_url":"https://example.test/v1","request_timeout_seconds":timeout})
+            )
+            .is_err());
             assert_eq!(fs::read_to_string(&settings_path).unwrap(), before);
         }
     }
@@ -630,9 +766,17 @@ mod tests {
 
         let state = tempfile::tempdir().unwrap();
         let settings_path = state.path().join("settings.json");
-        save_provider(&settings_path, &json!({"base_url":"https://example.test/v1","request_timeout_seconds":1})).unwrap();
+        save_provider(
+            &settings_path,
+            &json!({"base_url":"https://example.test/v1","request_timeout_seconds":1}),
+        )
+        .unwrap();
         let short_client = provider_client(&settings_path).unwrap();
-        save_provider(&settings_path, &json!({"base_url":"https://example.test/v1","request_timeout_seconds":3})).unwrap();
+        save_provider(
+            &settings_path,
+            &json!({"base_url":"https://example.test/v1","request_timeout_seconds":3}),
+        )
+        .unwrap();
         let long_client = provider_client(&settings_path).unwrap();
         for (client, should_timeout) in [(short_client, true), (long_client, false)] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -640,17 +784,30 @@ mod tests {
             let server = std::thread::spawn(move || {
                 use std::io::Read;
                 let (mut stream, _) = listener.accept().unwrap();
-                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
                 let mut request = [0; 4096];
-                stream.read(&mut request).unwrap();
-                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\na").unwrap();
+                assert!(stream.read(&mut request).unwrap() > 0);
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\na",
+                    )
+                    .unwrap();
                 std::thread::sleep(Duration::from_millis(1500));
                 let _ = stream.write_all(b"b");
             });
-            let response = client.get(format!("http://{address}")).send().await.unwrap();
+            let response = client
+                .get(format!("http://{address}"))
+                .send()
+                .await
+                .unwrap();
             let body = response.text().await;
-            if should_timeout { assert!(body.unwrap_err().is_timeout()); }
-            else { assert_eq!(body.unwrap(), "ab"); }
+            if should_timeout {
+                assert!(body.unwrap_err().is_timeout());
+            } else {
+                assert_eq!(body.unwrap(), "ab");
+            }
             server.join().unwrap();
         }
     }
@@ -756,7 +913,10 @@ mod tests {
         fs::create_dir(&alternate).unwrap();
         let saved = save_codex_home(&settings_path, &json!({"alternatePath":alternate})).unwrap();
         assert_eq!(saved["mode"], "alternate");
-        assert_eq!(configured_codex_home(&settings_path).unwrap(), Some(alternate.canonicalize().unwrap()));
+        assert_eq!(
+            configured_codex_home(&settings_path).unwrap(),
+            Some(alternate.canonicalize().unwrap())
+        );
 
         let restored = save_codex_home(&settings_path, &json!({"alternatePath":""})).unwrap();
         assert_eq!(restored["mode"], "default");

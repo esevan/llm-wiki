@@ -3,10 +3,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { test } from "node:test";
 
-async function startFakeProvider() {
+async function startFakeProvider({ ipc = false } = {}) {
   const child = spawn(process.execPath, ["tests/fakes/openai_server.mjs", "--port", "0"], {
     cwd: process.cwd(),
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: ipc ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
   });
   const [chunk] = await once(child.stdout, "data");
   return { child, port: Number.parseInt(String(chunk).trim(), 10) };
@@ -127,4 +127,62 @@ test("multimodal Knowledge fixture parses the JSON context before image labels",
   const result=JSON.parse((await response.json()).choices[0].message.content);
   assert.equal(result.article.title,"Diagram guide");
   assert.equal(result.article.claimBindings[0].sourceRefs[0].quote,source.content.body);
+});
+
+test("report fixture emits distinct English and Korean claims and verifier rejects unsupported claims", async (context) => {
+  const { child, port } = await startFakeProvider();
+  context.after(() => child.kill("SIGTERM"));
+  const call = async (system, input) => {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "deterministic-report", messages: [
+        { role: "system", content: system }, { role: "user", content: JSON.stringify(input) },
+      ] }),
+    });
+    assert.equal(response.status, 200);
+    return JSON.parse((await response.json()).choices[0].message.content);
+  };
+  const sources = [{ id: "s1", taskId: "t1", text: "We verified 12 migrations in the acceptance fixture." }];
+  const blocks = [{ id: "b1", taskId: "t1", type: "task" }, { id: "summary", type: "extra" }, { id: "toc", type: "toc" }];
+  for (const [locale, expected] of [["en", "Verified 12 migrations."], ["ko", "마이그레이션 12건을 검증했습니다."]]) {
+    const draft = await call('Return JSON {"sections":[{"blockId":"id","claims":[] }]}', { sources, blocks, locale });
+    assert.equal(draft.sections[0].claims[0].text, expected);
+    assert.deepEqual(draft.sections[1].claimIds, ["accepted-b1", "rejected-b1"]);
+    assert.deepEqual(await call("Independently verify; return confirmedClaimIds", { claims: draft.sections[0].claims }), { confirmedClaimIds: ["accepted-b1"] });
+  }
+});
+
+test("report cancellation fixture holds until abort and cannot block provider shutdown", { timeout: 8000 }, async (context) => {
+  const { child, port } = await startFakeProvider({ ipc: true });
+  context.after(() => child.kill("SIGKILL"));
+  const base = `http://127.0.0.1:${port}`;
+  const startCancellationRequest = (signal) => fetch(`${base}/v1/chat/completions`, {
+    method: "POST", headers: { "content-type": "application/json" }, signal,
+    body: JSON.stringify({ model: "deterministic-report", messages: [
+      { role: "system", content: 'Return JSON {"sections":[{"blockId":"id","claims":[] }]}' },
+      { role: "user", content: JSON.stringify({ audience: "Cancel this draft", locale: "en" }) },
+    ] }),
+  });
+  const waitForHeld = async expected => {
+    const deadline = Date.now()+3000;
+    do {
+      const state = await (await fetch(`${base}/__test/requests`)).json();
+      if (state.heldReportCancellations === expected) return;
+      await new Promise(resolve => setTimeout(resolve,10));
+    } while (Date.now()<deadline);
+    assert.fail(`Expected ${expected} held report requests`);
+  };
+  const controller = new AbortController();
+  const aborted = assert.rejects(startCancellationRequest(controller.signal), { name: "AbortError" });
+  await waitForHeld(1);
+  controller.abort();
+  await aborted;
+  await waitForHeld(0);
+
+  const abandoned = assert.rejects(startCancellationRequest());
+  await waitForHeld(1);
+  const exited = once(child, "exit");
+  child.send({ type: "shutdown" });
+  await abandoned;
+  assert.deepEqual(await exited, [0, null]);
 });

@@ -81,19 +81,51 @@ pub(super) fn prepare_result(context: JobContext<'_>, result: Value) -> Result<V
                 Ok((language.to_owned(), json!({"image_summary":summary})))
             })
             .collect::<Result<serde_json::Map<_, _>, String>>()?;
-        let entity_type = input.get("entityType").and_then(Value::as_str).unwrap_or("solution_progress_entries");
-        let (owner_id, current_image, media_type) = crate::native::jobs::image_source(connection, entity_type, entity_id)?;
-        if entity_type == "task_work_log_entries" { crate::application::task_service::ensure_task_mutable(connection, &owner_id)?; }
-        if crate::native::jobs::image_source_hash(&current_image, &media_type) != expected_source_hash {
+        let entity_type = input
+            .get("entityType")
+            .and_then(Value::as_str)
+            .unwrap_or("solution_progress_entries");
+        let (owner_id, current_image, media_type) =
+            crate::native::jobs::image_source(connection, entity_type, entity_id)?;
+        if entity_type == "task_work_log_entries" {
+            crate::application::task_service::ensure_task_mutable(connection, &owner_id)?;
+        }
+        if crate::native::jobs::image_source_hash(&current_image, &media_type)
+            != expected_source_hash
+        {
             return Err("Work Log image changed while its summary was running".into());
         }
-        crate::native::localization::save_versions(connection, entity_type, entity_id, &Value::Object(localized.clone()))?;
-        let summary = localized[locale]["image_summary"].as_str().ok_or("Image Summary is empty")?;
-        let table = if entity_type == "task_work_log_entries" { "task_work_log_entries" } else { "solution_progress_entries" };
-        let canonical = if entity_type == "task_work_log_entries" { localized["en"]["image_summary"].as_str().unwrap_or(summary) } else { summary };
-        connection.execute(&format!("UPDATE {table} SET image_summary=? WHERE id=?"), params![canonical, entity_id]).map_err(|e| e.to_string())?;
+        crate::native::localization::save_versions(
+            connection,
+            entity_type,
+            entity_id,
+            &Value::Object(localized.clone()),
+        )?;
+        let summary = localized[locale]["image_summary"]
+            .as_str()
+            .ok_or("Image Summary is empty")?;
+        let table = if entity_type == "task_work_log_entries" {
+            "task_work_log_entries"
+        } else {
+            "solution_progress_entries"
+        };
+        let canonical = if entity_type == "task_work_log_entries" {
+            localized["en"]["image_summary"].as_str().unwrap_or(summary)
+        } else {
+            summary
+        };
+        connection
+            .execute(
+                &format!("UPDATE {table} SET image_summary=? WHERE id=?"),
+                params![canonical, entity_id],
+            )
+            .map_err(|e| e.to_string())?;
         let mut result = json!({"summary":summary,"localized_versions":localized,"missing_locales":[],"entry_id":entity_id});
-        result[if entity_type == "task_work_log_entries" { "taskId" } else { "feature_id" }] = json!(owner_id);
+        result[if entity_type == "task_work_log_entries" {
+            "taskId"
+        } else {
+            "feature_id"
+        }] = json!(owner_id);
         return Ok(result);
     }
 
@@ -167,7 +199,9 @@ pub(super) fn prepare_result(context: JobContext<'_>, result: Value) -> Result<V
         if field != table_field {
             return Err("Derived translation field does not match its target".into());
         }
-        let needed = result.get("translation_needed").and_then(Value::as_bool)
+        let needed = result
+            .get("translation_needed")
+            .and_then(Value::as_bool)
             .ok_or("Derived translation requires a translation-necessity review")?;
         if !needed {
             return Ok(json!({"entity_type":entity_type,"entity_id":entity_id,
