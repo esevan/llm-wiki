@@ -94,6 +94,28 @@ describe("Grouped reference rail", () => {
     expect(screen.getByText("No matching references")).toBeVisible();
     expect(screen.getByLabelText("Information type")).toHaveValue("idea");
   });
+  it("searches path and excerpt case-insensitively and opens the exact matched section", () => {
+    const approval = { ...reference("news"), path: "Knowledge/Policy.md" };
+    const decision = {
+      ...reference("news", "Decision"),
+      path: approval.path,
+      excerpt: "Quarterly launch summary",
+    };
+    const replacement = {
+      ...reference("news", "Decision"),
+      documentVersion: "v2",
+      excerpt: "Unrelated replacement",
+    };
+    const open = vi.fn();
+    render(<ReferenceList references={[approval, decision, replacement]} onOpen={open} />);
+    const search = screen.getByLabelText("Search references");
+    fireEvent.change(search, { target: { value: "KNOWLEDGE/POLICY.MD" } });
+    expect(rows()).toHaveLength(2);
+    fireEvent.change(search, { target: { value: "LAUNCH SUMMARY" } });
+    expect(rows()).toHaveLength(1);
+    fireEvent.click(rows()[0]);
+    expect(open).toHaveBeenCalledExactlyOnceWith(decision, [decision]);
+  });
   it("holds new documents and sections pending without moving focus or the selected page", () => {
     const references = Array.from({ length: 25 }, (_, index) =>
       reference(String(index).padStart(2, "0")),
