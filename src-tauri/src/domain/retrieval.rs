@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -865,13 +864,34 @@ fn nonempty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-fn sha256(value: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(value))
+pub(crate) fn sha256(value: &[u8]) -> String {
+    // ring's SHA-256 uses CPU dispatch on macOS/arm64. Keep the same
+    // lowercase wire/storage encoding as the other SHA-256 consumers.
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = ring::digest::digest(&ring::digest::SHA256, value);
+    let mut output = String::with_capacity(64);
+    for &byte in digest.as_ref() {
+        output.push(char::from(HEX[usize::from(byte >> 4)]));
+        output.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    output
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accelerated_sha256_matches_the_persisted_format() {
+        use sha2::{Digest, Sha256};
+
+        let data = "한글 test 🧪".repeat(6_000);
+        let data = data.as_bytes();
+        for length in [0, 1, 55, 56, 63, 64, 65, 128, 4_001, data.len()] {
+            let input = &data[..length];
+            assert_eq!(sha256(input), format!("{:x}", Sha256::digest(input)));
+        }
+    }
 
     fn decision_markdown(
         id: &str,

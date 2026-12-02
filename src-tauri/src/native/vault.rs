@@ -1,8 +1,7 @@
-use crate::domain::retrieval::{is_indexable_path, parse_document_at_revision};
+use crate::domain::retrieval::{is_indexable_path, parse_document_at_revision, sha256};
 use crate::native::{database, retrieval_index, semantic::SemanticEngine};
 use rusqlite::params;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path};
@@ -146,7 +145,7 @@ pub fn index(
             continue;
         }
         let body = fs::read_to_string(entry.path()).map_err(|error| error.to_string())?;
-        let source_hash = format!("{:x}", Sha256::digest(body.as_bytes()));
+        let source_hash = sha256(body.as_bytes());
         let modified_at = entry
             .metadata()
             .map_err(|error| error.to_string())?
@@ -340,7 +339,7 @@ pub fn read(vault: &Path, relative: &str, requested_locale: &str) -> Result<Valu
     let content = fs::read_to_string(&canonical).map_err(|error| error.to_string())?;
     let managed =
         content.contains("llm_wiki_managed: true") && content.contains("canonical_locale: en");
-    let source_hash = format!("{:x}", Sha256::digest(content.as_bytes()));
+    let source_hash = sha256(content.as_bytes());
     if managed && requested_locale.to_ascii_lowercase().starts_with("ko") {
         let derived_path = vault.join("Translations").join("ko").join(relative);
         if let Ok(translated) = fs::read_to_string(derived_path) {
