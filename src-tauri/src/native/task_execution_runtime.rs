@@ -4,7 +4,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex as StdMutex,
@@ -66,6 +66,7 @@ enum LiveDelivery {
 #[derive(Clone, Debug, Default)]
 struct ExecutionSignal {
     ephemeral: bool,
+    live_revision: Option<u64>,
     task_id: String,
     session_id: String,
     run_id: String,
@@ -1193,6 +1194,9 @@ impl TaskExecutionRuntime {
         let mut pending: Option<ExecutionSignal> = None;
         let mut next_live = tokio::time::Instant::now();
         let mut known_run = String::new();
+        // Only keep terminal identities from the latest bounded scoped snapshot.
+        let mut terminal_runs = HashSet::new();
+        let mut terminal_snapshot_revision = 0;
         let mut base_revision = 0;
         let mut content_item = String::new();
         loop {
@@ -1206,6 +1210,14 @@ impl TaskExecutionRuntime {
                         Err(broadcast::error::RecvError::Lagged(_)) => ExecutionSignal::default(),
                         Err(broadcast::error::RecvError::Closed) => break,
                     };
+                    if signal.ephemeral
+                        && signal.live_revision.is_some_and(|revision| revision <= terminal_snapshot_revision)
+                        && terminal_runs.contains(&signal.run_id)
+                    {
+                        // A lag recovery may already have shown completion while
+                        // the ring still holds that run's obsolete live updates.
+                        continue;
+                    }
                     if signal.ephemeral && known_run == signal.run_id {
                         let item = self.live_content_key(&signal.run_id);
                         if item != content_item || tokio::time::Instant::now() >= next_live {
@@ -1225,6 +1237,18 @@ impl TaskExecutionRuntime {
                     let Ok(snapshot) = self.snapshot(&json!({"taskId":task,"sessionId":session,"runId":run})) else { break; };
                     base_revision = snapshot["revision"].as_u64().unwrap_or(0) / 1_000_000_000 * 1_000_000_000;
                     known_run = snapshot["activeRunId"].as_str().unwrap_or("").to_owned();
+                    terminal_snapshot_revision = snapshot["liveRevision"].as_u64().unwrap_or(0);
+                    terminal_runs.clear();
+                    if let Some(runs) = snapshot["runs"].as_array() {
+                        terminal_runs.extend(runs.iter().filter_map(|run| {
+                            // needs_attention can be reconciled; a retry of a truly
+                            // terminal run has a new identity.
+                            match run["status"].as_str() {
+                                Some("succeeded" | "failed" | "cancelled" | "interrupted") => run["id"].as_str().map(str::to_owned),
+                                _ => None,
+                            }
+                        }));
+                    }
                     content_item = self.live_content_key(&known_run);
                     if channel.send(json!({"kind":"snapshot","snapshot":snapshot})).is_err() { break; }
                     next_live = tokio::time::Instant::now() + cadence;
@@ -1555,9 +1579,14 @@ impl TaskExecutionRuntime {
                 "output":item.get("aggregatedOutput").and_then(Value::as_str).map(|value|safe_external_text(value,20_000)),
             }),
         );
-        self.inner.live_revision.fetch_add(1, Ordering::SeqCst);
+        let revision = self
+            .inner
+            .live_revision
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         let _ = self.inner.signals.send(ExecutionSignal {
             ephemeral: status != "completed",
+            live_revision: Some(revision),
             task_id,
             session_id,
             run_id,
@@ -1599,10 +1628,15 @@ impl TaskExecutionRuntime {
         let mut combined = status[field].as_str().unwrap_or_default().to_owned();
         combined.push_str(delta);
         status[field] = json!(safe_external_text(&combined, 20_000));
-        self.inner.live_revision.fetch_add(1, Ordering::SeqCst);
+        let revision = self
+            .inner
+            .live_revision
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
         drop(live);
         let _ = self.inner.signals.send(ExecutionSignal {
             ephemeral: true,
+            live_revision: Some(revision),
             task_id,
             session_id,
             run_id,
@@ -1625,10 +1659,10 @@ impl TaskExecutionRuntime {
         self.remember_tails(&tails);
         self.inner.live_revision.fetch_add(1, Ordering::SeqCst);
         let _ = self.inner.signals.send(ExecutionSignal {
-            ephemeral: false,
             task_id,
             session_id,
             run_id,
+            ..ExecutionSignal::default()
         });
     }
 
@@ -2409,6 +2443,160 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             .ok();
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         assert_eq!(events.lock().unwrap().len(), count);
+    }
+
+    #[tokio::test]
+    async fn terminal_lag_drains_without_reprojecting_but_new_and_uncertain_runs_hydrate() {
+        let (_root, runtime, task, session, run) = stream_fixture();
+        let (channel, events) = recording_channel();
+        let signals = runtime.inner.signals.subscribe();
+        let params = |delta: &str| json!({"itemId":"agent","delta":delta});
+        let identity = |id: &str| (id.to_owned(), task.clone(), session.clone());
+        let service = &runtime.inner.service;
+        let prepared = service.prepared(&task, &session).unwrap();
+        let create = |operation: &str, retry: Option<&str>| {
+            let (snapshot, _) = service.create_run(&json!({"taskId":task,"sessionId":session,"operationId":operation,"instruction":"Stream next run","settingsRevision":prepared.settings_revision,"retryOfRunId":retry})).unwrap();
+            let id = snapshot["selectedRun"]["id"].as_str().unwrap().to_owned();
+            service.mark_dispatch_recorded(&id).unwrap();
+            id
+        };
+
+        // Subscribe before enqueueing but start the actual consumer only after
+        // overflow and commit, so the lag/terminal/backlog ordering is exact.
+        for _ in 0..160 {
+            runtime.update_live_delta(identity(&run), "item/agentMessage/delta", &params(" x"));
+        }
+        runtime.update_live_delta(
+            identity(&run),
+            "item/agentMessage/delta",
+            &params(" FINAL-TAIL"),
+        );
+        service
+            .finish_turn(&run, &json!({"status":"failed"}))
+            .unwrap();
+        runtime.clear_live_status(&json!({"threadId":"stream-thread","turnId":"stream-turn"}));
+
+        let uncertain = create("stream-uncertain", Some(&run));
+        service
+            .accept_turn(&uncertain, "stream-thread", "stream-uncertain-turn")
+            .unwrap();
+        service
+            .mark_dispatch_uncertain(&uncertain, "uncertain fixture")
+            .unwrap();
+        // Distinct durable run identity queued AFTER the terminal signal acts
+        // as an observable FIFO drain barrier, even if the lag snapshot also
+        // picked this run as its initial default selection.
+        runtime
+            .inner
+            .signals
+            .send(ExecutionSignal {
+                run_id: uncertain.clone(),
+                task_id: task.clone(),
+                session_id: session.clone(),
+                ..ExecutionSignal::default()
+            })
+            .unwrap();
+        let token = tokio_util::sync::CancellationToken::new();
+        let in_flight = AtomicBool::new(false);
+        let checks = async {
+            wait_stream_events(&events, |values| {
+                let projected = |v: &Value, id: &str| {
+                    v["kind"] == "snapshot" && v["snapshot"]["selectedRun"]["id"] == id
+                };
+                values
+                    .iter()
+                    .position(|v| projected(v, &run))
+                    .is_some_and(|index| {
+                        values[index + 1..].iter().any(|v| projected(v, &uncertain))
+                    })
+            })
+            .await;
+            {
+                let values = events.lock().unwrap();
+                let full = values
+                    .iter()
+                    .filter(|v| v["kind"] == "snapshot")
+                    .collect::<Vec<_>>();
+                assert!(
+                    full.len() <= 4,
+                    "durable projections must not scale with deltas: {}",
+                    full.len()
+                );
+                assert_eq!(
+                    full.len(),
+                    3,
+                    "lag snapshot, terminal signal, and FIFO drain barrier"
+                );
+                let terminal = full
+                    .iter()
+                    .find(|v| v["snapshot"]["selectedRun"]["id"] == run)
+                    .unwrap();
+                assert_eq!(terminal["snapshot"]["selectedRun"]["status"], "failed");
+                assert!(terminal["snapshot"]["selectedRun"]["liveStatus"]["text"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(" FINAL-TAIL"));
+            }
+
+            // An uncertain run is NOT irrevocably terminal: its transient
+            // update still hydrates a snapshot, rather than disappearing.
+            runtime.update_live_delta(
+                identity(&uncertain),
+                "item/agentMessage/delta",
+                &params("uncertain still visible"),
+            );
+            wait_stream_events(&events, |values| {
+                values.iter().any(|v| {
+                    v["snapshot"]["selectedRun"]["id"] == uncertain
+                        && v["snapshot"]["selectedRun"]["liveStatus"]["text"]
+                            == "uncertain still visible"
+                })
+            })
+            .await;
+
+            // Its actual reconciliation still publishes a durable projection.
+            service
+                .finish_turn(&uncertain, &json!({"status":"completed"}))
+                .unwrap();
+            runtime.clear_live_status(
+                &json!({"threadId":"stream-thread","turnId":"stream-uncertain-turn"}),
+            );
+            wait_stream_events(&events, |values| {
+                values.iter().any(|v| {
+                    v["snapshot"]["selectedRun"]["id"] == uncertain
+                        && v["snapshot"]["selectedRun"]["status"] == "succeeded"
+                })
+            })
+            .await;
+            let next = create("stream-unseen", None);
+            service
+                .accept_turn(&next, "stream-thread", "stream-next-turn")
+                .unwrap();
+            runtime.update_live_delta(
+                identity(&next),
+                "item/agentMessage/delta",
+                &params("new run first content"),
+            );
+            wait_stream_events(&events, |values| {
+                values.iter().any(|v| {
+                    v["snapshot"]["activeRunId"] == next
+                        && v["snapshot"]["selectedRun"]["liveStatus"]["text"]
+                            == "new run first content"
+                })
+            })
+            .await;
+            token.cancel();
+        };
+        tokio::join!(
+            runtime.stream_channel(
+                &channel,
+                (&task, &session, None),
+                signals,
+                &token,
+                &in_flight
+            ),
+            checks
+        );
     }
 
     #[tokio::test]
