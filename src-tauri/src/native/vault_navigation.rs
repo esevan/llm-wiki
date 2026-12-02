@@ -35,6 +35,7 @@ fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
 
 fn contained_file(root: &Path, relative: &str) -> Result<PathBuf, String> {
     if relative.is_empty()
+        || relative.starts_with('/')
         || relative.contains(['\\', ':', '\0'])
         || Path::new(relative).is_absolute()
     {
@@ -96,6 +97,9 @@ pub fn browse(vault: &Path) -> Result<Value, String> {
             .ok()
             .and_then(|b| String::from_utf8(b).ok());
         let content = body.as_deref().unwrap_or("");
+        if crate::domain::report::private_report(&relative, content) {
+            continue;
+        }
         let normalized = content.replace("\r\n", "\n");
         let metadata = normalized
             .strip_prefix("---\n")
@@ -140,14 +144,19 @@ pub fn image(vault: &Path, document: &str, source: &str) -> Result<Value, String
         return Err("Knowledge document not found".into());
     }
     if source.is_empty()
+        || source.starts_with('/')
         || source.contains(['\\', ':', '\0', '?', '#'])
         || Path::new(source).is_absolute()
     {
         return Err("Only relative Vault images are supported".into());
     }
-    let parent = Path::new(document).parent().unwrap_or(Path::new(""));
-    let relative = parent.join(source);
-    let path = contained_file(vault, &relative.to_string_lossy())?;
+    // These are already validated, slash-delimited Vault paths. Joining with
+    // the host separator would reintroduce a forbidden backslash on Windows.
+    let relative = document.rsplit_once('/').map_or_else(
+        || source.to_owned(),
+        |(parent, _)| format!("{parent}/{source}"),
+    );
+    let path = contained_file(vault, &relative)?;
     let bytes = bounded_read(&path, IMAGE_LIMIT)?;
     let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
@@ -202,12 +211,19 @@ mod tests {
         for src in [
             "../../outside.png",
             "/etc/passwd",
+            "/image.png",
+            "//server/image.png",
+            "C:image.png",
+            "C:/image.png",
             "file:///etc/passwd",
             "https://example.com/a.png",
             "..\\image.png",
         ] {
             assert!(image(root.path(), "Guides/note.md", src).is_err());
         }
+        fs::write(root.path().join("note.md"), "# Root note").unwrap();
+        assert!(image(root.path(), "note.md", "image.png").is_ok());
+        assert!(image(root.path(), "Guides\\note.md", "../image.png").is_err());
         fs::write(root.path().join("evil.svg"), "<svg onload='alert(1)'/>").unwrap();
         assert!(image(root.path(), "Guides/note.md", "../evil.svg").is_err());
         #[cfg(unix)]

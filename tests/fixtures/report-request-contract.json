@@ -1,0 +1,34 @@
+{
+  "request": {
+    "operationId": "b47efe0f-c25c-4b27-b524-5be85922d7e1",
+    "audience": "서비스 오너",
+    "tone": "Be concise.",
+    "locale": "ko",
+    "periodMode": "custom",
+    "startDate": "2028-02-29",
+    "endDate": "2028-03-01",
+    "blocks": [
+      {"type":"task","id":"t_1","taskId":"demo","intent":"decision","emphasis":""},
+      {"type":"extra","id":"e-2","title":"핵심","instruction":"Summarize.","taskIds":["demo"]},
+      {"type":"toc","id":"toc","title":"목차","instruction":"번호 목록"}
+    ]
+  },
+  "cases": [
+    {"name":"Korean layout","patch":{},"valid":true},
+    {"name":"English layout","patch":{"locale":"en"},"valid":true},
+    {"name":"Nonexistent calendar date","patch":{"startDate":"2027-02-29"},"valid":false},
+    {"name":"Inverted period","patch":{"endDate":"2028-02-27"},"valid":false},
+    {"name":"Unsupported preset","patch":{"periodMode":"quarter"},"valid":false},
+    {"name":"Array is not a preset","patch":{"periodMode":["week"]},"valid":false},
+    {"name":"Blank custom tone","patch":{"tone":" \t "},"valid":false},
+    {"name":"Unknown request field","patch":{"surplus":true},"valid":false},
+    {"name":"No work selected","patch":{"blocks":[{"type":"toc","id":"toc","title":"Contents"}]},"valid":false},
+    {"name":"Duplicate task","patch":{"blocks":[{"type":"task","id":"a","taskId":"same","intent":"report","emphasis":""},{"type":"task","id":"b","taskId":"same","intent":"decision","emphasis":""}]},"valid":false},
+    {"name":"Duplicate block ID","patch":{"blocks":[{"type":"task","id":"a","taskId":"one","intent":"report","emphasis":""},{"type":"toc","id":"a","title":"Contents"}]},"valid":false},
+    {"name":"Unexpected scope","patch":{"blocks":[{"type":"task","id":"a","taskId":"one","intent":"report","emphasis":""},{"type":"extra","id":"b","title":"Summary","instruction":"Summarize","taskIds":["other"]}]},"valid":false},
+    {"name":"Unicode block ID","patch":{"blocks":[{"type":"task","id":"한글","taskId":"one","intent":"report","emphasis":""}]},"valid":false},
+    {"name":"Blank TOC instruction","patch":{"blocks":[{"type":"task","id":"a","taskId":"one","intent":"report","emphasis":""},{"type":"toc","id":"b","title":"Contents","instruction":"  "}]},"valid":false},
+    {"name":"Legacy TOC without instruction","patch":{"blocks":[{"type":"task","id":"a","taskId":"one","intent":"report","emphasis":""},{"type":"toc","id":"b","title":"Contents"}]},"valid":true},
+    {"name":"Multiple TOCs","patch":{"blocks":[{"type":"task","id":"a","taskId":"one","intent":"report","emphasis":""},{"type":"toc","id":"b","title":"Contents"},{"type":"toc","id":"c","title":"목차"}]},"valid":false}
+  ]
+}

@@ -359,8 +359,19 @@ export async function prepareRefinementRelaunchScenario(harness: ChatScenarioHar
   await send(harness, "Persist these exact message identities across relaunch.");
   await waitForTerminal(harness, refinementPath(captureId), "completed");
   await harness.waitFor(() => panel.dataset.refinementPolling === "false", "rendered terminal response before relaunch workspace save");
-  coverInteract(harness, "refinement-note", () => harness.enter(control<HTMLTextAreaElement>('[data-control="refinement-note"]', "refinement note"), noteText));
   await harness.waitFor(() => Boolean(document.querySelector(".refinement-preview")), "visible proposal preview before relaunch");
+  const disclosure = control<HTMLDetailsElement>('[data-control="refinement-note-details"]', "saved refinement note disclosure");
+  if (!disclosure.open) {
+    const summary = disclosure.querySelector("summary");
+    if (!summary) throw new Error("Missing saved refinement note disclosure toggle");
+    await harness.prepareClick(summary, "Open saved refinement note before relaunch");
+    harness.click(summary, "Open saved refinement note before relaunch");
+    await harness.waitFor(() => disclosure.open, "opened saved refinement note");
+  }
+  const note = control<HTMLTextAreaElement>('[data-control="refinement-note"]', "refinement note");
+  await harness.prepareClick(note, "Visible saved refinement note before relaunch");
+  coverInteract(harness, "refinement-note", () => harness.enter(note, noteText));
+  await harness.waitFor(() => note.isConnected && note.value === noteText, "entered exact visible note before immediately closing");
   await closeRefinement(harness, "Persist refinement workspace before relaunch");
   await harness.waitFor(() => !panel.isConnected, "closed persisted refinement before relaunch");
   const saved = await harness.api<RefinementSnapshot>(refinementPath(captureId));

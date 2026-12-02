@@ -5,51 +5,155 @@ use rusqlite::{Connection, Transaction};
 
 // Local, bounded normalization never invents a source or adds a provider request.
 pub(crate) fn normalize_response(id: PromptId, value: &mut Value, context: &Value) {
-    if !matches!(id, PromptId::WorkPreviewPlanner | PromptId::WorkPreviewFinalizer) || !value.is_object() { return; }
+    if !matches!(
+        id,
+        PromptId::WorkPreviewPlanner | PromptId::WorkPreviewFinalizer
+    ) || !value.is_object()
+    {
+        return;
+    }
     let mut diagnostics = Vec::<String>::new();
     let mut omitted = Vec::<String>::new();
     value.as_object_mut().unwrap().remove("generationStatus");
-    value.as_object_mut().unwrap().remove("generationDiagnostics");
-    value.as_object_mut().unwrap().remove("omittedPreviewFields");
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("generationDiagnostics");
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("omittedPreviewFields");
     fn fill(v: &mut Value, key: &str, default: Value) -> bool {
-        if let Some(o)=v.as_object_mut() { if !o.contains_key(key) { o.insert(key.into(),default); return true; } } false
+        if let Some(o) = v.as_object_mut() {
+            if !o.contains_key(key) {
+                o.insert(key.into(), default);
+                return true;
+            }
+        }
+        false
     }
     fn normalize_intent(v: &mut Value, diagnostics: &mut Vec<String>, label: &str) {
-        if !v.is_object() { return; }
-        let missing_control=v.get("needed").is_none() || (v["needed"]==true && v.get("queries").is_none());
+        if !v.is_object() {
+            return;
+        }
+        let missing_control =
+            v.get("needed").is_none() || (v["needed"] == true && v.get("queries").is_none());
         if missing_control {
-            diagnostics.push(format!("{label}: retrieval decision incomplete; lookup skipped, evidence unchecked"));
+            diagnostics.push(format!(
+                "{label}: retrieval decision incomplete; lookup skipped, evidence unchecked"
+            ));
             // Validate supplied values before replacing the incomplete decision.
-            if v.get("needed").is_some_and(|x|!x.is_boolean()) || v.get("queries").is_some_and(|x|x.as_array().is_none_or(|a|a.iter().any(|q|!q.is_string()))) { return; }
-            v["needed"]=json!(false);
-            v["queries"]=json!([]);
-        }
-        if fill(v,"reason",json!("Reason not supplied")) {diagnostics.push(format!("{label}.reason omitted"));}
-        for (k,d) in [("queries",json!([])),("aspects",json!([])),("filters",json!({})),("requery",Value::Null)] {fill(v,k,d);}
-    }
-    if id==PromptId::WorkPreviewPlanner {
-        fill(value,"preliminaryAssumptions",json!([]));
-        if value.get("retrieval").is_none() {value["retrieval"]=json!({});}
-        normalize_intent(&mut value["retrieval"],&mut diagnostics,"retrieval");
-    } else {
-        let session=&context["context"]["session"];
-        let task=&session["taskSnapshot"];
-        fill(value,"claimSources",json!([]));
-        if let Some(p)=value.get_mut("preview").filter(|p|p.is_object()) {
-            for (k,default) in [("title",task["title"].as_str().or(p["description"].as_str()).unwrap_or("").to_string()),("description",task["detail"].as_str().or(task["title"].as_str()).or(session["originalCapture"]["text"].as_str()).unwrap_or("").to_string()),("goal",task["outcome"].as_str().unwrap_or("").to_string()),("background",String::new()),("scope",task["scope"].as_str().unwrap_or("").to_string()),("nonGoals",task["nonGoals"].as_str().unwrap_or("").to_string())] {
-                if fill(p,k,json!(default)) {omitted.push(k.into());}
+            if v.get("needed").is_some_and(|x| !x.is_boolean())
+                || v.get("queries").is_some_and(|x| {
+                    x.as_array()
+                        .is_none_or(|a| a.iter().any(|q| !q.is_string()))
+                })
+            {
+                return;
             }
-            for k in ["constraints","completionCriteria","initialApproach","assumptions"] {if fill(p,k,json!([])) {omitted.push(k.into());}}
-            if let Some(a)=p["assumptions"].as_array_mut() {for a in a {if a["basis"]!="source" {fill(a,"sourceClaimIds",json!([]));}}}
+            v["needed"] = json!(false);
+            v["queries"] = json!([]);
         }
-        if fill(value,"optionalInvestigation",json!({"needed":false,"reason":"Optional investigation not supplied; skipped","queries":[],"aspects":[],"filters":{},"requery":null})) {diagnostics.push("optionalInvestigation omitted; skipped".into());}
-        normalize_intent(&mut value["optionalInvestigation"],&mut diagnostics,"optionalInvestigation");
-        if !omitted.is_empty() {diagnostics.push(format!("Preview fields omitted: {}; existing Task values preserved",omitted.join(", ")));}
-        if context["planner"]["generationStatus"]=="partial" {diagnostics.push("Planner incomplete; reference coverage unchecked".into());}
+        if fill(v, "reason", json!("Reason not supplied")) {
+            diagnostics.push(format!("{label}.reason omitted"));
+        }
+        for (k, d) in [
+            ("queries", json!([])),
+            ("aspects", json!([])),
+            ("filters", json!({})),
+            ("requery", Value::Null),
+        ] {
+            fill(v, k, d);
+        }
     }
-    value["generationStatus"]=json!(if diagnostics.is_empty(){"complete"}else{"partial"});
-    value["generationDiagnostics"]=json!(diagnostics);
-    value["omittedPreviewFields"]=json!(omitted);
+    if id == PromptId::WorkPreviewPlanner {
+        fill(value, "preliminaryAssumptions", json!([]));
+        if value.get("retrieval").is_none() {
+            value["retrieval"] = json!({});
+        }
+        normalize_intent(&mut value["retrieval"], &mut diagnostics, "retrieval");
+    } else {
+        let session = &context["context"]["session"];
+        let task = &session["taskSnapshot"];
+        fill(value, "claimSources", json!([]));
+        if let Some(p) = value.get_mut("preview").filter(|p| p.is_object()) {
+            for (k, default) in [
+                (
+                    "title",
+                    task["title"]
+                        .as_str()
+                        .or(p["description"].as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                ),
+                (
+                    "description",
+                    task["detail"]
+                        .as_str()
+                        .or(task["title"].as_str())
+                        .or(session["originalCapture"]["text"].as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                ),
+                ("goal", task["outcome"].as_str().unwrap_or("").to_string()),
+                ("background", String::new()),
+                ("scope", task["scope"].as_str().unwrap_or("").to_string()),
+                (
+                    "nonGoals",
+                    task["nonGoals"].as_str().unwrap_or("").to_string(),
+                ),
+            ] {
+                if fill(p, k, json!(default)) {
+                    omitted.push(k.into());
+                }
+            }
+            for k in [
+                "constraints",
+                "completionCriteria",
+                "initialApproach",
+                "assumptions",
+            ] {
+                if fill(p, k, json!([])) {
+                    omitted.push(k.into());
+                }
+            }
+            if let Some(a) = p["assumptions"].as_array_mut() {
+                for a in a {
+                    if a["basis"] != "source" {
+                        fill(a, "sourceClaimIds", json!([]));
+                    }
+                }
+            }
+        }
+        if fill(
+            value,
+            "optionalInvestigation",
+            json!({"needed":false,"reason":"Optional investigation not supplied; skipped","queries":[],"aspects":[],"filters":{},"requery":null}),
+        ) {
+            diagnostics.push("optionalInvestigation omitted; skipped".into());
+        }
+        normalize_intent(
+            &mut value["optionalInvestigation"],
+            &mut diagnostics,
+            "optionalInvestigation",
+        );
+        if !omitted.is_empty() {
+            diagnostics.push(format!(
+                "Preview fields omitted: {}; existing Task values preserved",
+                omitted.join(", ")
+            ));
+        }
+        if context["planner"]["generationStatus"] == "partial" {
+            diagnostics.push("Planner incomplete; reference coverage unchecked".into());
+        }
+    }
+    value["generationStatus"] = json!(if diagnostics.is_empty() {
+        "complete"
+    } else {
+        "partial"
+    });
+    value["generationDiagnostics"] = json!(diagnostics);
+    value["omittedPreviewFields"] = json!(omitted);
 }
 
 fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -78,7 +182,16 @@ fn keys(v: &Value, allowed: &[&str]) -> Result<(), String> {
     }
 }
 pub(crate) fn validate_planner_output(v: &Value) -> Result<(), String> {
-    keys(v, &["retrieval", "preliminaryAssumptions", "generationStatus", "generationDiagnostics", "omittedPreviewFields"])?;
+    keys(
+        v,
+        &[
+            "retrieval",
+            "preliminaryAssumptions",
+            "generationStatus",
+            "generationDiagnostics",
+            "omittedPreviewFields",
+        ],
+    )?;
     validate_planner(v)?;
     let mut ids = std::collections::HashSet::new();
     for assumption in list(&v["preliminaryAssumptions"])? {
@@ -96,11 +209,28 @@ pub(crate) fn validate_planner_output(v: &Value) -> Result<(), String> {
     Ok(())
 }
 fn json_type(value: &Value) -> &'static str {
-    match value { Value::Null => "null", Value::Bool(_) => "boolean", Value::Number(_) => "number", Value::String(_) => "string", Value::Array(_) => "array", Value::Object(_) => "object" }
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
 }
 
 pub(crate) fn validate_output(v: &Value) -> Result<(), String> {
-    keys(v, &["preview", "claimSources", "optionalInvestigation", "generationStatus", "generationDiagnostics", "omittedPreviewFields"])?;
+    keys(
+        v,
+        &[
+            "preview",
+            "claimSources",
+            "optionalInvestigation",
+            "generationStatus",
+            "generationDiagnostics",
+            "omittedPreviewFields",
+        ],
+    )?;
     let p = &v["preview"];
     keys(
         p,
@@ -119,28 +249,48 @@ pub(crate) fn validate_output(v: &Value) -> Result<(), String> {
     )?;
     required_fields(p)?;
     if let Some(title) = p.get("title") {
-        let title = title.as_str().ok_or("invalid_preview: title must be a string")?;
-        if !v["omittedPreviewFields"].as_array().is_some_and(|keys| keys.iter().any(|k| k == "title")) {
+        let title = title
+            .as_str()
+            .ok_or("invalid_preview: title must be a string")?;
+        if !v["omittedPreviewFields"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|k| k == "title"))
+        {
             crate::domain::task::validate_title(title)?;
         }
     }
-    for key in ["description","goal"] {
-        if p[key].as_str().is_some_and(|s|s.trim().is_empty()) && !v["omittedPreviewFields"].as_array().is_some_and(|a|a.iter().any(|k|k==key)) {
+    for key in ["description", "goal"] {
+        if p[key].as_str().is_some_and(|s| s.trim().is_empty())
+            && !v["omittedPreviewFields"]
+                .as_array()
+                .is_some_and(|a| a.iter().any(|k| k == key))
+        {
             return Err(format!("invalid_preview: empty {key}"));
         }
     }
     for k in ["description", "background", "goal", "scope", "nonGoals"] {
-        let text = p[k].as_str().ok_or_else(|| format!("invalid_preview: text preview.{k}: expected string, got {}", json_type(&p[k])))?;
+        let text = p[k].as_str().ok_or_else(|| {
+            format!(
+                "invalid_preview: text preview.{k}: expected string, got {}",
+                json_type(&p[k])
+            )
+        })?;
         // Omitted fields come from saved user context, not new model output.
         // Their exact original text is preserved and excluded from Task patches.
-        let retained_context = v["omittedPreviewFields"].as_array().is_some_and(|keys|keys.iter().any(|key|key==k));
+        let retained_context = v["omittedPreviewFields"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|key| key == k));
         if !retained_context && text.chars().take(12001).count() > 12000 {
-            return Err(format!("invalid_preview: text preview.{k}: exceeds 12000 characters (at least 12001)"));
+            return Err(format!(
+                "invalid_preview: text preview.{k}: exceeds 12000 characters (at least 12001)"
+            ));
         }
     }
     for k in ["constraints", "completionCriteria", "initialApproach"] {
         for s in list(&p[k])? {
-            if s.as_str().is_none_or(|s| s.chars().take(12001).count() > 12000) {
+            if s.as_str()
+                .is_none_or(|s| s.chars().take(12001).count() > 12000)
+            {
                 return Err("invalid_preview: list text".into());
             }
         }
@@ -159,7 +309,9 @@ pub(crate) fn validate_output(v: &Value) -> Result<(), String> {
         }
         let sources = list(&a["sourceClaimIds"])?;
         if a["basis"] == "source" && sources.is_empty() {
-            return Err("invalid_reference_binding: source assumption requires sourceClaimIds".into());
+            return Err(
+                "invalid_reference_binding: source assumption requires sourceClaimIds".into(),
+            );
         }
     }
     let claims = list(&v["claimSources"])?;
@@ -217,7 +369,9 @@ pub(crate) fn is_current(
     payload: &Value,
 ) -> Result<bool, String> {
     let session = string(input, "sessionId")?;
-    if assistance::ensure_refinement_mutable(tx, session).is_err() { return Ok(false); }
+    if assistance::ensure_refinement_mutable(tx, session).is_err() {
+        return Ok(false);
+    }
     if head(tx, session)? != number(input, "expectedPreviewVersion")?
         || context_key(&assistance::image_context(&assistance::refinement_context(tx, session)?).0)
             != context_key(&input["promptContext"])
@@ -340,15 +494,31 @@ pub(crate) async fn prepare(
     let planner_ms = started.elapsed().as_millis();
     let intent = validate_planner(&planner)?;
     let (mut outcome, mut refs) = retrieve(db, vault_root, semantic, &intent)?;
-    if planner["generationStatus"]=="partial" {outcome="unverified".into();}
-    for reference in input["promptContext"]["documentMentions"].as_array().into_iter().flatten(){
-        if refs.iter().any(|r|r["documentId"]==reference["documentId"]&&r["documentVersion"]==reference["documentVersion"]&&r["section"]==reference["section"]){continue}
-        let exact=vault::read(vault_root,string(reference,"path")?,"en")?;
-        if exact["source_hash"]!=reference["documentVersion"]{return Err("reference_version_unavailable".into())}
+    if planner["generationStatus"] == "partial" {
+        outcome = "unverified".into();
+    }
+    for reference in input["promptContext"]["documentMentions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        if refs.iter().any(|r| {
+            r["documentId"] == reference["documentId"]
+                && r["documentVersion"] == reference["documentVersion"]
+                && r["section"] == reference["section"]
+        }) {
+            continue;
+        }
+        let exact = vault::read(vault_root, string(reference, "path")?, "en")?;
+        if exact["source_hash"] != reference["documentVersion"] {
+            return Err("reference_version_unavailable".into());
+        }
         refs.push(reference.clone());
     }
     crate::workflow_foundation::preview_references::assign(&mut refs)?;
-    if !refs.is_empty(){outcome="results".into();}
+    if !refs.is_empty() {
+        outcome = "results".into();
+    }
     let retrieval_ms = started.elapsed().as_millis() - planner_ms;
     let output = assistance::provider_json_with_images(
         settings,
@@ -360,7 +530,8 @@ pub(crate) async fn prepare(
     )
     .await?;
     let finalizer_ms = started.elapsed().as_millis() - planner_ms - retrieval_ms;
-    let fields = finalize(&output, &refs).map_err(|error| format!("preview_reference_membership: {error}"))?;
+    let fields = finalize(&output, &refs)
+        .map_err(|error| format!("preview_reference_membership: {error}"))?;
     // Preserve existing Task/Capture proposal consumers while exposing structured fields.
     let mut patch = task_fields(&fields);
     if input["taskBinding"]["id"].is_string() {
@@ -376,13 +547,37 @@ pub(crate) async fn prepare(
     )
 }
 pub(super) fn preserve_omitted_task_fields(patch: &mut Value, omitted: &Value) {
-    let absent=|k:&str|omitted.as_array().is_some_and(|a|a.iter().any(|v|v.as_str()==Some(k)));
-    let Some(patch)=patch.as_object_mut() else{return};
-    for (source,target) in [("title","title"),("goal","outcome"),("scope","scope"),("nonGoals","nonGoals"),("completionCriteria","validationCriteria")] {
-        if absent(source) {patch.remove(target);}
+    let absent = |k: &str| {
+        omitted
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(k)))
+    };
+    let Some(patch) = patch.as_object_mut() else {
+        return;
+    };
+    for (source, target) in [
+        ("title", "title"),
+        ("goal", "outcome"),
+        ("scope", "scope"),
+        ("nonGoals", "nonGoals"),
+        ("completionCriteria", "validationCriteria"),
+    ] {
+        if absent(source) {
+            patch.remove(target);
+        }
     }
     // Detail combines these fields; absence cannot safely erase the prior prose.
-    if ["description","background","constraints","initialApproach"].iter().any(|k|absent(k)) {patch.remove("detail");}
+    if [
+        "description",
+        "background",
+        "constraints",
+        "initialApproach",
+    ]
+    .iter()
+    .any(|k| absent(k))
+    {
+        patch.remove("detail");
+    }
 }
 // Applying a preview may add completion checks; generating it never mutates Tasks.
 // Content-based IDs survive reordering/replay. Existing checked or manually edited
@@ -440,8 +635,8 @@ pub(crate) fn save_generated_tx(
         .unwrap_or_else(id);
     let next = head(tx, session)? + 1;
     let fields = &p["structuredPreview"];
-    let mut stored_fields=fields.clone();
-    stored_fields["_generation"]=json!({"omittedPreviewFields":p["omittedPreviewFields"],"generationStatus":p["generationStatus"],"generationDiagnostics":p["generationDiagnostics"]});
+    let mut stored_fields = fields.clone();
+    stored_fields["_generation"] = json!({"omittedPreviewFields":p["omittedPreviewFields"],"generationStatus":p["generationStatus"],"generationDiagnostics":p["generationDiagnostics"]});
     tx.execute("INSERT OR IGNORE INTO work_previews(id,session_id,subject_type,subject_id) SELECT ?,id,CASE WHEN task_id IS NULL THEN 'capture' ELSE 'task' END,COALESCE(task_id,capture_id) FROM refinement_sessions WHERE id=?",params![preview,session]).map_err(|e|e.to_string())?;
     tx.execute("INSERT INTO work_preview_versions(preview_id,version,derivation_kind,generation_job_id,task_revision,context_revision,locale,fields_json,content_hash,prompt_id,prompt_version) VALUES(?,?,'generated',?,?,?,?,?,?,'work_preview_finalizer',?)",params![preview,next,job,input["taskBinding"]["taskRevision"].as_i64(),context,input["locale"].as_str().unwrap_or("en"),stored_fields.to_string(),hash(fields),crate::workflow_foundation::prompt_definition(PromptId::WorkPreviewFinalizer).version]).map_err(|e|e.to_string())?;
     for a in list(&fields["assumptions"])? {
@@ -465,13 +660,24 @@ pub(crate) fn save_generated_tx(
             .and_then(|c| c["role"].as_str())
             .unwrap_or("discovered");
         let mut metadata = r.clone();
-        metadata["claimUses"] = json!(claims.iter().map(|claim| {
-            let statement = super::super::reference_provenance::claim_statement(fields, claim["claimId"].as_str().unwrap_or("")).ok_or("invalid_reference_binding: persistence: empty grounded statement")?;
-            Ok(json!({"claimId":claim["claimId"],"role":claim["role"],"statement":statement}))
-        }).collect::<Result<Vec<Value>, &str>>()?);
+        metadata["claimUses"] = json!(claims
+            .iter()
+            .map(|claim| {
+                let statement = super::super::reference_provenance::claim_statement(
+                    fields,
+                    claim["claimId"].as_str().unwrap_or(""),
+                )
+                .ok_or("invalid_reference_binding: persistence: empty grounded statement")?;
+                Ok(json!({"claimId":claim["claimId"],"role":claim["role"],"statement":statement}))
+            })
+            .collect::<Result<Vec<Value>, &str>>()?);
         tx.execute("INSERT INTO work_preview_references(id,preview_id,version,retrieval_request_hash,source_bundle_hash,document_id,document_version,section,metadata_json,role,claim_ids_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)",params![id(),preview,next,string(r,"retrievalRequestHash")?,hash(&p["references"]),string(r,"documentId")?,string(r,"documentVersion")?,r["section"].as_str().unwrap_or(""),metadata.to_string(),role,json!(ids).to_string()]).map_err(|e|e.to_string())?;
         for claim in claims {
-            let statement = super::super::reference_provenance::claim_statement(fields, string(claim,"claimId")?).ok_or("invalid_reference_binding: persistence: empty grounded statement")?;
+            let statement = super::super::reference_provenance::claim_statement(
+                fields,
+                string(claim, "claimId")?,
+            )
+            .ok_or("invalid_reference_binding: persistence: empty grounded statement")?;
             tx.execute("INSERT INTO reference_interactions(id,preview_id,context_revision,document_id,document_version,section,kind,use_scope,reason,preview_version) VALUES(?,?,?,?,?,?,'used',?,?,?)",params![id(),preview,context,string(r,"documentId")?,string(r,"documentVersion")?,r["section"].as_str().unwrap_or(""),string(claim,"claimId")?,statement,next]).map_err(|e|e.to_string())?;
         }
     }
@@ -537,10 +743,8 @@ pub(crate) fn schedule_investigation(
             &settings,
             &vault_root,
             &semantic,
-            &input,
-            &p,
-            &investigation,
-            context,
+            (&input, &p),
+            (&investigation, context),
             &intent,
         )
         .await;
@@ -557,10 +761,8 @@ async fn investigate(
     settings: &Path,
     vault_root: &Path,
     semantic: &SemanticEngine,
-    input: &Value,
-    p: &Value,
-    investigation: &str,
-    context: i64,
+    (input, p): (&Value, &Value),
+    (investigation, context): (&str, i64),
     intent: &RetrievalIntent,
 ) -> Result<(), String> {
     if database::open(db)?
@@ -627,8 +829,17 @@ async fn investigate(
 }
 fn version(c: &Connection, preview: &str, v: i64) -> Result<Value, String> {
     let mut result=c.query_row("SELECT fields_json,content_hash,derivation_kind,derived_from_version,task_revision,context_revision FROM work_preview_versions WHERE preview_id=? AND version=?",params![preview,v],|r|Ok(json!({"previewId":preview,"version":v,"fields":serde_json::from_str::<Value>(&r.get::<_,String>(0)?).unwrap_or(Value::Null),"contentHash":r.get::<_,String>(1)?,"derivationKind":r.get::<_,String>(2)?,"derivedFromVersion":r.get::<_,Option<i64>>(3)?,"taskRevision":r.get::<_,Option<i64>>(4)?,"contextRevision":r.get::<_,i64>(5)?}))).map_err(|e|e.to_string())?;
-    if let Some(metadata)=result["fields"].as_object_mut().and_then(|f|f.remove("_generation")) {
-        for key in ["omittedPreviewFields","generationStatus","generationDiagnostics"] {result[key]=metadata[key].clone();}
+    if let Some(metadata) = result["fields"]
+        .as_object_mut()
+        .and_then(|f| f.remove("_generation"))
+    {
+        for key in [
+            "omittedPreviewFields",
+            "generationStatus",
+            "generationDiagnostics",
+        ] {
+            result[key] = metadata[key].clone();
+        }
     }
     result["assumptions"] = json!(rows(c, "SELECT json_object('id',id,'text',text,'status',status,'basis',basis,'sourceClaimIds',json(source_claim_ids_json)) FROM work_preview_assumptions WHERE preview_id=? AND version=? ORDER BY rowid", params![preview,v])?);
     result["references"]=json!(rows(c,"SELECT json_set(metadata_json,'$.documentId',document_id,'$.documentVersion',document_version,'$.section',section,'$.role',role,'$.claimIds',json(claim_ids_json)) FROM work_preview_references WHERE preview_id=? AND version=? ORDER BY rowid",params![preview,v])?);
@@ -653,7 +864,14 @@ pub(crate) fn execute(
     let session = string(input, "sessionId")?;
     let mut c = database::open(db)?;
     assistance::ensure_refinement_subject_visible(&c, session)?;
-    if !matches!(name, "task-refinement.reference-workspace" | "task-refinement.reference-list" | "task-refinement.reference-version" | "task-refinement.reference-compare" | "task-refinement.reference-open") {
+    if !matches!(
+        name,
+        "task-refinement.reference-workspace"
+            | "task-refinement.reference-list"
+            | "task-refinement.reference-version"
+            | "task-refinement.reference-compare"
+            | "task-refinement.reference-open"
+    ) {
         assistance::ensure_refinement_mutable(&c, session)?;
     }
     let owner = c
@@ -670,13 +888,17 @@ pub(crate) fn execute(
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    if name == "task-refinement.reference-list" && input["query"].as_str().is_some_and(|q|!q.is_empty()) {
-        let intent=validate_planner(&json!({"retrieval":{"needed":true,"reason":"User reference lookup","queries":[input["query"]],"aspects":[],"filters":{},"requery":null}}))?;
-        let (_,items)=retrieve(db,vault_root,&SemanticEngine::new(None),&intent)?;
+    if name == "task-refinement.reference-list"
+        && input["query"].as_str().is_some_and(|q| !q.is_empty())
+    {
+        let intent = validate_planner(
+            &json!({"retrieval":{"needed":true,"reason":"User reference lookup","queries":[input["query"]],"aspects":[],"filters":{},"requery":null}}),
+        )?;
+        let (_, items) = retrieve(db, vault_root, &SemanticEngine::new(None), &intent)?;
         return Ok(json!({"items":items}));
     }
     if name == "task-refinement.reference-workspace" {
-        let mention_draft=mention_draft(&c,session)?;
+        let mention_draft = mention_draft(&c, session)?;
         let generation=rows(&c,"SELECT json_object('id',id,'status',status,'executionOutcome',execution_outcome,'applicationDisposition',application_disposition,'safeError',CASE WHEN status='failed' THEN 'preview_generation_failed' ELSE '' END) FROM ai_jobs_v2 WHERE task_kind='refinement_preview' AND entity_id=? ORDER BY rowid DESC LIMIT 1",[session])?.into_iter().next();
         let Some((preview, current, context)) = owner else {
             return Ok(
@@ -691,13 +913,20 @@ pub(crate) fn execute(
             json!({"mentionDraft":mention_draft,"generation":generation,"retrievalOutcome":last_run["retrievalOutcome"],"generationStatus":last_run["generationStatus"],"generationDiagnostics":last_run["generationDiagnostics"],"stageTimings":last_run["stageTimings"],"preview":{"id":preview,"currentVersion":current,"contextRevision":context,"versions":versions,"current":version(&c,&preview,current)?},"interactions":interactions,"investigations":investigations,"findings":current_findings(&c,session)?}),
         );
     }
-    if name == "task-refinement.reference-list" && owner.is_none(){return Ok(json!({"items":[]}))}
+    if name == "task-refinement.reference-list" && owner.is_none() {
+        return Ok(json!({"items":[]}));
+    }
     let (preview, current, context) = owner.ok_or("preview_not_found")?;
     if name == "task-refinement.reference-usage" {
-        if !source_current(&c,input)?{return Err("invalid_reference_binding".into())}
-        let kind=string(input,"kind")?;if !matches!(kind,"used"|"excluded"){return Err("invalid_reference_interaction".into())}
-        let reason=string(input,"reason")?;
-        record_use(db,&preview,context,input,kind,reason)?;
+        if !source_current(&c, input)? {
+            return Err("invalid_reference_binding".into());
+        }
+        let kind = string(input, "kind")?;
+        if !matches!(kind, "used" | "excluded") {
+            return Err("invalid_reference_interaction".into());
+        }
+        let reason = string(input, "reason")?;
+        record_use(db, &preview, context, input, kind, reason)?;
         return Ok(json!({"kind":kind,"documentId":input["documentId"]}));
     }
     if name == "task-refinement.reference-list" {
@@ -718,7 +947,7 @@ pub(crate) fn execute(
     if name == "task-refinement.reference-open" {
         let selected = input["version"].as_i64().unwrap_or(current);
         let v = version(&c, &preview, selected)?;
-        let mut available = list(&v["references"])? .clone();
+        let mut available = list(&v["references"])?.clone();
         let historical_findings = rows(&c,
             "SELECT f.reference_ids_json FROM work_preview_findings f JOIN work_preview_investigations i ON i.id=f.investigation_id WHERE i.preview_id=? AND i.context_revision=?",
             params![preview, v["contextRevision"].as_i64()],
@@ -726,11 +955,14 @@ pub(crate) fn execute(
         for references in historical_findings {
             available.extend(list(&references)?.iter().cloned());
         }
-        let r = available.iter().find(|r| {
-            r["documentId"] == input["documentId"]
-                && r["documentVersion"] == input["documentVersion"]
-                && r["section"] == input["section"]
-        }).ok_or("invalid_reference_binding")?;
+        let r = available
+            .iter()
+            .find(|r| {
+                r["documentId"] == input["documentId"]
+                    && r["documentVersion"] == input["documentVersion"]
+                    && r["section"] == input["section"]
+            })
+            .ok_or("invalid_reference_binding")?;
         // A move changes the path, not the identity or exact source revision.
         // Resolve only through the current index; never trust a caller path.
         let path: Option<String> = c.query_row(
@@ -774,9 +1006,20 @@ pub(crate) fn execute(
             } else {
                 stored["fields"].clone()
             };
-            let remaining_omissions=stored["omittedPreviewFields"].as_array().map(|keys|keys.iter().filter(|key| {
-                !edit || key.as_str().is_some_and(|key| fields[key]==stored["fields"][key])
-            }).cloned().collect::<Vec<_>>()).unwrap_or_default();
+            let remaining_omissions = stored["omittedPreviewFields"]
+                .as_array()
+                .map(|keys| {
+                    keys.iter()
+                        .filter(|key| {
+                            !edit
+                                || key
+                                    .as_str()
+                                    .is_some_and(|key| fields[key] == stored["fields"][key])
+                        })
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
             if edit {
                 let mut check = fields.clone();
                 check["assumptions"] = json!([]);
@@ -788,10 +1031,10 @@ pub(crate) fn execute(
                 }
             }
             let next = actual + 1;
-            let mut persisted_fields=fields.clone();
+            let mut persisted_fields = fields.clone();
             if stored["generationStatus"].is_string() {
                 // Editing one field does not acknowledge defaults in unrelated fields.
-                persisted_fields["_generation"]=json!({"omittedPreviewFields":remaining_omissions,"generationStatus":stored["generationStatus"],"generationDiagnostics":stored["generationDiagnostics"]});
+                persisted_fields["_generation"] = json!({"omittedPreviewFields":remaining_omissions,"generationStatus":stored["generationStatus"],"generationDiagnostics":stored["generationDiagnostics"]});
             }
             tx.execute("INSERT INTO work_preview_versions(preview_id,version,derivation_kind,derived_from_version,generation_job_id,task_revision,context_revision,locale,fields_json,content_hash,prompt_id,prompt_version) SELECT preview_id,?,?,version,generation_job_id,task_revision,context_revision,locale,?,?,prompt_id,prompt_version FROM work_preview_versions WHERE preview_id=? AND version=?",params![next,if edit{"edited"}else{"restored"},persisted_fields.to_string(),hash(&fields),preview,selected]).map_err(|e|e.to_string())?;
             copy_bindings(&tx, &preview, selected, next)?;
@@ -859,10 +1102,15 @@ pub(crate) fn execute(
             }
             // Legacy versions keep their exact stored bytes/hash. Require an explicit
             // title edit when the full legacy description is too long; never truncate.
-            let title = stored["fields"]["title"].as_str().or(stored["fields"]["description"].as_str()).unwrap_or("");
+            let title = stored["fields"]["title"]
+                .as_str()
+                .or(stored["fields"]["description"].as_str())
+                .unwrap_or("");
             crate::domain::task::validate_title(title)?;
             let mut patch = task_fields(&stored["fields"]);
-            if task.is_some() {preserve_omitted_task_fields(&mut patch,&stored["omittedPreviewFields"]);}
+            if task.is_some() {
+                preserve_omitted_task_fields(&mut patch, &stored["omittedPreviewFields"]);
+            }
             let payload = if task.is_some() {
                 json!({"patch":patch,"expectedTaskRevision":expected})
             } else {
@@ -961,36 +1209,62 @@ pub(crate) fn deliver_findings_tx(
     Ok(())
 }
 
-pub(crate) fn mention_draft(c:&Connection,session:&str)->Result<Value,String>{
+pub(crate) fn mention_draft(c: &Connection, session: &str) -> Result<Value, String> {
     Ok(rows(c,"SELECT result_json FROM task_assistance_operations WHERE json_extract(result_json,'$.kind')='mention_draft' AND json_extract(result_json,'$.sessionId')=? ORDER BY rowid DESC LIMIT 1",[session])?.into_iter().next().unwrap_or_else(||json!({"text":"","mentions":[]})))
 }
-fn validate_mentions(c:&Connection,mentions:&Value)->Result<(),String>{
-    for mention in list(mentions)? {string(mention,"mentionId")?;string(mention,"displayLabel")?;if !source_current(c,mention)?{return Err("invalid_reference_binding".into())}}
+fn validate_mentions(c: &Connection, mentions: &Value) -> Result<(), String> {
+    for mention in list(mentions)? {
+        string(mention, "mentionId")?;
+        string(mention, "displayLabel")?;
+        if !source_current(c, mention)? {
+            return Err("invalid_reference_binding".into());
+        }
+    }
     Ok(())
 }
-pub(crate) fn save_mention_draft(db:&Path,input:&Value)->Result<Value,String>{
-    let mut c=database::open(db)?;let tx=database::immediate_transaction(&mut c)?;
-    if let Some(result)=assistance::operation_replay(&tx,input)? {return Ok(result)}
-    let session=string(input,"sessionId")?;assistance::ensure_refinement_mutable(&tx,session)?;
-    let revision:i64=tx.query_row("SELECT current_draft_revision FROM refinement_sessions WHERE id=?",[session],|r|r.get(0)).map_err(|e|e.to_string())?;
-    if input["expectedDraftRevision"].as_i64().is_some_and(|v|v!=revision){return Err("draft_conflict".into())}
-    validate_mentions(&tx,&input["mentions"])?;
-    let result=json!({"kind":"mention_draft","sessionId":session,"text":input["text"].as_str().unwrap_or(""),"mentions":input["mentions"]});
-    assistance::record_operation(&tx,input,&result)?;tx.commit().map_err(|e|e.to_string())?;Ok(result)
+pub(crate) fn save_mention_draft(db: &Path, input: &Value) -> Result<Value, String> {
+    let mut c = database::open(db)?;
+    let tx = database::immediate_transaction(&mut c)?;
+    if let Some(result) = assistance::operation_replay(&tx, input)? {
+        return Ok(result);
+    }
+    let session = string(input, "sessionId")?;
+    assistance::ensure_refinement_mutable(&tx, session)?;
+    let revision: i64 = tx
+        .query_row(
+            "SELECT current_draft_revision FROM refinement_sessions WHERE id=?",
+            [session],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    if input["expectedDraftRevision"]
+        .as_i64()
+        .is_some_and(|v| v != revision)
+    {
+        return Err("draft_conflict".into());
+    }
+    validate_mentions(&tx, &input["mentions"])?;
+    let result = json!({"kind":"mention_draft","sessionId":session,"text":input["text"].as_str().unwrap_or(""),"mentions":input["mentions"]});
+    assistance::record_operation(&tx, input, &result)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
 }
-pub(crate) fn bind_sent_mentions_tx(tx:&Transaction<'_>,session:&str,mentions:&Value)->Result<(),String>{
-    validate_mentions(tx,mentions)?;
-    for mention in list(mentions)?{
+pub(crate) fn bind_sent_mentions_tx(
+    tx: &Transaction<'_>,
+    session: &str,
+    mentions: &Value,
+) -> Result<(), String> {
+    validate_mentions(tx, mentions)?;
+    for mention in list(mentions)? {
         tx.execute("INSERT INTO refinement_document_mentions(id,session_id,draft_revision,document_id,document_version,section,display_label,range_anchor_json) SELECT ?,id,current_draft_revision,?,?,?,?,? FROM refinement_sessions WHERE id=?",params![id(),string(mention,"documentId")?,string(mention,"documentVersion")?,mention["section"].as_str().unwrap_or(""),string(mention,"displayLabel")?,mention.to_string(),session]).map_err(|e|e.to_string())?;
         tx.execute("INSERT INTO reference_interactions(id,preview_id,context_revision,document_id,document_version,section,kind) SELECT ?,id,context_revision,?,?,?,'mentioned' FROM work_previews WHERE session_id=?",params![id(),string(mention,"documentId")?,string(mention,"documentVersion")?,mention["section"].as_str().unwrap_or(""),session]).map_err(|e|e.to_string())?;
     }
-    let clear=json!({"kind":"mention_draft","sessionId":session,"text":"","mentions":[]});
+    let clear = json!({"kind":"mention_draft","sessionId":session,"text":"","mentions":[]});
     tx.execute("INSERT INTO task_assistance_operations(operation_id,payload_hash,result_json) VALUES(?,'sent-mention-draft',?)",params![id(),clear.to_string()]).map_err(|e|e.to_string())?;
     Ok(())
 }
 
-
-pub(crate) fn sent_mention_references(c:&Connection,session:&str)->Result<Value,String>{
+pub(crate) fn sent_mention_references(c: &Connection, session: &str) -> Result<Value, String> {
     Ok(json!(rows(c,"SELECT DISTINCT json_object('documentId',u.document_id,'documentVersion',u.source_revision,'section',u.section,'path',u.path,'title',d.title,'excerpt',substr(u.text,1,500),'aspect',u.aspect,'status',u.status,'retrievalRequestHash','explicit_mention') FROM refinement_document_mentions m JOIN vault_search_units u ON u.document_id=m.document_id AND u.source_revision=m.document_version AND u.section=m.section JOIN vault_documents d ON d.path=u.path AND d.source_hash=u.source_revision WHERE m.session_id=? ORDER BY m.rowid DESC LIMIT 16",[session])?))
 }
 
@@ -1002,34 +1276,56 @@ mod exact_error_tests {
     }
     #[test]
     fn a_title_only_response_changes_the_headline_without_overwriting_the_description() {
-        let mut value=json!({"preview":{"title":"새 제목 😀"}});
-        normalize_response(PromptId::WorkPreviewFinalizer,&mut value,&json!({"context":{"session":{"taskSnapshot":{"title":"Old title","detail":"Keep full detail","outcome":"Keep goal"}}}}));
+        let mut value = json!({"preview":{"title":"새 제목 😀"}});
+        normalize_response(
+            PromptId::WorkPreviewFinalizer,
+            &mut value,
+            &json!({"context":{"session":{"taskSnapshot":{"title":"Old title","detail":"Keep full detail","outcome":"Keep goal"}}}}),
+        );
         validate_output(&value).unwrap();
-        let mut patch=task_fields(&value["preview"]);
-        preserve_omitted_task_fields(&mut patch,&value["omittedPreviewFields"]);
-        assert_eq!(patch["title"],"새 제목 😀");
+        let mut patch = task_fields(&value["preview"]);
+        preserve_omitted_task_fields(&mut patch, &value["omittedPreviewFields"]);
+        assert_eq!(patch["title"], "새 제목 😀");
         assert!(patch.get("detail").is_none());
         assert!(patch.get("outcome").is_none());
     }
     #[test]
     fn exact_text_error_obeys_character_contract_and_identifies_type() {
-        let mut value=preview();value["preview"]["description"]=json!("가".repeat(4001));
+        let mut value = preview();
+        value["preview"]["description"] = json!("가".repeat(4001));
         validate_output(&value).unwrap();
-        value["preview"]["description"]=json!("가".repeat(12000));validate_output(&value).unwrap();
-        value["preview"]["description"]=json!("가".repeat(12001));
-        let error=validate_output(&value).unwrap_err();assert!(error.contains("preview.description")&&error.contains("12001"),"{error}");
-        for wrong in [Value::Null,json!([]),json!({}),json!(false),json!(3)] {
-            let mut value=preview();value["preview"]["background"]=wrong;
-            let error=validate_output(&value).unwrap_err();assert!(error.contains("preview.background")&&error.contains("expected string"),"{error}");
+        value["preview"]["description"] = json!("가".repeat(12000));
+        validate_output(&value).unwrap();
+        value["preview"]["description"] = json!("가".repeat(12001));
+        let error = validate_output(&value).unwrap_err();
+        assert!(
+            error.contains("preview.description") && error.contains("12001"),
+            "{error}"
+        );
+        for wrong in [Value::Null, json!([]), json!({}), json!(false), json!(3)] {
+            let mut value = preview();
+            value["preview"]["background"] = wrong;
+            let error = validate_output(&value).unwrap_err();
+            assert!(
+                error.contains("preview.background") && error.contains("expected string"),
+                "{error}"
+            );
         }
     }
     #[test]
     fn exact_text_error_does_not_reject_long_trusted_fallback_or_erase_task() {
-        let original="기존 원문 보존 ".repeat(3000);
-        let mut value=json!({"preview":{"goal":"Review"}});
-        normalize_response(PromptId::WorkPreviewFinalizer,&mut value,&json!({"context":{"session":{"taskSnapshot":{"detail":original,"outcome":"Existing goal"}}}}));
-        validate_output(&value).unwrap();assert_eq!(value["preview"]["description"],original);
-        let mut patch=task_fields(&value["preview"]);preserve_omitted_task_fields(&mut patch,&value["omittedPreviewFields"]);
-        assert!(patch.get("detail").is_none());assert!(patch.get("title").is_none());
+        let original = "기존 원문 보존 ".repeat(3000);
+        let mut value = json!({"preview":{"goal":"Review"}});
+        normalize_response(
+            PromptId::WorkPreviewFinalizer,
+            &mut value,
+            &json!({"context":{"session":{"taskSnapshot":{"detail":original,"outcome":"Existing goal"}}}}),
+        );
+        validate_output(&value).unwrap();
+        assert_eq!(value["preview"]["description"], original);
+        let mut patch = task_fields(&value["preview"]);
+        preserve_omitted_task_fields(&mut patch, &value["omittedPreviewFields"]);
+        assert!(patch.get("detail").is_none());
+        assert!(patch.get("title").is_none());
     }
 }

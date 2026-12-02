@@ -1,3 +1,4 @@
+import { prepareReportWriting, restoreReportWriting } from "./reportWritingScenario";
 import { profilePreviewTransition } from "./previewTransitionProfile";
 import { taskClient } from "../services/taskClient";
 import { waitFor, waitForAsync } from "./desktopWait";
@@ -68,7 +69,7 @@ type Task = {
   checklist?: Array<{ checked: boolean }>;
   decisions?: Array<{ body?: string }>;
   problemLinks?: Array<{ problemId: string; problemRevision: number }>;
-  relationships?: Array<{ targetTaskId: string }>;
+  relationships?: Array<{ id: string; kind: string; targetTaskId: string }>;
   completion?: unknown;
   publication?: { state?: string; draftRevision?: number };
 };
@@ -572,17 +573,24 @@ async function refinementTitleApply(step: Step) {
     const board = await api<{ categories: Array<{ items: Array<{ id: string; text?: string; title?: string }> }> }>("/workbench");
     const item = board.categories.flatMap(group => group.items).find(item => item.text === source || item.title === source);
     if (!item) throw new Error("Saved refinement source missing");
-    const card = document.querySelector<HTMLElement>(`article[data-entity-id="${item.id}"]`);
-    const refine = card?.querySelector<HTMLButtonElement>('[data-control="task-card-refine"], [data-control="task-shortcut-refine"]');
-    if (!refine) throw new Error("Refine control missing");
-    clickElement(refine, `Refine ${kind}`);
+    if (kind === "task") {
+      await detail(source);
+      await selectTaskTab("Details", "Refine the same Task in its detail dialog");
+    } else {
+      const selector = `[data-entity-id="${CSS.escape(item.id)}"]:is([data-control="task-card-refine"], [data-control="task-shortcut-refine"])`;
+      await waitFor(() => Boolean(document.querySelector(selector)), "exact Capture Refine control");
+      const refine = document.querySelector<HTMLButtonElement>(selector);
+      if (!refine) throw new Error("Capture Refine control missing");
+      await prepareClick(refine, "Refine Capture");
+      clickElement(refine, "Refine Capture");
+    }
     await waitFor(() => Boolean(document.querySelector('.refinement-panel[data-refinement-session]:not([data-refinement-session=""])')) && Boolean(document.querySelector('[aria-label="Refinement message"]')), "loaded title refinement");
     await waitFor(() => Boolean(document.querySelector('[data-control="reference-preview-edit"]')), "initial persisted preview before title request");
     const requested = `Changed title ${kind} ` + String.fromCodePoint(0x1f600);
     enter(document.querySelector<HTMLTextAreaElement>('[aria-label="Refinement message"]')!, `Set title: ${requested}`);
     await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-control="refinement-send"]')?.disabled, "title request ready to send");
     click('[data-control="refinement-send"]', "Request a title change");
-    await waitFor(() => Boolean(document.querySelector('[data-control="reference-preview-edit"]')) && Boolean(document.querySelector(".reference-aware-fields")?.textContent?.includes(requested)), "chat title in saved preview");
+    await waitFor(() => Boolean(document.querySelector('[data-control="reference-preview-edit"]')) && document.querySelector(".reference-aware-preview-header h3")?.textContent === requested, "chat title in saved preview");
     click('[data-control="reference-preview-edit"]', "Edit title directly");
     await waitFor(() => Boolean(document.querySelector('[aria-label="Edit preview: Task title"]')), "title editor rendered");
     const field = document.querySelector<HTMLTextAreaElement>('[aria-label="Edit preview: Task title"]')!;
@@ -594,14 +602,14 @@ async function refinementTitleApply(step: Step) {
     enter(field, edited);
     await waitFor(() => !document.querySelector<HTMLButtonElement>('[data-control="reference-preview-save"]')?.disabled, "valid title accepted");
     click('[data-control="reference-preview-save"]', "Save exact edited title");
-    await waitFor(() => !document.querySelector('[data-control="reference-preview-save"]') && Boolean(document.querySelector(".reference-aware-fields")?.textContent?.includes(edited)), "saved title preview");
+    await waitFor(() => !document.querySelector('[data-control="reference-preview-save"]') && document.querySelector(".reference-aware-preview-header h3")?.textContent === edited, "saved title preview");
     click('[data-control="reference-preview-edit"]', "Edit body after title save");
     await waitFor(() => Boolean(document.querySelector('[aria-label="Edit preview: Goal"]')), "body editor rendered");
     const goal = `Saved body for ${kind}`;
     enter(document.querySelector<HTMLTextAreaElement>('[aria-label="Edit preview: Goal"]')!, goal);
     click('[data-control="reference-preview-save"]', "Save body with the new version head");
     await waitFor(() => !document.querySelector('[data-control="reference-preview-save"]') && Boolean(document.querySelector(".reference-aware-fields")?.textContent?.includes(goal)), "saved body preview");
-    if (!document.querySelector(".reference-aware-fields")?.textContent?.includes(edited)) throw new Error("Body save lost the independently edited title");
+    if (document.querySelector(".reference-aware-preview-header h3")?.textContent !== edited) throw new Error("Body save lost the independently edited title");
     click('[data-control="reference-preview-apply"]', "Apply reviewed title to Task");
     await waitFor(() => !document.querySelector(".refinement-panel") && document.querySelector(".task-detail h2")?.getAttribute("title") === edited, "applied Task opened").catch(error => {
       throw new Error(`${String(error)}; ${JSON.stringify({
@@ -722,7 +730,7 @@ async function refinement(step: Step) {
   await step("Refinement diagnostic: structured preview is editable; editing its description.");
   click('[data-control="reference-preview-edit"]', "Edit automatic structured preview");
   await waitFor(() => Boolean(document.querySelector('[data-control="reference-preview-field"]')), "structured preview editor rendered");
-  const description = document.querySelector<HTMLTextAreaElement>('[data-control="reference-preview-field"]');
+  const description = document.querySelector<HTMLTextAreaElement>('.preview-field-description [data-control="reference-preview-field"]');
   if (!description) throw new Error("Structured preview description is missing");
   const reviewedDescription = "Review the two supplied screenshots and record the agreed scope.";
   enter(description, reviewedDescription);
@@ -742,75 +750,79 @@ async function refinement(step: Step) {
     "A→B→A refinement restored the unsent note, active tab, and scroll workspace after UI close/reopen.",
   );
 }
+async function seedMigratedProblemLinks(sourceTaskId: string, statement: string, revisions: number[]) {
+  const problem = await invoke<{ problemId: string; problemRevision: number }>(
+    "desktop_e2e_seed_legacy_refinement", { statement },
+  );
+  if (problem.problemRevision !== 2) throw new Error("Expected migrated Problem r2");
+  for (const revision of revisions) {
+    const current = await api<Task>(`/tasks/${sourceTaskId}`);
+    await taskClient.problemLink(sourceTaskId, current.taskRevision, problem.problemId, revision);
+  }
+  const record = await api<Task>(`/tasks/${sourceTaskId}`);
+  const actual = record.problemLinks?.filter(link => link.problemId === problem.problemId)
+    .map(link => link.problemRevision).sort((left, right) => left - right);
+  if (JSON.stringify(actual) !== JSON.stringify(revisions))
+    throw new Error("Task lost exact migrated Problem revisions");
+  return problem.problemId;
+}
+
+async function linkTaskThroughPicker(source: Task, target: Task, kind: "related" | "prerequisite") {
+  await selectTaskTab("Details", "Open Task Details connections");
+  const summary = document.querySelector<HTMLElement>(".connection-details > summary");
+  if (!summary) throw new Error("Missing Task connections disclosure");
+  if (!summary.closest("details")?.open) {
+    await prepareClick(summary, "Open Task connections");
+    clickElement(summary, "Open Task connections");
+  }
+  await waitFor(() => Boolean(summary.closest("details")?.open), "opened Task connections");
+  const search = document.querySelector<HTMLInputElement>('[data-control="task-relationship-search"]');
+  if (!search) throw new Error("Missing Task relationship search");
+  enter(search, target.title);
+  const selector = `[data-control="task-relationship-select"][data-record-id="${CSS.escape(target.id)}"]`;
+  await waitFor(() => Boolean(document.querySelector(selector)), "exact Task result from picker");
+  const match = document.querySelector<HTMLButtonElement>(selector)!;
+  await prepareClick(match, "Select the exact Task from picker");
+  clickElement(match, "Select the exact Task from picker");
+  await waitFor(() => document.querySelector(selector)?.getAttribute("aria-pressed") === "true", "exact Task selected");
+  const relationship = document.querySelector<HTMLSelectElement>('[data-control="task-relationship-kind"]');
+  if (!relationship) throw new Error("Missing Task relationship kind");
+  relationship.value = kind;
+  relationship.dispatchEvent(new Event("change", { bubbles: true }));
+  const link = document.querySelector<HTMLButtonElement>('[data-control="task-relationship-link"]');
+  if (!link) throw new Error("Missing link Task button");
+  await waitFor(() => relationship.value === kind && !link.disabled, "committed Task relationship choice");
+  await prepareClick(link, `Link Task as ${kind}`);
+  clickElement(link, `Link Task as ${kind}`);
+  await waitForAsync(async () => {
+    const [from, to] = await Promise.all([
+      api<Task>(`/tasks/${source.id}`), api<Task>(`/tasks/${target.id}`),
+    ]);
+    const forward = from.relationships?.find(saved => saved.targetTaskId === target.id && saved.kind === kind);
+    const reverse = to.relationships?.find(saved => saved.targetTaskId === source.id && saved.kind === kind);
+    // Directional prerequisites appear only on the source. Related is
+    // symmetric and must project the very same stored record at both ends.
+    return Boolean(forward?.id && (kind === "prerequisite" ? !reverse : reverse?.id === forward.id));
+  }, "persisted exact Task relationship, direction, and kind");
+}
+
 async function relationships(step: Step) {
-  const a = `relationship A ${Date.now()}`,
-    b = `relationship B ${Date.now()}`;
+  const a = `relationship A ${Date.now()}`;
+  const b = `relationship B ${Date.now()}`;
   await create(a);
   await create(b);
+  const source = await task(a);
   const target = await task(b);
+  const problemId = await seedMigratedProblemLinks(source.id, "Known Problem with a preserved solution", [1, 2]);
   await detail(a);
-  await selectTaskTab("Details", "Open Task Details tab");
-  clickElement(
-    document.querySelector<HTMLDetailsElement>(".connection-details > summary")!,
-    "Open connection details",
-  );
-  await revealTaskField("New Problem statement");
-  enter(
-    field("New Problem statement"),
-    "Known Problem with a preserved solution",
-  );
-  await clickAfter("New Problem statement", "Create and link Problem");
-  await waitFor(
-    () =>
-      !!document
-        .querySelector(".task-detail")
-        ?.textContent?.includes("revision 1"),
-    "linked Problem",
-  );
-  await revealTaskField("Problem revision statement");
-  enter(field("Problem revision statement"), "Known Problem revised");
-  await clickAfter("Problem revision statement", "Revise Problem");
-  await waitFor(
-    () =>
-      document.querySelector<HTMLInputElement>(
-        '[aria-label="Problem revision"]',
-      )?.value === "2",
-    "Problem revision 2",
-  );
-  await clickAfter("Problem ID", "Link revised Problem");
-  await waitForAsync(async () => (await task(a)).problemLinks?.some((link) => link.problemRevision === 2) ?? false, "persisted revised Problem link");
-  await taskDetailIdle("linking prerequisite");
-  await revealTaskField("Related Task ID");
-  enter(field("Related Task ID"), target.id);
-  const kind = document.querySelector<HTMLSelectElement>(
-    '[aria-label="Relationship kind"]',
-  )!;
-  kind.value = "prerequisite";
-  kind.dispatchEvent(new Event("change", { bubbles: true }));
-  clickElement(
-    kind.parentElement!.querySelector<HTMLButtonElement>("button")!,
-    "Link prerequisite",
-  );
-  await waitForAsync(async () => {
-    const saved = await task(a);
-    return Boolean(
-      saved.problemLinks?.some((link) => link.problemRevision === 1) &&
-        saved.problemLinks?.some((link) => link.problemRevision === 2) &&
-        saved.relationships?.some((link) => link.targetTaskId === target.id),
-    );
-  }, "exact Problem revisions and prerequisite");
+  await linkTaskThroughPicker(source, target, "prerequisite");
   await taskDetailIdle("starting Task");
   click('[data-control="task-transition-start"]', "Start Task");
-  await waitFor(
-    () =>
-      document
-        .querySelector(".task-detail")
-        ?.getAttribute("data-task-state") === "in_progress",
-    "Task start",
-  );
-  await step(
-    "Rendered Problem r1/r2 links, prerequisite, and start controls persisted exact identities without a readiness gate.",
-  );
+  await waitFor(() => document.querySelector(".task-detail")?.getAttribute("data-task-state") === "in_progress", "Task start");
+  const final = await api<Task>(`/tasks/${source.id}`);
+  if (![1, 2].every(revision => final.problemLinks?.some(link => link.problemId === problemId && link.problemRevision === revision)))
+    throw new Error("Starting the linked Task changed exact migrated Problem revisions");
+  await step("The current Task picker saved the exact directional prerequisite; both migrated Problem revisions remained linked while the Task started.");
 }
 async function review(step: Step) {
   const title = `Startup indexing review ${Date.now()}`;
@@ -913,25 +925,10 @@ async function taskMcpContinuation(step: Step) {
   await create(title);
   await create(relatedTitle);
   const related = await task(relatedTitle);
+  const source = await task(title);
+  await seedMigratedProblemLinks(source.id, "Exact desktop Problem for MCP continuation", [1, 2]);
   await detail(title);
-  await selectTaskTab("Details", "Open Task Details for MCP evidence");
-  clickElement(
-    document.querySelector<HTMLElement>(".connection-details > summary")!,
-    "Open Task connections for MCP evidence",
-  );
-  await revealTaskField("New Problem statement");
-  enter(field("New Problem statement"), "Exact desktop Problem for MCP continuation");
-  await clickAfter("New Problem statement", "Create exact Problem link");
-  await waitForAsync(async () => Boolean((await task(title)).problemLinks?.length), "desktop Problem link before MCP discovery");
-  await taskDetailIdle("linking related Task for MCP");
-  await revealTaskField("Related Task ID");
-  enter(field("Related Task ID"), related.id);
-  const relationship = document.querySelector<HTMLSelectElement>('[aria-label="Relationship kind"]');
-  if (!relationship) throw new Error("Missing relationship kind for MCP scenario");
-  relationship.value = "related";
-  relationship.dispatchEvent(new Event("change", { bubbles: true }));
-  clickElement(relationship.parentElement!.querySelector<HTMLButtonElement>("button")!, "Link Task before MCP discovery");
-  await waitForAsync(async () => Boolean((await task(title)).relationships?.length), "desktop Task relationship before MCP discovery");
+  await linkTaskThroughPicker(source, related, "related");
   const saved = await task(title);
   const connection = await api<{ id: string }>("/work-tracking/connections", "POST", {
     name: "Packaged Task continuation",
@@ -954,7 +951,9 @@ async function taskMcpContinuation(step: Step) {
   click('[aria-label="Close Task detail"]', "Close Task detail before MCP refresh");
   await waitFor(() => !document.querySelector(".task-detail"), "Task detail closed before refresh");
   await detail(title);
-  await waitFor(() => document.querySelector(".task-detail")?.textContent?.includes(probe.changedDetail) ?? false, "MCP edit rendered in desktop Task detail");
+  await selectTaskTab("Details", "Read the exact Task edited through MCP");
+  await waitFor(() => [...document.querySelectorAll(".task-definition-read dd")]
+    .some(field => field.textContent === probe.changedDetail), "exact MCP edit rendered in desktop Task definition");
   await step("Desktop-created Task and exact Problem/Task relationships were read through a real stdio MCP child; rejected continuation created no session and accepted continuation created no Capture.");
   await step("Exact reviewed MCP Task revision was committed through the GUI owner and rendered after reopening desktop detail.");
   await api(`/work-tracking/connections/${connection.id}`, "DELETE");
@@ -1415,7 +1414,7 @@ export function installDesktopScenario() {
     const introScenario = state.scenario.startsWith("global-intro-");
     if (introSurface !== introScenario) return;
     e2eProviderUrl = state.providerUrl;
-    const steps: string[] = [];
+    const steps: string[] = state.scenario === "report-writing" ? [...state.restoreSteps] : [];
     const step: Step = async (message) => {
       steps.push(message);
       await reportDesktopE2eProgress(steps);
@@ -1440,6 +1439,11 @@ export function installDesktopScenario() {
         executionCwd: state.executionCwd,
       };
       if (state.restoreCapture) {
+        if (state.scenario === "report-writing") {
+          await restoreReportWriting(scenarioHarness, state.restoreCapture);
+          await report({ status: "passed", steps, error: null, coverage: coverage.report() });
+          return;
+        }
         if (state.scenario === "task-refinement-relaunch") return restoredRefinement(state.restoreCapture, state.restoreSteps);
         if (state.scenario === "task-work-session-restart") {
           try {
@@ -1517,6 +1521,10 @@ export function installDesktopScenario() {
         },
         "task-codex-execution": () => runTaskCodexExecutionScenario({...scenarioHarness,providerUrl:e2eProviderUrl}),
         "task-mcp-continuation": taskMcpContinuation,
+        "report-writing": async () => {
+          const captureId = await prepareReportWriting(scenarioHarness, e2eProviderUrl);
+          await report({ status: "relaunch", steps, error: null, capture: captureId, coverage: coverage.report() });
+        },
         "global-shell": () => runShellNavigationScenario(scenarioHarness),
         "global-search": async () => {
           await activateView("search");
@@ -1556,7 +1564,7 @@ export function installDesktopScenario() {
       if (!run)
         throw new Error(`Unknown Task desktop scenario ${state.scenario}`);
       await run(step);
-      if (!["task-persistence", "task-refinement-relaunch", "task-work-session-restart"].includes(state.scenario))
+      if (!["task-persistence", "task-refinement-relaunch", "task-work-session-restart", "report-writing"].includes(state.scenario))
         await report({ status: "passed", steps, error: null, coverage: coverage.report() });
     } catch (error) {
       await report({

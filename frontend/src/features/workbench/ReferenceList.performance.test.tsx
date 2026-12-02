@@ -44,12 +44,16 @@ describe("ReferenceList performance", () => {
         view.container.querySelectorAll(".reference-document-group"),
       ).toHaveLength(20);
 
+      // Resolve controls before timing so the budget covers the actual events
+      // and React commits, not Testing Library's document-wide label queries.
+      const search = view.getByLabelText("Search references");
+      const sort = view.getByLabelText("Reference order");
       const filterSortStartedAt = performance.now();
       act(() => {
-        fireEvent.change(view.getByLabelText("Search references"), {
+        fireEvent.change(search, {
           target: { value: "Source 09" },
         });
-        fireEvent.change(view.getByLabelText("Reference order"), {
+        fireEvent.change(sort, {
           target: { value: "title" },
         });
       });

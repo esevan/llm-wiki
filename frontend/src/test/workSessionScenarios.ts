@@ -365,6 +365,7 @@ export async function runTaskCodexExecutionScenario(h: WorkbenchScenarioHarness 
   await h.prepareClick(reviewB,"Review completion with a live execution");h.click(reviewB,"Review completion with a live execution");
   const evidenceB=document.querySelector<HTMLTextAreaElement>('[data-control="task-completion-evidence"]')!;h.enter(evidenceB,"Existing output is sufficient; cancel the pending follow-up.");
   const completeB=document.querySelector<HTMLButtonElement>('[data-control="task-completion-complete"]')!;
+  await h.waitFor(() => !completeB.disabled, "committed completion evidence for active work");
   await h.prepareClick(completeB,"Request completion with active work");h.click(completeB,"Request completion with active work");
   await h.waitFor(()=>Boolean(document.querySelector('.task-stop-complete-dialog[open]')),"reviewed stop and complete dialog");
   await h.waitFor(()=>Boolean(document.querySelector('.task-stop-complete-dialog')?.textContent?.includes("This pending follow-up must never dispatch")),"exact queued request in completion review");

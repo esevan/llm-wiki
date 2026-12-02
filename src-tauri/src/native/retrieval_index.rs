@@ -25,13 +25,23 @@ struct StoredUnit {
     modified_at: i64,
 }
 
+pub(crate) struct Document<'a> {
+    pub path: &'a str,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub source_hash: &'a str,
+    pub modified_at: i64,
+}
+
 pub(crate) fn persist_document(
     connection: &Connection,
-    path: &str,
-    title: &str,
-    body: &str,
-    source_hash: &str,
-    modified_at: i64,
+    Document {
+        path,
+        title,
+        body,
+        source_hash,
+        modified_at,
+    }: Document<'_>,
     units: &[SearchUnit],
     semantic: &SemanticEngine,
     semantic_enabled: bool,
@@ -190,8 +200,8 @@ fn cosine(left: &[f32], bytes: &[u8]) -> f32 {
     let mut dot = 0.0;
     let mut right_norm = 0.0;
     let left_norm = left.iter().map(|value| value * value).sum::<f32>().sqrt();
-    for (left_value, chunk) in left.iter().zip(bytes.chunks_exact(4)) {
-        let right = f32::from_le_bytes(chunk.try_into().expect("four-byte vector component"));
+    for (left_value, chunk) in left.iter().zip(bytes.as_chunks::<4>().0) {
+        let right = f32::from_le_bytes(*chunk);
         dot += left_value * right;
         right_norm += right * right;
     }
@@ -213,7 +223,9 @@ where
     ).and_then(|mut statement|statement.query_map([],row)?.collect::<Result<Vec<_>,_>>()).map_err(|error|error.to_string())?;
     let mut units = Vec::new();
     for item in rows {
-        if visible(&item.unit.path, &item.title, &item.body)? {
+        if !crate::domain::report::private_report(&item.unit.path, &item.body)
+            && visible(&item.unit.path, &item.title, &item.body)?
+        {
             units.push(item.unit);
         }
     }
@@ -249,7 +261,9 @@ where
     let mut documents = HashMap::new();
     let mut lexical = Vec::new();
     for item in rows {
-        if visible(&item.unit.path, &item.title, &item.body)? {
+        if !crate::domain::report::private_report(&item.unit.path, &item.body)
+            && visible(&item.unit.path, &item.title, &item.body)?
+        {
             documents.insert(
                 item.unit.path.clone(),
                 (item.title, item.body, item.source_hash, item.modified_at),
@@ -278,7 +292,9 @@ where
                 ).and_then(|mut statement|statement.query_map(params![model_id,model_version,dimensions as i64,(dimensions*4) as i64],|r|Ok((row(r)?,r.get::<_,Vec<u8>>(5)?)))?.collect::<Result<Vec<_>,_>>()).map_err(|error|error.to_string())?;
                 let mut visible_rows = Vec::new();
                 for row in rows {
-                    if visible(&row.0.unit.path, &row.0.title, &row.0.body)? {
+                    if !crate::domain::report::private_report(&row.0.unit.path, &row.0.body)
+                        && visible(&row.0.unit.path, &row.0.title, &row.0.body)?
+                    {
                         visible_rows.push(row);
                     }
                 }
@@ -421,8 +437,8 @@ mod tests {
         let first = vault::search(&db, &semantic, "Persistent", 8, 0, false).unwrap();
         assert_eq!(first["results"].as_array().unwrap().len(), 1);
         assert_eq!(
-            vault::search(&db, &semantic, "uniquevaultpath", 8, 0, false).unwrap()["results"]
-                [0]["path"],
+            vault::search(&db, &semantic, "uniquevaultpath", 8, 0, false).unwrap()["results"][0]
+                ["path"],
             "Knowledge/uniquevaultpath.md"
         );
         drop(database::open(&db).unwrap());
@@ -516,9 +532,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(
-            !apply_embedding_if_current(&connection, &current, &vec![0.0; 3], &semantic).unwrap()
-        );
+        assert!(!apply_embedding_if_current(&connection, &current, &[0.0; 3], &semantic).unwrap());
         assert!(
             apply_embedding_if_current(&connection, &current, &vec![0.0; 384], &semantic).unwrap()
         );
