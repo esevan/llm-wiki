@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { CompassView } from "../features/compass/CompassView";
 import { OverlayLayer } from "../features/overlays/OverlayLayer";
+import { ReportsView } from "../features/reports/ReportsView";
 import { SearchView } from "../features/search/SearchView";
 import { SettingsView } from "../features/settings/SettingsView";
 import { WorkbenchView } from "../features/workbench/WorkbenchView";
@@ -19,10 +20,24 @@ import { Sidebar } from "./Sidebar";
 import { taskClient } from "../services/taskClient";
 import type { TaskApplicationEvent } from "../types/taskWorkbench";
 
-export type ViewId = "workbench" | "search" | "compass" | "ai-setup";
+export type ViewId = "workbench" | "search" | "compass" | "ai-setup" | "reports";
 
 export function App() {
   const [activeView, setActiveView] = useState<ViewId>("workbench");
+  const [reportsVisited, setReportsVisited] = useState(false);
+  const [reportTarget, setReportTarget] = useState<string>();
+  const clearReportTarget = useCallback(() => setReportTarget(undefined), []);
+  useEffect(() => {
+    const openReport = (event: Event) => {
+      const reportId = (event as CustomEvent<string>).detail;
+      if (typeof reportId !== "string") return;
+      setReportTarget(reportId);
+      setReportsVisited(true);
+      setActiveView("reports");
+    };
+    window.addEventListener("llm-wiki:open-report", openReport);
+    return () => window.removeEventListener("llm-wiki:open-report", openReport);
+  }, []);
   const [taskApplication, setTaskApplication] = useState<TaskApplicationEvent>();
   const [vaultSetup, setVaultSetup] = useState<
     "checking" | "ready" | "required" | "choosing" | "error"
@@ -89,7 +104,7 @@ export function App() {
   return (
     <>
       <div className="app" inert={vaultSetupBlocking ? true : undefined}>
-        <Sidebar activeView={activeView} onSelectView={setActiveView} />
+        <Sidebar activeView={activeView} onSelectView={view=>{if(view==="reports")setReportsVisited(true);setActiveView(view);}} />
         <main>
           <WorkbenchView
             active={activeView === "workbench"}
@@ -103,6 +118,7 @@ export function App() {
             onRecoverKnowledgeArchive={taskClient.recoverKnowledgeArchive}
           />
           <SearchView active={activeView === "search"} />
+          {reportsVisited&&<ReportsView active={activeView === "reports"} requestedReportId={reportTarget} clearRequestedReport={clearReportTarget} />}
           <CompassView active={activeView === "compass"} />
           <SettingsView active={activeView === "ai-setup"} />
         </main>

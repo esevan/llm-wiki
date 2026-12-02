@@ -8,17 +8,12 @@ pub const MAX_CONTEXT_TOKENS: usize = 6_000;
 const MAX_UNIT_CHARS: usize = 4_000;
 const RRF_K: f64 = 60.0;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InformationType {
+    #[default]
     Knowledge,
     Idea,
-}
-
-impl Default for InformationType {
-    fn default() -> Self {
-        Self::Knowledge
-    }
 }
 
 impl InformationType {
@@ -244,19 +239,17 @@ pub fn embedding_is_compatible(
         && stored.dimensions.checked_mul(4) == Some(vector_bytes.len())
 }
 
+#[cfg(test)]
 pub fn parse_document(path: &str, markdown: &str) -> ParsedDocument {
     let source_revision = sha256(markdown.as_bytes());
     parse_document_at_revision(path, markdown, source_revision)
 }
 
-pub fn parse_document_at_revision(
-    path: &str,
-    markdown: &str,
-    source_revision: String,
-) -> ParsedDocument {
-    let normalized_path = path.replace('\\', "/");
-    let (front_matter, body, mut warnings) = split_front_matter(markdown);
-    let metadata = front_matter.and_then(|yaml| match serde_yaml::from_str::<FrontMatter>(yaml) {
+fn parse_document_metadata(
+    front_matter: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> Option<LlmWikiMetadata> {
+    front_matter.and_then(|yaml| match serde_yaml::from_str::<FrontMatter>(yaml) {
         Ok(front) => front.llm_wiki.and_then(|metadata| {
             if metadata.schema == 1 {
                 Some(metadata)
@@ -272,12 +265,31 @@ pub fn parse_document_at_revision(
             warnings.push("Invalid llm_wiki YAML metadata; indexed body only".into());
             None
         }
-    });
-    let document_id = metadata
-        .as_ref()
+    })
+}
+
+fn canonical_document_id(normalized_path: &str, metadata: Option<&LlmWikiMetadata>) -> String {
+    metadata
         .and_then(|value| nonempty(value.document_id.as_deref()))
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("path:{normalized_path}"));
+        .unwrap_or_else(|| format!("path:{normalized_path}"))
+}
+
+pub(crate) fn document_identity(path: &str, markdown: &str) -> String {
+    let (front_matter, _, mut warnings) = split_front_matter(markdown);
+    let metadata = parse_document_metadata(front_matter, &mut warnings);
+    canonical_document_id(&path.replace('\\', "/"), metadata.as_ref())
+}
+
+pub fn parse_document_at_revision(
+    path: &str,
+    markdown: &str,
+    source_revision: String,
+) -> ParsedDocument {
+    let normalized_path = path.replace('\\', "/");
+    let (front_matter, body, mut warnings) = split_front_matter(markdown);
+    let metadata = parse_document_metadata(front_matter, &mut warnings);
+    let document_id = canonical_document_id(&normalized_path, metadata.as_ref());
     let declared_revision = metadata
         .as_ref()
         .and_then(|value| nonempty(value.source_revision.as_deref()))
@@ -434,18 +446,21 @@ pub fn parse_document_at_revision(
             format!("{section} [{}]", *occurrence)
         };
         let published_knowledge = information_type == InformationType::Knowledge
-            && metadata.as_ref().is_some_and(|m|m.provenance["userApprovedForPublication"] == true);
+            && metadata
+                .as_ref()
+                .is_some_and(|m| m.provenance["userApprovedForPublication"] == true);
         let aspect = if is_applicability_heading(&section) {
             SearchAspect::Applicability
         } else if information_type == InformationType::Idea
-            || (!published_knowledge && matches!(
-                status,
-                Some(
-                    KnowledgeStatus::Unverified
-                        | KnowledgeStatus::Deferred
-                        | KnowledgeStatus::Rejected
-                )
-            ))
+            || (!published_knowledge
+                && matches!(
+                    status,
+                    Some(
+                        KnowledgeStatus::Unverified
+                            | KnowledgeStatus::Deferred
+                            | KnowledgeStatus::Rejected
+                    )
+                ))
         {
             SearchAspect::Exploration
         } else {
@@ -812,14 +827,29 @@ fn push_unit(
     conditions: Vec<String>,
     decision: Option<DecisionDescriptor>,
 ) {
-    let text = text.trim().chars().collect::<Vec<_>>();
+    let text = text.trim();
     if text.is_empty() {
         return;
     }
     let normalized_section = section.split_whitespace().collect::<Vec<_>>().join(" ");
-    let chunk_count = text.len().div_ceil(MAX_UNIT_CHARS);
-    for (chunk_index, chunk) in text.chunks(MAX_UNIT_CHARS).enumerate() {
-        let text = chunk.iter().collect::<String>();
+    let ascii = text.is_ascii();
+    let character_count = if ascii {
+        text.len()
+    } else {
+        text.chars().count()
+    };
+    let chunk_count = character_count.div_ceil(MAX_UNIT_CHARS);
+    let mut remaining = text;
+    for chunk_index in 0..chunk_count {
+        let end = if chunk_index + 1 == chunk_count {
+            remaining.len()
+        } else if ascii {
+            MAX_UNIT_CHARS
+        } else {
+            remaining.char_indices().nth(MAX_UNIT_CHARS).unwrap().0
+        };
+        let (text, rest) = remaining.split_at(end);
+        remaining = rest;
         let unit_id = sha256(
             format!(
                 "{document_id}\0{}\0{normalized_section}\0{chunk_index}",
@@ -846,7 +876,7 @@ fn push_unit(
             aspect,
             information_type,
             status,
-            text,
+            text: text.to_owned(),
             input_hash,
             conditions: clean_list(&conditions),
             decision: decision.clone(),
@@ -874,6 +904,67 @@ fn sha256(value: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn identity_only_uses_the_same_path_and_validated_metadata_as_indexing() {
+        for (markdown, expected) in [
+            ("# Note", "path:Knowledge/Note.md"),
+            (
+                "---\nllm_wiki: [invalid\n---\n# Note",
+                "path:Knowledge/Note.md",
+            ),
+            (
+                "---\nllm_wiki: {schema: 2, document_id: ignored}\n---\n# Note",
+                "path:Knowledge/Note.md",
+            ),
+            (
+                "---\nllm_wiki: {schema: 1, document_id: '  stable-id  '}\n---\n# Note",
+                "stable-id",
+            ),
+        ] {
+            let path = "Knowledge\\Note.md";
+            assert_eq!(document_identity(path, markdown), expected);
+            assert_eq!(parse_document(path, markdown).document_id, expected);
+        }
+    }
+
+    #[test]
+    fn borrowed_chunks_preserve_character_boundaries_identity_and_hash() {
+        for glyph in ["x", "한", "é", "😀"] {
+            for count in [3_999, 4_000, 4_001, 8_000, 8_001] {
+                let text = glyph.repeat(count);
+                let mut units = Vec::new();
+                push_unit(
+                    &mut units,
+                    "doc",
+                    "note.md",
+                    "source",
+                    None,
+                    InformationType::Knowledge,
+                    None,
+                    "  Note  section ",
+                    &format!("  {text}  "),
+                    SearchAspect::Content,
+                    Vec::new(),
+                    None,
+                );
+                let reference = text.chars().collect::<Vec<_>>();
+                let expected_chunks = reference.chunks(MAX_UNIT_CHARS).collect::<Vec<_>>();
+                assert_eq!(units.len(), expected_chunks.len());
+                for (index, (unit, chars)) in units.iter().zip(&expected_chunks).enumerate() {
+                    let expected = chars.iter().collect::<String>();
+                    assert_eq!(unit.text, expected);
+                    assert_eq!(unit.input_hash, sha256(expected.as_bytes()));
+                    assert_eq!(
+                        unit.unit_id,
+                        sha256(format!("doc\0content\0Note section\0{index}").as_bytes())
+                    );
+                    assert_eq!(unit.chunk_index, index);
+                    assert_eq!(unit.chunk_count, expected_chunks.len());
+                }
+            }
+        }
+    }
+
     fn decision_markdown(
         id: &str,
         status: &str,
@@ -894,9 +985,15 @@ mod tests {
     #[test]
     fn approved_citation_free_knowledge_is_content_without_becoming_verified() {
         let parsed=parse_document("Personal.md","---\nllm_wiki:\n  schema: 1\n  document_id: personal\n  information_type: knowledge\n  status: unverified\n  provenance:\n    userApprovedForPublication: true\n    verification: not_verified\n---\n# My experience\n\nI tried this and it worked for me.");
-        assert!(parsed.units.iter().all(|u|u.aspect==SearchAspect::Content));
-        assert!(parsed.units.iter().all(|u|u.status==Some(KnowledgeStatus::Unverified) && u.decision.is_none()));
-        assert!(parsed.units.iter().all(|u|u.warnings.is_empty()));
+        assert!(parsed
+            .units
+            .iter()
+            .all(|u| u.aspect == SearchAspect::Content));
+        assert!(parsed
+            .units
+            .iter()
+            .all(|u| u.status == Some(KnowledgeStatus::Unverified) && u.decision.is_none()));
+        assert!(parsed.units.iter().all(|u| u.warnings.is_empty()));
     }
     #[test]
     fn parses_standard_yaml_and_explicit_aspects() {
@@ -1087,7 +1184,7 @@ llm_wiki:
             SuccessorResolution::Current(new.unit_id.clone())
         );
         assert!(matches!(
-            resolve_successor(&old, &[old.clone()], &[]),
+            resolve_successor(&old, std::slice::from_ref(&old), &[]),
             SuccessorResolution::Unresolved(_)
         ));
         assert!(matches!(
@@ -1106,11 +1203,11 @@ llm_wiki:
             matches!(resolve_successor(&old, &[old.clone(), cycle], &[]), SuccessorResolution::Unresolved(message) if message.contains("cycle"))
         );
         assert!(matches!(
-            resolve_successor(&new, &[new.clone()], &[]),
+            resolve_successor(&new, std::slice::from_ref(&new), &[]),
             SuccessorResolution::Unresolved(message) if message.contains("conditions")
         ));
         assert!(matches!(
-            resolve_successor(&new, &[new.clone()], &["cloud".into()]),
+            resolve_successor(&new, std::slice::from_ref(&new), &["cloud".into()]),
             SuccessorResolution::Unresolved(message) if message.contains("conditions")
         ));
     }

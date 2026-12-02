@@ -4,11 +4,17 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
-pub(crate) fn project(c: &Connection) -> Result<BTreeMap<String, Value>, String> {
-    let mut query = c.prepare("SELECT t.id,
+// Filter the mixed AI queue once, not once for every task on the board.
+const PUBLICATION_QUERY: &str = "WITH active_knowledge_jobs AS MATERIALIZED (
+      SELECT entity_id,input_json FROM ai_jobs_v2
+      WHERE entity_type='tasks' AND task_kind='knowledge_draft'
+        AND status IN ('queued','running','retryable')
+        AND execution_outcome='pending' AND application_disposition='pending'
+    )
+    SELECT t.id,
       p.published_revision IS NOT NULL AND (p.publication_document_id IS NOT NULL OR NOT EXISTS(
         SELECT 1 FROM task_knowledge_drafts old WHERE old.task_id=t.id AND old.revision=p.published_revision AND old.state='withdrawn')),
-      EXISTS(SELECT 1 FROM ai_jobs_v2 j WHERE j.entity_id=t.id AND j.entity_type='tasks' AND j.task_kind='knowledge_draft' AND j.status IN ('queued','running','retryable') AND j.execution_outcome='pending' AND j.application_disposition='pending' AND COALESCE(json_extract(j.input_json,'$.expectedTaskRevision'),t.current_revision)=t.current_revision),
+      EXISTS(SELECT 1 FROM active_knowledge_jobs j WHERE j.entity_id=t.id AND COALESCE(json_extract(j.input_json,'$.expectedTaskRevision'),t.current_revision)=t.current_revision),
       EXISTS(SELECT 1 FROM knowledge_revision_turns r WHERE r.task_id=t.id AND r.state='running'),
       EXISTS(SELECT 1 FROM knowledge_revision_turns r WHERE r.task_id=t.id AND r.state='proposed' AND r.expected_private_revision IS p.current_private_revision ),
       p.current_private_revision,v.content_hash,v.derivation_kind,
@@ -17,7 +23,10 @@ pub(crate) fn project(c: &Connection) -> Result<BTreeMap<String, Value>, String>
       COALESCE(ch.wont_publish,0),COALESCE(ch.choice_revision,0)
       FROM tasks t LEFT JOIN knowledge_pointers p ON p.task_id=t.id
       LEFT JOIN knowledge_draft_versions v ON v.task_id=t.id AND v.revision=p.current_private_revision
-      LEFT JOIN task_publication_choices ch ON ch.task_id=t.id").map_err(|e|e.to_string())?;
+      LEFT JOIN task_publication_choices ch ON ch.task_id=t.id";
+
+pub(crate) fn project(c: &Connection) -> Result<BTreeMap<String, Value>, String> {
+    let mut query = c.prepare(PUBLICATION_QUERY).map_err(|e| e.to_string())?;
     let rows=query.query_map([], |r| {
         let published:bool=r.get(1)?;
         let generating:bool=r.get::<_,bool>(2)? || r.get::<_,bool>(3)?;
@@ -34,7 +43,7 @@ pub(crate) fn project(c: &Connection) -> Result<BTreeMap<String, Value>, String>
     }).map_err(|e|e.to_string())?.collect::<Result<BTreeMap<_,_>,_>>().map_err(|e|e.to_string())?;
     Ok(rows)
 }
-fn task<'a>(input: &'a Value) -> Result<&'a str, String> {
+fn task(input: &Value) -> Result<&str, String> {
     input["taskId"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -208,6 +217,80 @@ mod tests {
         .unwrap();
         assert_eq!(status(&db, &t)["published"], false);
     }
+    #[test]
+    fn publication_jobs_are_materialized_once_and_bound_to_current_task_revision() {
+        let (_root, db, t) = fixture();
+        let c = database::open(&db).unwrap();
+        let plan = c
+            .prepare(&format!("EXPLAIN QUERY PLAN {PUBLICATION_QUERY}"))
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("MATERIALIZE active_knowledge_jobs")),
+            "{plan:?}"
+        );
+        let set_job = |kind: &str,
+                       entity: &str,
+                       state: &str,
+                       outcome: &str,
+                       disposition: &str,
+                       revision: Value| {
+            c.execute(
+                "INSERT OR REPLACE INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,execution_outcome,application_disposition,input_json) VALUES('job',?,?,?,?,?,?,?)",
+                params![kind,entity,&t,state,outcome,disposition,revision.to_string()],
+            ).unwrap();
+        };
+        for state in ["queued", "running", "retryable"] {
+            set_job(
+                "knowledge_draft",
+                "tasks",
+                state,
+                "pending",
+                "pending",
+                json!({"expectedTaskRevision":1}),
+            );
+            assert_eq!(status(&db, &t)["proposal"], "generating", "{state}");
+        }
+        set_job(
+            "knowledge_draft",
+            "tasks",
+            "queued",
+            "pending",
+            "pending",
+            json!({"expectedTaskRevision":2}),
+        );
+        assert_eq!(status(&db, &t)["proposal"], "none");
+        c.execute("UPDATE tasks SET current_revision=2 WHERE id=?", [&t])
+            .unwrap();
+        assert_eq!(status(&db, &t)["proposal"], "generating");
+        set_job(
+            "knowledge_draft",
+            "tasks",
+            "queued",
+            "pending",
+            "pending",
+            json!({}),
+        );
+        assert_eq!(status(&db, &t)["proposal"], "generating");
+        for (kind, entity, outcome, disposition) in [
+            ("capture_distillation", "tasks", "pending", "pending"),
+            ("knowledge_draft", "captures", "pending", "pending"),
+            ("knowledge_draft", "tasks", "succeeded", "pending"),
+            ("knowledge_draft", "tasks", "pending", "applied"),
+        ] {
+            set_job(kind, entity, "queued", outcome, disposition, json!({}));
+            assert_eq!(
+                status(&db, &t)["proposal"],
+                "none",
+                "{kind}/{entity}/{outcome}/{disposition}"
+            );
+        }
+    }
+
     #[test]
     fn jobs_and_revision_candidates_clear_on_failure_cancel_apply_and_stale_head() {
         let (_root, db, t) = fixture();

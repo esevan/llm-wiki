@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import net from "node:net";
 import path from "node:path";
@@ -33,11 +33,12 @@ async function availablePort() {
   });
 }
 
-async function waitForResult(result, child, { launch, timeoutMs }) {
+async function waitForResult(result, child, { launch, timeoutMs, tick }) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try { return JSON.parse(await readFile(result, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
     if (child.exitCode !== null || child.signalCode !== null) break;
+    if (tick) await tick();
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   let completedSteps = [];
@@ -83,9 +84,13 @@ async function runScenario(scenario, artifactRoot) {
   await Promise.all(Array.from({ length: 24 }, (_, index) =>
     writeFile(path.join(vault, `startup-${String(index + 1).padStart(2, "0")}.md`), `# Startup indexing ${index + 1}\n\nDeterministic packaged search coverage document ${index + 1}.\n`, "utf8"),
   ));
+  const reportBlocker = path.join(vault, "Reports");
+  if (scenario.name === "report-writing") await writeFile(reportBlocker, "Intentional save failure fixture", "utf8");
   let application;
   let provider;
   let payload;
+  const externalReport = "---\nllm_wiki_kind: report\n---\n# External synthetic Obsidian edit\n";
+  let externalReportPath;
   const startedAt = Date.now();
   try {
     const providerPort = await availablePort();
@@ -111,17 +116,54 @@ async function runScenario(scenario, artifactRoot) {
       attachLog(application.stdout, path.join(logs, `application-${launch}.stdout.log`));
       attachLog(application.stderr, path.join(logs, `application-${launch}.stderr.log`));
       payload = await Promise.race([
-        waitForResult(result, application, { launch, timeoutMs: scenario.timeoutMs }),
+        waitForResult(result, application, {
+          launch, timeoutMs: scenario.timeoutMs,
+          tick: scenario.name === "report-writing" && launch === 2 ? async () => {
+            if (externalReportPath) return;
+            let steps;
+            try { steps = JSON.parse(await readFile(result.replace(/\.json$/, ".progress"), "utf8")); }
+            catch (error) { if (error.code === "ENOENT" || error instanceof SyntaxError) return; throw error; }
+            if (!steps.includes("Synthetic external-edit boundary ready.")) return;
+            const { id } = JSON.parse(environment.LLM_WIKI_E2E_RESTORE_CAPTURE);
+            if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new Error("Invalid isolated report fixture ID");
+            externalReportPath = path.join(reportBlocker, `report-${id}.md`);
+            if (!(await readFile(externalReportPath, "utf8")).includes("Verified 12 migrations.")) throw new Error("The original English report changed before external-edit injection");
+            await writeFile(externalReportPath, externalReport, "utf8");
+          } : undefined,
+        }),
         new Promise((_, reject) => application.once("error", reject)),
       ]);
       if (launchError) throw launchError;
       if (payload.status !== "relaunch") break;
       await waitForExit(application, 10_000, "Desktop relaunch application");
+      if (scenario.name === "report-writing") {
+        const blocker = await readFile(reportBlocker, "utf8");
+        if (blocker !== "Intentional save failure fixture") throw new Error("Report save modified the blocker");
+        await unlink(reportBlocker);
+      }
       environment.LLM_WIKI_E2E_RESTORE_CAPTURE = payload.capture;
       environment.LLM_WIKI_E2E_RESTORE_STEPS = JSON.stringify(payload.steps);
       await unlink(result);
     }
     if (payload?.status !== "passed") throw new Error(`Desktop scenario failed: ${resultSummary(payload)}`);
+    if (scenario.name === "report-writing") {
+      const paths = (await readdir(reportBlocker)).filter(name => name.endsWith(".md"));
+      if (paths.length !== 4) throw new Error(`Expected exactly two originals and two revised copies, got ${paths.length}`);
+      const files = await Promise.all(paths.map(name => readFile(path.join(reportBlocker, name), "utf8")));
+      if (!externalReportPath || await readFile(externalReportPath, "utf8") !== externalReport) throw new Error("Recovery overwrote the isolated external edit");
+      if (files.some(text => !text.includes("llm_wiki_kind: report") || /99 rollbacks|unsupported_content_omitted|롤백 99건/.test(text.split("\n").slice(1).filter(line => !line.startsWith("report_id:")).join("\n"))) ||
+          !files.some(text => text.includes("Verified 12 migrations.")) || !files.some(text => text.includes("마이그레이션 12건을 검증했습니다.")) || !files.some(text => text.includes("Reviewed verified results"))) {
+        throw new Error("Saved report evidence or locale mismatch");
+      }
+      const history = await (await fetch(`http://127.0.0.1:${providerPort}/__test/requests`)).json();
+      const calls = history.requests.filter(request => request.model === "deterministic-report" && !/"audience":"Cancel this draft"/.test(request.messages[1]?.content ?? "") && /confirmedClaimIds|"blockId":"id","claims"/.test(request.messages[0]?.content ?? ""));
+      const drafting = calls.filter(request => request.messages[0].content.includes('"blockId":"id","claims"'));
+      // The unsupported-only fixture fails the deterministic numeric/quote
+      // checks; it must not pay for a second verification call.
+      if (drafting.length !== 3 || calls.length !== 5) {
+        throw new Error(`Expected exactly three drafts and two verifier requests, including no calls on save retry; got ${drafting.length} drafts and ${calls.length - drafting.length} verifiers`);
+      }
+    }
     if (scenario.name === "legacy") {
       const settings = JSON.parse(await readFile(path.join(environment.LLM_WORKBENCH_HOME, "settings.json"), "utf8"));
       if (settings.provider?.baseUrl !== environment.LLM_WIKI_E2E_PROVIDER_URL || settings.provider?.apiKey !== "desktop-e2e-key") throw new Error("Desktop settings did not persist in the isolated home directory.");
