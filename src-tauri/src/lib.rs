@@ -528,6 +528,25 @@ async fn enqueue_ai_job(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    let context = {
+        let mut context = context;
+        if e2e_scenario("report-writing")
+            && std::env::var_os("LLM_WIKI_DB").is_some()
+            && std::env::var_os("LLM_WIKI_VAULT").is_some()
+        {
+            // The isolated packaged driver needs real timer/IPC ordering even
+            // when its test window is occluded; do not activate the window.
+            for window in &mut context.config_mut().app.windows {
+                if window.label == "main" {
+                    window.background_throttling =
+                        Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+                }
+            }
+        }
+        context
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(conversation::RequestRegistry::default())
@@ -651,7 +670,7 @@ pub fn run() {
             desktop_e2e::desktop_e2e_resize_window,
             provider::provider_request
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building LLM Wiki desktop")
         .run(|app, event| {
             if mcp_listener_needs_shutdown(&event) {

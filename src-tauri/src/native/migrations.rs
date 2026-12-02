@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 29;
+pub const CURRENT_SCHEMA_VERSION: i64 = 31;
 
 type MigrationFunction = for<'connection> fn(&Transaction<'connection>) -> Result<(), String>;
 type LegacyLocalizationRow = (String, String, String, String, String, String, String);
@@ -162,7 +162,27 @@ const MIGRATIONS: &[Migration] = &[
         name: "add reviewed Task completion stops",
         run: add_task_completion_stops,
     },
+    Migration {
+        version: 30,
+        name: "add independent desktop reports",
+        run: add_desktop_reports,
+    },
+    Migration {
+        version: 31,
+        name: "bind desktop report cleanup previews",
+        run: add_desktop_report_cleanup,
+    },
 ];
+
+fn add_desktop_report_cleanup(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(include_str!("report_edit_schema.sql"))
+        .map_err(|e| e.to_string())
+}
+
+fn add_desktop_reports(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(include_str!("report_schema.sql"))
+        .map_err(|e| e.to_string())
+}
 
 fn add_knowledge_publication_choices(tx: &Transaction<'_>) -> Result<(), String> {
     tx.execute_batch("CREATE TABLE task_publication_choices (

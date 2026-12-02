@@ -1,5 +1,31 @@
 # LLM Wiki — Continuation handoff
 
+## Report writing (2026-12-01)
+
+Task selection and the native evidence projection agree on eligible Tasks;
+a Task deleted after selection creates neither a report nor an AI job.
+Generation uses selected records and a separate claim-support review.
+Optional summaries reuse accepted claims. Omission reasons and evidence
+quotes never enter copied or saved Markdown. The report has its own history
+and is isolated from ordinary Knowledge browsing, reads, retrieval, and
+MCP evidence even when an intact marked report moves.
+
+Cleanup previews are bound to the reviewed edit and file snapshot, and
+only reorder simple bullets or remove exact duplicates in eligible content.
+Unknown translations do not become report headings; the renderer uses
+a localized fallback. TOC formatting is deterministic with editable
+instructions and no model-created entries. Existing report files are not
+overwritten: the editor offers an explicitly approved separate copy,
+including recovery from the last verified app snapshot after outside edits.
+
+Targeted report acceptance uses the signed macOS package, a loopback
+fixture provider, and an isolated database and Vault. Release still
+requires the existing, unchanged cross-platform acceptance workflow.
+No user Vault, live provider or installed app is used for acceptance.
+
+See the [guide](features/report-writing.md) and
+[specification](../specs/022-report-writing/spec.md).
+
 ## Knowledge writing quality (2026-10-30)
 
 Implementation is in `.worktrees/knowledge-writing-quality`, branch

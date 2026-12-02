@@ -20,10 +20,10 @@ afterEach(() => {
   window.llmWikiApplication = originalClient;
 });
 
-const routes = ['workbench', 'compass', 'search', 'ai-setup'] as const;
+const routes = ['workbench', 'compass', 'search', 'reports', 'ai-setup'] as const;
 const labels = {
-  en: ['Workbench', 'Compass', 'Search vault', 'AI setup'],
-  ko: ['워크벤치', '나침반', 'Vault 검색', 'AI 설정'],
+  en: ['Workbench', 'Compass', 'Search vault', 'Reports', 'AI setup'],
+  ko: ['워크벤치', '나침반', 'Vault 검색', '보고서', 'AI 설정'],
 };
 
 describe('Shared Sidebar navigation', () => {
@@ -59,7 +59,7 @@ describe('Shared Sidebar navigation', () => {
     await waitFor(() => expect(within(nav).getByRole('button', { name: labels[next][2] })).toBe(focused));
     expect(focused).toHaveFocus();
     expect(screen.getByRole('status')).toHaveTextContent('ai-setup');
-    expect(controls[3]).toHaveAttribute('aria-current', 'page');
+    expect(controls.at(-1)).toHaveAttribute('aria-current', 'page');
   });
 
   it('uses the real locale selector/runtime persistence path without replacing the rail or losing selection', async () => {
@@ -89,7 +89,7 @@ describe('Shared Sidebar navigation', () => {
           expect(controls[index]).toHaveAttribute('aria-current', 'page');
         }
       }
-      expect(request.mock.calls.filter(([arg]) => arg.method === 'PUT').map(([arg]) => JSON.parse(arg.body).locale)).toEqual(['ko', 'en', 'ko', 'en', 'ko', 'en', 'ko', 'en']);
+      expect(request.mock.calls.filter(([arg]) => arg.method === 'PUT').map(([arg]) => JSON.parse(arg.body).locale)).toEqual(routes.flatMap(() => ['ko', 'en']));
     } finally {
       runtime.stop();
     }

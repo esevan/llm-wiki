@@ -18,6 +18,7 @@ mod projection;
 pub(crate) mod reference_aware_workbench;
 pub(crate) mod reference_provenance;
 mod refinement;
+mod reports;
 pub(crate) mod retrieval_index;
 pub(crate) mod semantic;
 pub(crate) mod session_context_summary;
@@ -416,6 +417,12 @@ impl NativeApplication {
         }
         let name = operation.name.clone();
         let input = operation.input.clone();
+        if name == "report.cleanupPreview" {
+            return reports::preview_cleanup(self, input).await;
+        }
+        if name.starts_with("report.") {
+            return reports::execute(self, &name, input);
+        }
         if name == "task.lineage" {
             let task_id = match input.get("taskId").and_then(Value::as_str) {
                 Some(value) if !value.is_empty() => value,

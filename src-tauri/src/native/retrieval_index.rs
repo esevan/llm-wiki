@@ -223,7 +223,9 @@ where
     ).and_then(|mut statement|statement.query_map([],row)?.collect::<Result<Vec<_>,_>>()).map_err(|error|error.to_string())?;
     let mut units = Vec::new();
     for item in rows {
-        if visible(&item.unit.path, &item.title, &item.body)? {
+        if !crate::domain::report::private_report(&item.unit.path, &item.body)
+            && visible(&item.unit.path, &item.title, &item.body)?
+        {
             units.push(item.unit);
         }
     }
@@ -259,7 +261,9 @@ where
     let mut documents = HashMap::new();
     let mut lexical = Vec::new();
     for item in rows {
-        if visible(&item.unit.path, &item.title, &item.body)? {
+        if !crate::domain::report::private_report(&item.unit.path, &item.body)
+            && visible(&item.unit.path, &item.title, &item.body)?
+        {
             documents.insert(
                 item.unit.path.clone(),
                 (item.title, item.body, item.source_hash, item.modified_at),
@@ -288,7 +292,9 @@ where
                 ).and_then(|mut statement|statement.query_map(params![model_id,model_version,dimensions as i64,(dimensions*4) as i64],|r|Ok((row(r)?,r.get::<_,Vec<u8>>(5)?)))?.collect::<Result<Vec<_>,_>>()).map_err(|error|error.to_string())?;
                 let mut visible_rows = Vec::new();
                 for row in rows {
-                    if visible(&row.0.unit.path, &row.0.title, &row.0.body)? {
+                    if !crate::domain::report::private_report(&row.0.unit.path, &row.0.body)
+                        && visible(&row.0.unit.path, &row.0.title, &row.0.body)?
+                    {
                         visible_rows.push(row);
                     }
                 }

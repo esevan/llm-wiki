@@ -258,3 +258,66 @@ fn native_search_bounds_passages_after_ranking_and_reports_more() {
     assert_eq!(search.body["limit"], 8);
     assert_eq!(search.body["has_more"], true);
 }
+
+#[test]
+fn reports_are_not_knowledge_and_old_grants_do_not_resolve_their_content() {
+    let root = tempdir().unwrap();
+    let vault = root.path().join("vault");
+    let db = root.path().join("db.sqlite");
+    std::fs::create_dir_all(vault.join("Reports")).unwrap();
+    let canonical = "Reports/report-1f8c5255-a237-46b6-8449-72757c45d8b2.md";
+    std::fs::write(vault.join(canonical), "# Report\n\nsynthetic orbit").unwrap();
+    std::fs::write(vault.join("moved.md"), "# Original\n\nsynthetic orbit").unwrap();
+    std::fs::write(vault.join("ordinary.md"), "# Knowledge\n\nsynthetic orbit").unwrap();
+    let app = NativeApplication::isolated(&vault, &db).unwrap();
+    let access = |name: &str, input| {
+        app.execute_domain(
+            "vault",
+            NativeOperation {
+                name: name.into(),
+                input,
+            },
+        )
+    };
+    let lexical = || {
+        app.execute_work_tracking(NativeOperation {
+            name: "work_tracking.vault.lexical".into(),
+            input: json!({"query":"synthetic orbit"}),
+        })
+    };
+    assert_eq!(access("vault.index", json!({"semantic":false})).status, 200);
+    let before = lexical();
+    assert_eq!(before.status, 200, "{}", before.body);
+    let moved = before.body["hits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|hit| hit["sourceIdentity"] == "moved.md")
+        .unwrap();
+    std::fs::write(
+        vault.join("moved.md"),
+        "---\nllm_wiki_kind: 'report'\n---\n# Moved report\n\nsynthetic orbit",
+    )
+    .unwrap();
+    let denied = app.execute_work_tracking(NativeOperation {
+        name: "work_tracking.vault.evidence".into(),
+        input: json!({"items":[{"evidenceId":moved["evidenceId"], "expectedRevision":moved["revision"]}]}),
+    });
+    assert_eq!(denied.status, 404, "{}", denied.body);
+    assert_eq!(denied.body["error"]["code"], "not_found_or_not_visible");
+    assert!(!denied.body.to_string().contains("Moved report"));
+    let browse = access("vault.browse", json!({}));
+    assert_eq!(browse.status, 200, "{}", browse.body);
+    let notes = browse.body["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["path"], "ordinary.md");
+    for path in [canonical, "moved.md"] {
+        assert_ne!(access("knowledge.read", json!({"path":path})).status, 200);
+    }
+    assert_eq!(access("vault.index", json!({"semantic":false})).status, 200);
+    let after = lexical();
+    assert_eq!(after.status, 200, "{}", after.body);
+    let hits = after.body["hits"].as_array().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0]["sourceIdentity"], "ordinary.md");
+}
