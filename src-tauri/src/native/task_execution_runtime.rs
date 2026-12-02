@@ -2546,6 +2546,34 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     }
 
     #[cfg(unix)]
+    async fn wait_for_burst_completion(
+        runtime: &TaskExecutionRuntime,
+        signals: &mut broadcast::Receiver<ExecutionSignal>,
+        task: &str,
+        session: &str,
+        run: &str,
+    ) -> Value {
+        loop {
+            match signals.recv().await {
+                Ok(signal) if !signal.ephemeral && signal.run_id == run => {
+                    let snapshot = runtime
+                        .snapshot(&json!({"taskId":task,"sessionId":session,"runId":run}))
+                        .unwrap();
+                    if snapshot["selectedRun"]["status"] == "succeeded"
+                        && snapshot["selectedRun"]["finalReport"].is_string()
+                    {
+                        return snapshot;
+                    }
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => {
+                    panic!("runtime signal channel closed before burst completion");
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn turn_start_burst_preserves_identity_formal_request_and_completion() {
         use std::os::unix::fs::PermissionsExt;
@@ -2604,6 +2632,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         let settings_revision = prepared["effectiveConfig"]["settingsRevision"]
             .as_str()
             .unwrap();
+        // Subscribe before starting: the buffered burst can commit its terminal
+        // event before Execute returns.
+        let mut signals = runtime.inner.signals.subscribe();
         let started = runtime.execute(&json!({"taskId":task,"sessionId":session,"operationId":"burst-run","instruction":"Emit the deterministic burst","settingsRevision":settings_revision})).await.unwrap();
         let run = started["selectedRun"]["id"].as_str().unwrap().to_owned();
         let turn = started["selectedRun"]["turnId"]
@@ -2611,21 +2642,12 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             .unwrap()
             .to_owned();
 
-        let completed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                let snapshot = runtime
-                    .snapshot(&json!({"taskId":task,"sessionId":session,"runId":run}))
-                    .unwrap();
-                if snapshot["selectedRun"]["status"] == "succeeded"
-                    && snapshot["selectedRun"]["finalReport"].is_string()
-                {
-                    break snapshot;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
+        let completed = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            wait_for_burst_completion(&runtime, &mut signals, &task, &session, &run),
+        )
         .await
-        .unwrap();
+        .expect("persisted terminal event for the parent burst");
         let selected = &completed["selectedRun"];
         assert_eq!(selected["turnId"], turn);
         assert!(selected["error"].is_null());
@@ -2712,32 +2734,31 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         let settings_revision = prepared["effectiveConfig"]["settingsRevision"]
             .as_str()
             .unwrap();
+        // Subscribe before starting: the buffered burst can commit its terminal
+        // event before Execute returns.
+        let mut signals = runtime.inner.signals.subscribe();
         let started = runtime.execute(&json!({"taskId":task,"sessionId":session,"operationId":"child-burst-run","instruction":"Emit child output","settingsRevision":settings_revision})).await.unwrap();
         let run = started["selectedRun"]["id"].as_str().unwrap().to_owned();
 
         let completed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-            loop {
-                let snapshot = runtime
-                    .snapshot(&json!({"taskId":task,"sessionId":session,"runId":run}))
-                    .unwrap();
-                let request_rejected = std::fs::read_to_string(&log)
-                    .unwrap_or_default()
-                    .contains("rejected:fixture-child-approval");
-                let stale_request_rejected = std::fs::read_to_string(&log)
-                    .unwrap_or_default()
-                    .contains("rejected:fixture-stale-approval");
-                if snapshot["selectedRun"]["status"] == "succeeded"
-                    && snapshot["selectedRun"]["finalReport"].is_string()
-                    && request_rejected
-                    && stale_request_rejected
-                {
-                    break snapshot;
-                }
-                tokio::task::yield_now().await;
-            }
+            let completed =
+                wait_for_burst_completion(&runtime, &mut signals, &task, &session, &run).await;
+            // Rejections are queued on the app-server stdin writer before the
+            // terminal lifecycle event commits. The same writer and fixture
+            // read loop must process them before answering this read-only RPC.
+            runtime
+                .inner
+                .server
+                .request("thread/list", json!({}))
+                .await
+                .expect("fixture acknowledged the stdin barrier");
+            let fixture_log = std::fs::read_to_string(&log).unwrap();
+            assert!(fixture_log.contains("rejected:fixture-child-approval"));
+            assert!(fixture_log.contains("rejected:fixture-stale-approval"));
+            completed
         })
         .await
-        .unwrap();
+        .expect("persisted terminal event and fixture rejections for the child burst");
         assert!(completed["selectedRun"]["error"].is_null());
         assert!(completed["selectedRun"]["finalReport"]
             .as_str()
