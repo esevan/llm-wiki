@@ -96,7 +96,7 @@ impl TaskExecutionRuntime {
         )
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn with_app_server(service: TaskExecutionApplicationService, server: CodexAppServer) -> Self {
         Self::with_app_server_and_scheduler(service, server, None)
     }
@@ -135,7 +135,7 @@ impl TaskExecutionRuntime {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn with_test_server(
         service: TaskExecutionApplicationService,
         executable: std::path::PathBuf,

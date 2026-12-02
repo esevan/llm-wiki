@@ -16,9 +16,9 @@ fn receive(reader: &mut impl BufRead) -> Value {
     serde_json::from_str(&line).unwrap()
 }
 
-fn ipc_endpoint(root: &std::path::Path) -> String {
+fn ipc_endpoint(_root: &std::path::Path) -> String {
     #[cfg(unix)]
-    return root.join("ipc/mcp.sock").to_string_lossy().into_owned();
+    return _root.join("ipc/mcp.sock").to_string_lossy().into_owned();
     #[cfg(windows)]
     return format!(r"\\.\pipe\llm-wiki-test-{}", uuid::Uuid::new_v4());
 }

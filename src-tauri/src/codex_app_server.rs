@@ -126,7 +126,7 @@ impl CodexAppServer {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn from_test_executable(executable: PathBuf) -> Self {
         Self::from_optional_executable(Some(executable))
     }
