@@ -1,0 +1,54 @@
+name: Private diagnostic - native burst timing
+on:
+  push:
+    branches: [debug/native-burst-diagnostic]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/debug/native-burst-diagnostic'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify exact diagnostic base
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = fc712c55b4a96d367c85e7a09a5448123ace96a8
+          printf 'baseline=%s diagnostic=%s\n' "$(git rev-parse HEAD^)" "$(git rev-parse HEAD)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - run: npm run prepare:embedding
+      - run: npm run build
+      - name: Build one native test binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native-burst"
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib --no-run \
+            --message-format=json > "$RUNNER_TEMP/native-burst-build.jsonl"
+      - name: Run suite and isolates on the same binary without reruns
+        shell: bash
+        run: python3 scripts/diagnose_native_burst.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diagnostic-native-burst-${{ matrix.os }}
+          path: ${{ runner.temp }}/native-burst/
+          if-no-files-found: warn
+          retention-days: 3

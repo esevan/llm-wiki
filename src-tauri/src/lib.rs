@@ -1,5 +1,7 @@
 mod adapters;
 pub mod application;
+#[cfg(all(test, unix))]
+mod burst_diagnostic;
 mod codex_app_server;
 mod conversation;
 mod desktop_e2e;

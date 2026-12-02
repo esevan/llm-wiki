@@ -780,6 +780,8 @@ impl TaskExecutionApplicationService {
         ensure_run_mutable(&tx, run_id)?;
         let changed=tx.execute("UPDATE task_work_session_runs SET status=?,error_code=CASE WHEN ?='failed' THEN 'turn_failed' ELSE error_code END,error_message=COALESCE(?,error_message),finished_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,revision=revision+1 WHERE id=? AND status IN ('queued','running','awaiting_response','needs_attention')",params![status,status,error,run_id]).map_err(|e|e.to_string())?;
         if changed == 0 {
+            #[cfg(all(test, unix))]
+            crate::burst_diagnostic::mark_finish("terminal_update_noop");
             return Ok(());
         }
         tx.execute(
@@ -792,7 +794,12 @@ impl TaskExecutionApplicationService {
             let _=tx.execute("UPDATE task_work_session_runs SET work_log_sync_state='failed',work_log_sync_error=? WHERE id=?",params![redact_text(&sync_error,1000),run_id]);
             let _=tx.execute("UPDATE task_work_session_run_logs SET sync_state='failed',sync_error=?,updated_at=CURRENT_TIMESTAMP WHERE run_id=?",params![redact_text(&sync_error,1000),run_id]);
         }
-        tx.commit().map_err(|e| e.to_string())
+        let committed = tx.commit().map_err(|e| e.to_string());
+        #[cfg(all(test, unix))]
+        if committed.is_ok() {
+            crate::burst_diagnostic::mark_finish("terminal_committed");
+        }
+        committed
     }
 
     fn capture_final_report(c: &rusqlite::Connection, run_id: &str) -> Result<(), String> {

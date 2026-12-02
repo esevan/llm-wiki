@@ -1374,6 +1374,10 @@ impl TaskExecutionRuntime {
                             .server
                             .reject_unowned_request(*generation, id.clone())
                             .await;
+                        #[cfg(all(test, unix))]
+                        if let Some(fixture) = self.inner.server.burst_diagnostic() {
+                            fixture.mark("unowned_reject_attempt_returned");
+                        }
                     }
                     Err(_) => self.fail_event_routing().await,
                 },
@@ -1411,6 +1415,14 @@ impl TaskExecutionRuntime {
             .and_then(Value::as_str)
             .or_else(|| params.get("turn")?.get("id")?.as_str());
         let Some(turn) = turn else { return true };
+        #[cfg(all(test, unix))]
+        let terminal_probe = (method == "turn/completed")
+            .then(|| self.inner.server.burst_diagnostic())
+            .flatten();
+        #[cfg(all(test, unix))]
+        if let Some(fixture) = terminal_probe {
+            fixture.mark("terminal_routing_entered");
+        }
         let Ok(Some((run, task, session))) =
             self.inner.service.run_identity_for_event(thread, turn)
         else {
@@ -1429,8 +1441,24 @@ impl TaskExecutionRuntime {
             params
                 .get("turn")
                 .ok_or_else(|| "missing turn".to_string())
-                .and_then(|turn| self.inner.service.finish_turn(&run, turn))
+                .and_then(|turn| {
+                    #[cfg(all(test, unix))]
+                    if terminal_probe.is_some() {
+                        return crate::burst_diagnostic::observe_finish(terminal_probe, || {
+                            self.inner.service.finish_turn(&run, turn)
+                        });
+                    }
+                    self.inner.service.finish_turn(&run, turn)
+                })
         };
+        #[cfg(all(test, unix))]
+        if let Some(fixture) = terminal_probe {
+            fixture.mark(if result.is_ok() {
+                "terminal_finish_returned_ok"
+            } else {
+                "terminal_finish_returned_error"
+            });
+        }
         if result.is_ok() {
             if method != "item/completed" {
                 if let (Some(application), Ok(input)) = (
@@ -1440,12 +1468,20 @@ impl TaskExecutionRuntime {
                     let _ = application.enqueue_job(input).await;
                 }
             }
-            let _ = self.inner.signals.send(ExecutionSignal {
+            let _sent = self.inner.signals.send(ExecutionSignal {
                 task_id: task,
                 session_id: session,
                 run_id: run,
                 ..ExecutionSignal::default()
             });
+            #[cfg(all(test, unix))]
+            if let Some(fixture) = terminal_probe {
+                fixture.mark(if _sent.is_ok() {
+                    "terminal_signal_send_ok"
+                } else {
+                    "terminal_signal_send_no_receivers"
+                });
+            }
         }
         true
     }
@@ -2556,16 +2592,27 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         loop {
             match signals.recv().await {
                 Ok(signal) if !signal.ephemeral && signal.run_id == run => {
+                    if let Some(fixture) = runtime.inner.server.burst_diagnostic() {
+                        fixture.mark("durable_signal_received");
+                    }
                     let snapshot = runtime
                         .snapshot(&json!({"taskId":task,"sessionId":session,"runId":run}))
                         .unwrap();
                     if snapshot["selectedRun"]["status"] == "succeeded"
                         && snapshot["selectedRun"]["finalReport"].is_string()
                     {
+                        if let Some(fixture) = runtime.inner.server.burst_diagnostic() {
+                            fixture.mark("terminal_snapshot_seen");
+                        }
                         return snapshot;
                     }
                 }
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => {
+                    if let Some(fixture) = runtime.inner.server.burst_diagnostic() {
+                        fixture.mark("waiter_lagged");
+                    }
+                }
                 Err(broadcast::error::RecvError::Closed) => {
                     panic!("runtime signal channel closed before burst completion");
                 }
@@ -2577,6 +2624,8 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     #[tokio::test]
     async fn turn_start_burst_preserves_identity_formal_request_and_completion() {
         use std::os::unix::fs::PermissionsExt;
+        let fixture = crate::burst_diagnostic::Fixture::Parent;
+        fixture.begin();
 
         let root = tempdir().unwrap();
         let db = root.path().join("state.sqlite3");
@@ -2635,7 +2684,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         // Subscribe before starting: the buffered burst can commit its terminal
         // event before Execute returns.
         let mut signals = runtime.inner.signals.subscribe();
+        fixture.mark("execute_started");
         let started = runtime.execute(&json!({"taskId":task,"sessionId":session,"operationId":"burst-run","instruction":"Emit the deterministic burst","settingsRevision":settings_revision})).await.unwrap();
+        fixture.mark("execute_returned");
         let run = started["selectedRun"]["id"].as_str().unwrap().to_owned();
         let turn = started["selectedRun"]["turnId"]
             .as_str()
@@ -2646,8 +2697,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             std::time::Duration::from_secs(5),
             wait_for_burst_completion(&runtime, &mut signals, &task, &session, &run),
         )
-        .await
-        .expect("persisted terminal event for the parent burst");
+        .await;
+        fixture.finish(completed.is_err(), &db, &run, None);
+        let completed = completed.expect("persisted terminal event for the parent burst");
         let selected = &completed["selectedRun"];
         assert_eq!(selected["turnId"], turn);
         assert!(selected["error"].is_null());
@@ -2677,6 +2729,8 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
     #[tokio::test]
     async fn child_thread_burst_does_not_poison_parent_turn_routing() {
         use std::os::unix::fs::PermissionsExt;
+        let fixture = crate::burst_diagnostic::Fixture::Child;
+        fixture.begin();
 
         let root = tempdir().unwrap();
         let db = root.path().join("state.sqlite3");
@@ -2737,7 +2791,9 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
         // Subscribe before starting: the buffered burst can commit its terminal
         // event before Execute returns.
         let mut signals = runtime.inner.signals.subscribe();
+        fixture.mark("execute_started");
         let started = runtime.execute(&json!({"taskId":task,"sessionId":session,"operationId":"child-burst-run","instruction":"Emit child output","settingsRevision":settings_revision})).await.unwrap();
+        fixture.mark("execute_returned");
         let run = started["selectedRun"]["id"].as_str().unwrap().to_owned();
 
         let completed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
@@ -2746,19 +2802,24 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
             // Rejections are queued on the app-server stdin writer before the
             // terminal lifecycle event commits. The same writer and fixture
             // read loop must process them before answering this read-only RPC.
+            fixture.mark("trailing_rpc_started");
             runtime
                 .inner
                 .server
                 .request("thread/list", json!({}))
                 .await
                 .expect("fixture acknowledged the stdin barrier");
+            fixture.mark("trailing_rpc_acked");
             let fixture_log = std::fs::read_to_string(&log).unwrap();
             assert!(fixture_log.contains("rejected:fixture-child-approval"));
             assert!(fixture_log.contains("rejected:fixture-stale-approval"));
+            fixture.mark("both_rejections_confirmed_by_fixture");
             completed
         })
-        .await
-        .expect("persisted terminal event and fixture rejections for the child burst");
+        .await;
+        fixture.finish(completed.is_err(), &db, &run, Some(&log));
+        let completed =
+            completed.expect("persisted terminal event and fixture rejections for the child burst");
         assert!(completed["selectedRun"]["error"].is_null());
         assert!(completed["selectedRun"]["finalReport"]
             .as_str()

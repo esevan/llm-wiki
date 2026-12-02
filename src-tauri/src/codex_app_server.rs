@@ -135,6 +135,11 @@ impl CodexAppServer {
         Self::from_optional_executable_and_home(None, codex_home)
     }
 
+    #[cfg(all(test, unix))]
+    pub(crate) fn burst_diagnostic(&self) -> Option<crate::burst_diagnostic::Fixture> {
+        crate::burst_diagnostic::Fixture::for_executable(self.inner.executable.as_deref()?)
+    }
+
     pub(crate) fn subscribe(&self) -> Result<mpsc::Receiver<AppServerEvent>, String> {
         self.inner
             .event_receiver
@@ -224,12 +229,22 @@ impl CodexAppServer {
         let reader_pending = self.inner.pending.clone();
         let reader_events = self.inner.events.clone();
         let reader_alive = alive.clone();
+        #[cfg(all(test, unix))]
+        let burst_diagnostic = self.burst_diagnostic();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             loop {
                 match read_bounded_line(&mut reader).await {
                     Ok(Some(line)) => match serde_json::from_str::<Value>(&line) {
                         Ok(message) => {
+                            #[cfg(all(test, unix))]
+                            if let Some(fixture) = burst_diagnostic {
+                                if message.get("method").and_then(Value::as_str)
+                                    == Some("turn/completed")
+                                {
+                                    fixture.mark("stdout_terminal_decoded");
+                                }
+                            }
                             route_message(generation, message, &reader_pending, &reader_events)
                                 .await;
                         }
