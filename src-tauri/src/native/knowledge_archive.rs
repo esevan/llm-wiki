@@ -41,9 +41,20 @@ fn db_err(e: rusqlite::Error) -> String {
     e.to_string()
 }
 fn bytes_at(root: &Path, relative: &str) -> Result<Option<Vec<u8>>> {
+    const REPORT_CONFLICT: &str = "archive_target_conflict: report files are managed separately";
+    if crate::domain::report::private_report(relative, "") {
+        return Err(REPORT_CONFLICT.into());
+    }
     let path = safe_path(root, relative)?;
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
+        Ok(bytes) => {
+            if std::str::from_utf8(&bytes)
+                .is_ok_and(|body| crate::domain::report::private_report(relative, body))
+            {
+                return Err(REPORT_CONFLICT.into());
+            }
+            Ok(Some(bytes))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
     }
@@ -122,14 +133,19 @@ fn inventory(root: &Path) -> Result<Vec<Value>> {
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        if path.split('/').any(|p| p == "Translations") {
+        if path.split('/').any(|p| p == "Translations")
+            || crate::domain::report::private_report(&path, "")
+        {
             continue;
         }
         safe_path(root, &path)?;
+        let body = fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
+        if crate::domain::report::private_report(&path, &body) {
+            continue;
+        }
         if !paths.insert(path.to_lowercase()) {
             return Err("archive_path_invalid: case collision".into());
         }
-        let body = fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
         let parsed = parse_document_at_revision(&path, &body, hash(body.as_bytes()));
         let document_id = parsed.document_id;
         if !document_ids.insert(document_id.clone()) {
@@ -2124,6 +2140,20 @@ mod tests {
     async fn archive_prepare_dispatches_registered_prompt_and_replays_without_provider() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (temp, db, root, input, _) = knowledge_fixture();
+        let managed_path = "Reports/report-f0000000-0000-0000-0000-000000000001.md";
+        let moved_path = "PrivateMovedReportFixture.md";
+        fs::create_dir_all(root.join("Reports")).unwrap();
+        fs::write(root.join(managed_path), "# PrivateManagedTitleFixture").unwrap();
+        fs::write(
+            root.join(moved_path),
+            "---\nllm_wiki_kind: report\n---\n# PrivateMovedTitleFixture",
+        )
+        .unwrap();
+        fs::write(
+            root.join("PublicTaxonomyFixture.md"),
+            "# PublicTaxonomyTitleFixture",
+        )
+        .unwrap();
         let settings_path = temp.path().join("settings.json");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -2167,9 +2197,82 @@ mod tests {
         assert!(request.contains("overlapCandidates") && request.contains("taxonomy"));
         assert!(request.contains("retrievedContextEstimatedTokens"));
         assert!(request.contains("Approval flow"));
+        assert!(request.contains("PublicTaxonomyTitleFixture"));
+        for private in [
+            managed_path,
+            moved_path,
+            "PrivateManagedTitleFixture",
+            "PrivateMovedTitleFixture",
+        ] {
+            assert!(
+                !request.contains(private),
+                "{private} escaped archive isolation"
+            );
+        }
         assert!(!root.join("Approval.md").exists());
         // The one-response server has exited; replay must not call the model.
         assert_eq!(prepare(&db,&settings_path,&root,&SemanticEngine::new(None),&input).await.unwrap(),proposal);
+    }
+
+    #[test]
+    fn archive_inventory_keeps_managed_and_moved_reports_out_of_ai_taxonomy() {
+        let (_temp, _db, root, _) = fixture();
+        fs::create_dir_all(root.join("Reports")).unwrap();
+        fs::write(
+            root.join("Reports/report-00000000-0000-0000-0000-000000000001.md"),
+            [0xff, 0xfe],
+        )
+        .unwrap();
+        assert_eq!(
+            bytes_at(
+                &root,
+                "Reports/report-00000000-0000-0000-0000-000000000002.md"
+            )
+            .unwrap_err(),
+            "archive_target_conflict: report files are managed separately"
+        );
+        fs::write(
+            root.join("moved-report.md"),
+            "---\nllm_wiki_kind: report\n---\n# Private moved report",
+        )
+        .unwrap();
+        fs::write(root.join("ordinary.md"), "# Ordinary knowledge").unwrap();
+        let entries = inventory(&root).unwrap();
+        assert!(entries.iter().any(|item| item["path"] == "ordinary.md"));
+        assert!(!entries.iter().any(|item| {
+            item["path"] == "moved-report.md"
+                || item["path"].as_str().unwrap().starts_with("Reports/")
+        }));
+    }
+
+    #[test]
+    fn archive_cannot_overwrite_a_report_at_the_approved_destination() {
+        let (_temp, db, root, input) = fixture();
+        let source = root.join("Approval.md");
+        let before = fs::read(&source).unwrap();
+        let proposal = organize(&db, &root, &input).unwrap();
+        let taxonomy = inventory(&root).unwrap();
+        let target = root.join("Guides/Approval.md");
+        assert!(!target.exists());
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let private_report = b"---\nllm_wiki_kind: report\n---\n# Private report";
+        fs::write(&target, private_report).unwrap();
+        assert_eq!(inventory(&root).unwrap(), taxonomy);
+        assert_eq!(
+            publish(&db, &root, &publish_input(&proposal)).unwrap_err(),
+            "archive_target_conflict: report files are managed separately"
+        );
+        assert_eq!(fs::read(&target).unwrap(), private_report);
+        assert_eq!(fs::read(&source).unwrap(), before);
+        let connection = database::open(&db).unwrap();
+        let operation_exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM knowledge_archive_operations WHERE operation_id = 'publish-one')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!operation_exists);
     }
 
     #[test]

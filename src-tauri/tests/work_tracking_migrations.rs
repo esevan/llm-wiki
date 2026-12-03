@@ -1,7 +1,7 @@
 use llm_wiki_desktop::NativeApplication;
 use tempfile::tempdir;
 
-const CURRENT_SCHEMA_VERSION: i64 = 29;
+const CURRENT_SCHEMA_VERSION: i64 = 31;
 
 #[test]
 fn work_tracking_schema_is_complete_and_idempotent() {
@@ -25,6 +25,8 @@ fn work_tracking_schema_is_complete_and_idempotent() {
         "knowledge_drafts",
         "knowledge_publication_decisions",
         "task_completion_stops",
+        "desktop_reports",
+        "desktop_report_cleanup_previews",
     ] {
         let count: i64 = connection
             .query_row(
@@ -54,4 +56,76 @@ fn event_and_projection_uniqueness_is_enforced() {
         connection.execute(event_sql, []).is_err(),
         "foreign keys must be active"
     );
+}
+
+#[test]
+fn report_schema_preserves_tasks_and_existing_drafts_on_upgrade() {
+    use llm_wiki_desktop::NativeOperation;
+    use serde_json::json;
+    for old_schema in [29, 30] {
+        let root = tempdir().unwrap();
+        let db = root.path().join("state.sqlite3");
+        let vault = root.path().join("vault");
+        let app = NativeApplication::isolated(&vault, &db).unwrap();
+        let task = app.execute(NativeOperation {
+            name: "task.create".into(),
+            input: json!({"operationId":"migration-task","title":"Existing task","inputText":"Existing data"}),
+        });
+        assert_eq!(task.status, 200, "{}", task.body);
+        drop(app);
+
+        let connection = rusqlite::Connection::open(&db).unwrap();
+        connection
+            .execute("DROP TABLE desktop_report_cleanup_previews", [])
+            .unwrap();
+        if old_schema == 30 {
+            connection
+                .execute(
+                    "INSERT INTO desktop_reports (id,vault_key,request_json,sources_json,audience,stage,markdown)
+                     VALUES ('old-report','old-vault','{}','[]','Lead','saved','existing report bytes')",
+                    [],
+                )
+                .unwrap();
+        } else {
+            connection
+                .execute("DROP TABLE desktop_reports", [])
+                .unwrap();
+        }
+        connection
+            .pragma_update(None, "user_version", old_schema)
+            .unwrap();
+        drop(connection);
+
+        NativeApplication::isolated(&vault, &db).unwrap();
+        NativeApplication::isolated(&vault, &db).unwrap();
+        let connection = rusqlite::Connection::open(&db).unwrap();
+        let current: i64 = connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(current, CURRENT_SCHEMA_VERSION);
+        let preserved_task: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM tasks WHERE id=?",
+                [task.body["id"].as_str().unwrap()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(preserved_task, 1);
+        if old_schema == 30 {
+            let markdown: String = connection
+                .query_row(
+                    "SELECT markdown FROM desktop_reports WHERE id='old-report'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(markdown, "existing report bytes");
+        }
+        let violations: i64 = connection
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(violations, 0);
+    }
 }
