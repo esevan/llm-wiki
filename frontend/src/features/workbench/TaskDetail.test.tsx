@@ -1,6 +1,7 @@
 import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { TaskDetail, type DetailSession } from "./TaskDetail";
+import { formatSystemTime } from "../../services/systemTime";
 
 vi.mock("./RefinementPanel", () => ({ RefinementPanel: ({taskDefinition}: {taskDefinition?: import("react").ReactNode}) => <section aria-label="Refinement fixture">{taskDefinition}</section> }));
 
@@ -299,6 +300,7 @@ describe("Task detail", () => {
       return Promise.resolve(response({ ...task, workLog: [{ id: "linked-log", body: "Codex evidence", execution: { runId: "run-a", sessionId: "session-a", status: "succeeded", provider: "codex", model: "gpt-5.6-sol", evidence: [], artifacts: [], limitations: [], syncState: "synced" } }] }));
     }) };
     render(<TaskDetail taskId="task-1" onClose={vi.fn()} onChanged={vi.fn()} />);
+    fireEvent.click(await screen.findByText("Original execution and evidence"));
     fireEvent.click(await screen.findByRole("button", { name: "Open execution" }));
     expect(await screen.findByRole("tab", { name: "Sessions" })).toHaveAttribute("aria-selected", "true");
     await waitFor(() => expect(execution.subscribe).toHaveBeenCalledWith({ taskId: "task-1", sessionId: "session-a", runId: "run-a" }, expect.any(Function)));
@@ -338,31 +340,69 @@ describe("Task detail", () => {
     }
   });
 
-  it("shows Work Log entries newest first with an explicit local date and time", async () => {
+  it("mounts original evidence on native disclosure and keeps drafts and focus on retoggle", async () => {
+    const loggedTask = { ...task, workLog: [{
+      id: "folded-log", createdAt: "2026-01-16T18:45:00Z", body: "Original request",
+      execution: { runId: "folded-run", sessionId: "folded-session", status: "succeeded", provider: "codex",
+        model: "synthetic", reportExcerpt: "Deferred original report", evidence: [], artifacts: [], limitations: [], syncState: "synced" },
+    }] };
+    window.llmWikiApplication = { request: vi.fn(({path}: {path:string}) => Promise.resolve(
+      response(path === "/workbench" ? {categories:[]} : loggedTask))) as never };
+    render(<TaskDetail taskId="task-1" onClose={vi.fn()} onChanged={vi.fn()} />);
+    const summary = await screen.findByText("Original execution and evidence");
+    const details = summary.closest("details")!;
+    const entry = screen.getByRole("textbox", {name:"Work Log entry"});
+    const comment = screen.getByRole("textbox", {name:"Comment folded-log"});
+    fireEvent.change(entry, {target:{value:"unsaved note"}});
+    fireEvent.change(comment, {target:{value:"unsaved comment"}});
+    expect(details.open).toBe(false);
+    expect(details.querySelector(".work-log-execution-summary")).toBeNull();
+
+    // jsdom does not perform native keyboard activation; preserve the summary
+    // element and dispatch the native toggle by changing the open property.
+    summary.focus();
+    details.open = true;
+    expect(await screen.findByText("Deferred original report")).toBeVisible();
+    expect(summary).toHaveFocus();
+    details.open = false;
+    await waitFor(() => expect(details.querySelector(".work-log-execution-summary")).toBeNull());
+    expect(summary).toHaveFocus();
+    expect(entry).toHaveValue("unsaved note");
+    expect(comment).toHaveValue("unsaved comment");
+    details.open = true;
+    expect(await screen.findByText("Deferred original report")).toBeVisible();
+  });
+
+  it("shows Work Log entries newest first with exact locale date/time, stable ties and invalid fallback", async () => {
     const loggedTask = {
       ...task,
       workLog: [
         { id: "older", body: "Older evidence", createdAt: "2026-01-15T10:30:00Z" },
         { id: "newer", body: "Newer evidence", createdAt: "2026-01-16T18:45:00Z" },
+        { id: "same", body: "Same instant", createdAt: "2026-01-16T12:45:00-06:00" },
+        { id: "invalid", body: "Invalid timestamp", createdAt: "not-a-date" },
       ],
     };
     window.llmWikiApplication = { request: vi.fn().mockResolvedValue(response(loggedTask)) };
-    render(<TaskDetail taskId="task-1" onClose={vi.fn()} onChanged={vi.fn()} />);
-
-    await screen.findByText("Newer evidence");
-    const entries = [...document.querySelectorAll<HTMLElement>(".log-entry")];
-    expect(entries.map((entry) => entry.querySelector("p")?.textContent)).toEqual([
-      "Newer evidence",
-      "Older evidence",
-    ]);
-    expect(entries.map((entry) => entry.querySelector("time")?.textContent)).toEqual([
-      expect.stringMatching(/\d/),
-      expect.stringMatching(/\d/),
-    ]);
-    expect(entries.map((entry) => entry.querySelector("time")?.getAttribute("dateTime"))).toEqual([
-      "2026-01-16T18:45:00Z",
-      "2026-01-15T10:30:00Z",
-    ]);
+    const previous = document.documentElement.lang;
+    const props = {taskId:"task-1", onClose:vi.fn(), onChanged:vi.fn()};
+    const dates = ["2026-01-16T18:45:00Z", "2026-01-16T12:45:00-06:00", "2026-01-15T10:30:00Z", "not-a-date"];
+    const entries = () => [...document.querySelectorAll<HTMLElement>(".log-entry")];
+    try {
+      document.documentElement.lang = "en";
+      const view = render(<TaskDetail {...props}/>);
+      await screen.findByText("Newer evidence");
+      expect(entries().map(entry => entry.querySelector("p")?.textContent)).toEqual([
+        "Newer evidence", "Same instant", "Older evidence", "Invalid timestamp",
+      ]);
+      expect(entries().map(entry => entry.querySelector("time")?.getAttribute("dateTime"))).toEqual(dates);
+      expect(entries().map(entry => entry.querySelector("time")?.textContent)).toEqual(dates.map(date => formatSystemTime(date,"en")));
+      document.documentElement.lang = "ko";
+      view.rerender(<TaskDetail {...props}/>);
+      expect(entries().map(entry => entry.querySelector("time")?.textContent)).toEqual(dates.map(date => formatSystemTime(date,"ko")));
+    } finally {
+      document.documentElement.lang = previous;
+    }
   });
 
   it("presents Task detail as a focused modal", async () => {

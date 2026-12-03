@@ -3,11 +3,11 @@ import { taskMoveError } from "./taskMove";
 import { ItemActionsMenu } from "./ItemActionsMenu";
 import { taskTitleLength, validTaskTitle } from "../../services/taskTitle";
 import { localizedTask } from "./taskContent";
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { taskClient } from "../../services/taskClient";
-import { formatSystemTime } from "../../services/systemTime";
-import type { LineageSnapshot, TaskAggregate, TaskApplicationEvent, TaskCard, InputImage } from "../../types/taskWorkbench";
+import { formatSystemTime, parseNativeTimestamp } from "../../services/systemTime";
+import type { LineageSnapshot, TaskAggregate, TaskExecutionWorkLogLink, TaskApplicationEvent, TaskCard, InputImage } from "../../types/taskWorkbench";
 import { ContentRevisionTransition } from "../../components/ContentRevisionTransition";
 import { KnowledgeReviewPanel, type KnowledgeArchiveOperation, type KnowledgeArchiveOrganizeRequest, type KnowledgeArchivePrepareRequest, type KnowledgeArchivePublishRequest, type KnowledgeArchiveRecoverRequest, type KnowledgeReviewPanelHandle } from "./KnowledgeReviewPanel";
 import { RefinementPanel, type RefinementPanelHandle } from "./RefinementPanel";
@@ -53,13 +53,25 @@ const orderedWorkLog = (workLog: TaskAggregate["workLog"] = []) =>
     })
     .map(({ log }) => log);
 
-const workLogTimestamp = (createdAt?: string) =>
-  createdAt
-    ? formatSystemTime(createdAt, document.documentElement.lang || navigator.language, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      })
-    : "";
+function workLogTimestamp(createdAt: string | undefined, formatter: Intl.DateTimeFormat) {
+  const raw = createdAt?.trim() ?? "";
+  if (!raw) return "";
+  const date = parseNativeTimestamp(raw);
+  return Number.isNaN(date.valueOf()) ? raw : formatter.format(date);
+}
+
+function WorkLogExecutionDetails({ summary, execution, renderEvidence }: {
+  summary: string;
+  execution: TaskExecutionWorkLogLink;
+  renderEvidence: (execution: TaskExecutionWorkLogLink) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return <details data-control="task-worklog-original-details" className="work-log-execution"
+    aria-label="Codex execution" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{summary}</summary>
+    {open ? renderEvidence(execution) : null}
+  </details>;
+}
 export type DetailSession = {
   detailState?: DetailState;
   entry: string;
@@ -479,6 +491,16 @@ export function TaskDetail({
   };
   const canonicalTask = detailState && { ...detailState.persisted, ...detailState.draft };
   const task = canonicalTask && (editing || detailState!.dirty.size ? canonicalTask : localizedTask(canonicalTask));
+  const logLocale = displayLocale || navigator.language;
+  const logs = task?.workLog;
+  const logTimeZone = logs?.length ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined;
+  const displayedWorkLogs = useMemo(() => {
+    if (!logs?.length) return [];
+    const formatter = new Intl.DateTimeFormat(logLocale, {
+      dateStyle: "medium", timeStyle: "short", timeZone: logTimeZone,
+    });
+    return orderedWorkLog(logs).map(log => ({ log, timestamp: workLogTimestamp(log.createdAt, formatter) }));
+  }, [logs, logLocale, logTimeZone]);
   const addWorkLog = () => {
     if (!task || (!entry.trim() && !attachment) || mutationBusyRef.current) return;
     void encodeAttachment()
@@ -833,28 +855,30 @@ export function TaskDetail({
           {text.add}
         </button>
         {imageQueueError && <p role="alert">{text.imageSummaryFailed} {imageQueueError}</p>}
-        {orderedWorkLog(task.workLog).map((log) => (
+        {displayedWorkLogs.map(({ log, timestamp }) => (
           <article className="log-entry" id={`work-log-${log.id}`} key={log.id} data-work-log-entry={log.id} tabIndex={-1}>
-            {log.createdAt && <time dateTime={log.createdAt}>{workLogTimestamp(log.createdAt)}</time>}
+            {log.createdAt && <time dateTime={log.createdAt}>{timestamp}</time>}
             {!log.distillation && !log.execution && <p>{log.bodyVersions?.[document.documentElement.lang.startsWith("ko") ? "ko" : "en"]?.body || log.body}</p>}
             <WorkLogDistillation projection={log.distillation} execution={log.execution} busy={mutationBusy} onRetry={() => { void update(async () => { await taskClient.repairDistillation(task.id, "retry failed Distillation", log.execution?.runId); return task; }).catch(() => undefined); }} onRepair={() => { void update(async () => { await taskClient.repairDistillation(task.id, "repair requested by user", log.execution?.runId); return task; }).catch(() => undefined); }} onOpenOriginal={() => { if (log.execution) { setExecutionFocus({ sessionId: log.execution.sessionId, runId: log.execution.runId }); focusInTab("sessions", "[data-control=task-execution-heading]"); } }} />
-            {log.execution && <details data-control="task-worklog-original-details" className="work-log-execution" aria-label="Codex execution"><summary>{displayLocale.startsWith("ko") ? "원본 실행 기록과 증거" : "Original execution and evidence"}</summary>
-              {(() => {
-                const status = { queued: text.executionQueued, running: text.executionRunning, awaiting_response: text.executionAwaitingResponse, succeeded: text.executionSucceeded, failed: text.executionFailed, cancelled: text.executionCancelled, interrupted: text.executionInterrupted, needs_attention: text.executionNeedsAttention }[log.execution.status];
+            {log.execution && <WorkLogExecutionDetails
+              summary={displayLocale.startsWith("ko") ? "원본 실행 기록과 증거" : "Original execution and evidence"}
+              execution={log.execution}
+              renderEvidence={execution => {
+                const status = { queued: text.executionQueued, running: text.executionRunning, awaiting_response: text.executionAwaitingResponse, succeeded: text.executionSucceeded, failed: text.executionFailed, cancelled: text.executionCancelled, interrupted: text.executionInterrupted, needs_attention: text.executionNeedsAttention }[execution.status];
                 return <>
               <section className="work-log-execution-summary">
               <p><strong>Codex · {status}</strong></p>
-              <p><small>{text.executionModel}: {log.execution.model}</small></p>
-              {log.execution.reportExcerpt ? <section><h4>{text.executionModelReport}</h4><p>{log.execution.reportExcerpt}</p></section> : ["succeeded", "failed", "cancelled", "interrupted", "needs_attention"].includes(log.execution.status) && <p>{text.executionReportUnavailable}</p>}
+              <p><small>{text.executionModel}: {execution.model}</small></p>
+              {execution.reportExcerpt ? <section><h4>{text.executionModelReport}</h4><p>{execution.reportExcerpt}</p></section> : ["succeeded", "failed", "cancelled", "interrupted", "needs_attention"].includes(execution.status) && <p>{text.executionReportUnavailable}</p>}
               </section>
-              <p className="work-log-execution-sync"><strong>{text.executionWorkLogSync}:</strong> {log.execution.syncState === "synced" ? text.executionWorkLogSynced : log.execution.syncState === "failed" ? text.executionWorkLogFailed : text.executionWorkLogPending}</p>
-              {log.execution.evidence.length > 0 && <section><h4>{text.executionObservedEvidence}</h4><ul>{log.execution.evidence.map((evidence) => <li key={evidence.id}>{evidence.label}: {evidence.summary}</li>)}</ul></section>}
-              {log.execution.artifacts.length > 0 && <section><h4>{text.executionArtifacts}</h4><ul>{log.execution.artifacts.map((artifact) => <li key={artifact}>{artifact}</li>)}</ul></section>}
-              {log.execution.limitations.length > 0 && <section><h4>{text.executionLimitations}</h4><ul>{log.execution.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></section>}
-              <button type="button" data-control="task-worklog-execution-open" onClick={() => { setExecutionFocus({ sessionId: log.execution!.sessionId, runId: log.execution!.runId }); focusInTab("sessions", "[data-control=task-execution-heading]"); }}>{text.openExecution}</button>
+              <p className="work-log-execution-sync"><strong>{text.executionWorkLogSync}:</strong> {execution.syncState === "synced" ? text.executionWorkLogSynced : execution.syncState === "failed" ? text.executionWorkLogFailed : text.executionWorkLogPending}</p>
+              {execution.evidence.length > 0 && <section><h4>{text.executionObservedEvidence}</h4><ul>{execution.evidence.map((evidence) => <li key={evidence.id}>{evidence.label}: {evidence.summary}</li>)}</ul></section>}
+              {execution.artifacts.length > 0 && <section><h4>{text.executionArtifacts}</h4><ul>{execution.artifacts.map((artifact) => <li key={artifact}>{artifact}</li>)}</ul></section>}
+              {execution.limitations.length > 0 && <section><h4>{text.executionLimitations}</h4><ul>{execution.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></section>}
+              <button type="button" data-control="task-worklog-execution-open" onClick={() => { setExecutionFocus({ sessionId: execution.sessionId, runId: execution.runId }); focusInTab("sessions", "[data-control=task-execution-heading]"); }}>{text.openExecution}</button>
                 </>;
-              })()}
-            </details>}
+              }}
+            />}
             {log.attachment && (
               <small>{log.attachment.name ?? log.attachment.mediaType}</small>
             )}
