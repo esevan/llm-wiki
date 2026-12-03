@@ -20,6 +20,11 @@ export interface Report {
   title:string;
   audience:string;
   stage:string;
+  jobStatus?:string;
+  failureDiagnostic?:{
+    stage:'draft'|'verification';
+    reason:'response_envelope'|'missing_content'|'oversized_content'|'content_schema'|'section_contract'|'unknown_claim_id';
+  }|null;
   createdAt:string;
   request?:ReportRequest|null;
   relativePath?:string|null;

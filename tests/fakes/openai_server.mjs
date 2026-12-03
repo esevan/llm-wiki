@@ -254,6 +254,10 @@ const server = http.createServer((request, response) => {
       }
       if (payload.model === "deterministic-report" && (reportInstructions.includes('confirmedClaimIds') || reportInstructions.includes('{"blockId":"id","claims"'))) {
         const input = JSON.parse(messageText(payload.messages?.[1]?.content));
+        if (!reportInstructions.includes('confirmedClaimIds') && input.audience === "Retry invalid fixture") {
+          sendJson(response, 200, { choices: [{ message: { content: "invalid fixture JSON" } }] });
+          return;
+        }
         const result = reportInstructions.includes('confirmedClaimIds')
           ? { confirmedClaimIds: (input.claims ?? []).map(claim => claim.id).filter(id => id.startsWith("accepted-")) }
           : deterministicReport(input);

@@ -56,6 +56,8 @@ const manifest: readonly ControlSpec[] = [
   { ...task('report-generate', 'F75', reportSource, 'Report generate updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'button' },
   { ...task('report-history-query', 'F75', reportSource, 'Report history query updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'input' },
   { ...task('report-open', 'F75', reportSource, 'Report open updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'button' },
+  task('report-history-retry-generation', 'F75', reportSource, 'Requeues a failed report using its original inputs after verifying durable status', 'Requires failed generation and no active editor or request'),
+  task('report-history-retry-save', 'F75', reportSource, 'Retries a failed save using the already validated draft without requesting generation', 'Requires a failed save and no active editor or request'),
   { ...task('report-cancel', 'F75', reportSource, 'Report cancel updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'button' },
   { ...task('report-retry-save', 'F75', reportSource, 'Report retry save updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'button' },
   { ...task('report-edit', 'F75', reportSource, 'Report edit updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'button' },

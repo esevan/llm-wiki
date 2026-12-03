@@ -35,7 +35,7 @@ describe('ReportsView',()=>{
       audience:'Lead', locale:'en',periodMode:'week',
       blocks:[expect.objectContaining({type:'task',taskId:'a',intent:'decision',emphasis:''})],
     }));
-    expect(screen.queryByText('Unsupported material was omitted.')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('heading',{name:'Pilot'}).closest('article')!).getByText('Unsupported material was omitted.')).toBeVisible();
     const copy=vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:copy}});
     fireEvent.click(screen.getByRole('button',{name:'Copy report'}));
@@ -43,6 +43,121 @@ describe('ReportsView',()=>{
     expect(copy).toHaveBeenCalledWith('# Weekly report\n\n## Pilot\n\n- Verified 12 runs.');
     fireEvent.click(screen.getByRole('button',{name:'Edit sections'}));
     expect(screen.getByText('Unsupported material was omitted.').closest('aside')).not.toBeNull();
+  });
+
+  it('updates durable history stages without opening a draft and reloads them on tab return',async()=>{
+    const list=vi.mocked(reportClient.list);
+    const queued:Report={...saved,stage:'queued',jobStatus:'queued',sections:null,markdown:null};
+    const {rerender}=render(<ReportsView active/>);
+    const pilot=await screen.findByRole('checkbox',{name:/Pilot/});
+    const history=within(screen.getByRole('region',{name:'Recent reports'}));
+    vi.mocked(reportClient.generate).mockResolvedValueOnce(queued);
+    vi.mocked(reportClient.status).mockResolvedValue(queued);
+    list.mockResolvedValueOnce({reports:[queued]})
+      .mockResolvedValueOnce({reports:[{...saved,stage:'queued',jobStatus:'running'}]})
+      .mockResolvedValueOnce({reports:[{...saved,stage:'save_pending',jobStatus:'running'}]})
+      .mockResolvedValue({reports:[{...saved,stage:'save_pending',jobStatus:'failed'}]});
+    fireEvent.change(screen.getByLabelText('Recipient'),{target:{value:'Lead'}});
+    fireEvent.click(pilot);
+    fireEvent.click(screen.getByRole('button',{name:'Generate and save to Wiki'}));
+    expect(reportClient.generate).toHaveBeenCalledTimes(1);
+    await history.findByRole('button',{name:/Weekly report.*Queued for generation/});
+    await history.findByRole('button',{name:/Weekly report.*Generating/});
+    await history.findByRole('button',{name:/Weekly report.*Saving draft/});
+    rerender(<ReportsView active={false}/>);
+    list.mockResolvedValue({reports:[{...saved,stage:'save_pending',jobStatus:'failed'},
+      {...saved,reportId:'saved',title:'Older report'}]});
+    rerender(<ReportsView active/>);
+    await history.findByText(/could not be saved|could not save|saving failed/i);
+    expect(history.getByRole('button',{name:/Older report.*Saved to Wiki/})).toBeInTheDocument();
+    expect(reportClient.status).toHaveBeenCalledWith(queued.reportId);
+    expect(reportClient.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an allowlisted generation diagnostic without exposing raw provider details',async()=>{
+    vi.mocked(reportClient.list).mockResolvedValue({reports:[{...saved,stage:'generation_failed'}]});
+    vi.mocked(reportClient.status).mockResolvedValue({...saved,stage:'generation_failed',sections:null,reviewNotes:null,markdown:null,
+      failureDiagnostic:{stage:'verification',reason:'unknown_claim_id'},request:{
+        operationId:'12345678-1234-1234-1234-123456789012',audience:'Lead',tone:'Brief',locale:'en',
+        startDate:'2026-11-24',endDate:'2026-12-01',periodMode:'custom',
+        blocks:[{type:'task',id:'test',taskId:'t',intent:'report',emphasis:''},
+          {type:'extra',id:'summary',title:'Summary draft',instruction:'Be concise',taskIds:null}],
+      }});
+    render(<ReportsView active/>);
+    fireEvent.click(await screen.findByRole('button',{name:/Weekly report/}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Evidence verification: The verifier referred to a claim outside the allowed evidence.');
+    expect(screen.getByRole('heading',{name:'Task 1'})).toBeVisible();
+    expect(screen.getByRole('heading',{name:'Summary draft'})).toBeVisible();
+    expect(screen.getAllByText('No verified content for this section.')).toHaveLength(2);
+    expect(screen.queryByRole('button',{name:'Copy report'})).not.toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'Retry generation'})).toBeVisible();
+  });
+
+  it('puts omissions beside verified and missing sections without making them report body',async()=>{
+    vi.mocked(reportClient.list).mockResolvedValue({reports:[saved]});
+    vi.mocked(reportClient.status).mockResolvedValue({...saved,sections:[{id:'a',title:'Verified section',body:'Verified content only.',toc:false}],
+      reviewNotes:[{blockId:'a',title:'Verified section',code:'invalid_section_omitted'},
+        {blockId:'omitted',title:'Missing section',code:'no_supported_content'}]});
+    render(<ReportsView active/>);
+    fireEvent.click(await screen.findByRole('button',{name:/Weekly report/}));
+    const verified=await screen.findByRole('heading',{name:'Verified section'});
+    expect(within(verified.closest('article')!).getByText('Verified content only.')).toBeVisible();
+    expect(within(verified.closest('article')!).getByText('An invalid part of this section was omitted.')).toBeVisible();
+    const omitted=screen.getByRole('heading',{name:'Missing section'});
+    expect(within(omitted.closest('article')!).getByText('No supported content; omitted.')).toBeVisible();
+  });
+
+  it('retries generation with the exact original input once and keeps the same retry ID after an unknown response',async()=>{
+    const prior:Report={...saved,stage:'generation_failed',request:{
+      operationId:'12345678-1234-1234-1234-123456789012',audience:'Lead',tone:'Brief',locale:'ko',
+      startDate:'2026-11-24',endDate:'2026-12-01',periodMode:'custom',
+      blocks:[{type:'task',id:'a',taskId:'a',intent:'decision',emphasis:'Keep this exact'}],
+    }};
+    vi.mocked(reportClient.list).mockResolvedValue({reports:[prior]});
+    vi.mocked(reportClient.status).mockImplementation(async reportId=>reportId===prior.reportId?prior:{...saved,reportId,stage:'queued'});
+    let rejectFirst!:(error:Error)=>void;
+    const generate=vi.mocked(reportClient.generate);
+    generate.mockImplementationOnce(()=>new Promise((_,reject)=>{rejectFirst=reject;}))
+      .mockImplementationOnce(async input=>({...saved,reportId:input.operationId,stage:'queued'}));
+    render(<ReportsView active/>);
+    const history=within(screen.getByRole('region',{name:'Recent reports'}));
+    const retry=await history.findByRole('button',{name:'Retry generation'});
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(()=>expect(generate).toHaveBeenCalledTimes(1));
+    const first=generate.mock.calls[0][0];
+    expect(first).toEqual({...prior.request,operationId:expect.any(String)});
+    expect(first.operationId).not.toBe(prior.request!.operationId);
+    await act(async()=>rejectFirst(new Error('unknown')));
+    await waitFor(()=>expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await waitFor(()=>expect(generate).toHaveBeenCalledTimes(2));
+    expect(generate.mock.calls[1][0]).toEqual(first);
+    await waitFor(()=>expect(history.queryByRole('button',{name:'Retry generation'})).not.toBeInTheDocument());
+    expect(reportClient.retry).not.toHaveBeenCalled();
+  });
+
+  it('retries only saving a validated draft and ignores stale or ineligible history rows',async()=>{
+    const failed:Report={...saved,stage:'save_failed',jobStatus:'failed',canRetrySave:true};
+    const stale:Report={...failed,reportId:'stale',title:'Stale failure'};
+    vi.mocked(reportClient.list).mockResolvedValue({reports:[failed,stale,
+      {...failed,reportId:'cancelled',stage:'cancelled'},
+      {...failed,reportId:'no-content',stage:'no_reportable_content'},
+      {...failed,reportId:'external-edit',stage:'saved',jobStatus:'completed'}]});
+    vi.mocked(reportClient.status).mockImplementation(async reportId=>reportId===stale.reportId?{...saved,reportId}:failed);
+    vi.mocked(reportClient.retry).mockResolvedValue(saved);
+    render(<ReportsView active/>);
+    const history=within(screen.getByRole('region',{name:'Recent reports'}));
+    const [retry,staleRetry]=await history.findAllByRole('button',{name:'Retry saving'});
+    expect(history.getAllByRole('button',{name:'Retry saving'})).toHaveLength(2);
+    fireEvent.click(staleRetry);
+    await screen.findByRole('region',{name:'Report draft'});
+    expect(reportClient.retry).not.toHaveBeenCalled();
+    fireEvent.click(retry);
+    fireEvent.click(retry);
+    await waitFor(()=>expect(reportClient.retry).toHaveBeenCalledTimes(1));
+    expect(reportClient.retry).toHaveBeenCalledWith(failed.reportId);
+    expect(reportClient.generate).not.toHaveBeenCalled();
   });
 
   it('deletes a section before cleanup and keeps changes separate from saving',async()=>{
@@ -64,44 +179,41 @@ describe('ReportsView',()=>{
     fireEvent.click(await screen.findByRole('button',{name:'Save a separate copy instead'}));
     await waitFor(()=>expect(reportClient.saveCopy).toHaveBeenCalledWith('fixture','test-hash',[saved.sections![0]],expect.any(String),undefined));
   });
-  it('offers past tasks without selecting them and confirms the historical custom period separately',async()=>{
+  it('restores selected tasks, intent, emphasis and layout while confirming historical custom dates',async()=>{
     const prior:Report={...saved,request:{operationId:'prior',audience:'VP',tone:'Use bullets',locale:'ko',periodMode:'custom',startDate:'2025-03-01',endDate:'2025-03-10',blocks:[
       {type:'task',id:'a',taskId:'a',intent:'decision',emphasis:'Talk about risk'},
-      {type:'task',id:'b',taskId:'old-task',intent:'report',emphasis:'Never auto-apply'},
+      {type:'extra',id:'layout',title:'Overall message',instruction:'Lead with the release decision',taskIds:['a']},
+      {type:'task',id:'b',taskId:'old-task',intent:'report',emphasis:'Keep the historical caveat'},
     ]}};
     vi.mocked(reportClient.list).mockResolvedValue({reports:[prior]});
     vi.mocked(reportClient.status).mockResolvedValue(prior);
-    vi.mocked(reportClient.generate).mockResolvedValue(saved);
+    vi.mocked(reportClient.generate).mockRejectedValueOnce(new ReportClientError('missing_task','old-task')).mockResolvedValueOnce(saved);
     render(<ReportsView active/>);
     fireEvent.click(await screen.findByRole('button',{name:/Weekly report/}));
     fireEvent.click(await screen.findByRole('button',{name:'Reuse settings'}));
     expect(screen.getByLabelText('Recipient')).toHaveValue('VP');
     expect(screen.getByLabelText('Tone')).toHaveValue('Use bullets');
     expect(screen.getByLabelText('Report language')).toHaveValue('ko');
-    expect(screen.getByRole('button',{name:'One week'})).toHaveAttribute('aria-pressed','true');
     expect(screen.queryByLabelText('Start date')).not.toBeInTheDocument();
-    expect(screen.getByRole('checkbox',{name:/Internal detail/})).not.toBeChecked();
-    const pilot=screen.getByRole('checkbox',{name:/Pilot/});
-    expect(pilot).not.toBeChecked();
-    fireEvent.click(pilot);
-    expect(screen.getByRole('button',{name:'Report'})).toHaveAttribute('aria-pressed','true');
-    expect(screen.getByLabelText('Emphasis (optional)')).toHaveValue('');
+    expect(screen.getByRole('checkbox',{name:/Internal detail/})).toBeChecked();
+    const row=screen.getByRole('checkbox',{name:/Pilot/}).closest('.report-task')!;
+    expect(within(row as HTMLElement).getByRole('button',{name:'Decision'})).toHaveAttribute('aria-pressed','true');
+    expect(within(row as HTMLElement).getByLabelText('Emphasis (optional)')).toHaveValue('Talk about risk');
     expect(screen.getByRole('button',{name:'Generate and save to Wiki'})).toBeDisabled();
-    fireEvent.click(screen.getByRole('button',{name:'Use previous intent and emphasis'}));
-    expect(screen.getByRole('button',{name:'Decision'})).toHaveAttribute('aria-pressed','true');
-    expect(screen.getByLabelText('Emphasis (optional)')).toHaveValue('Talk about risk');
     fireEvent.click(screen.getByRole('button',{name:'Keep current dates'}));
     expect(screen.getByRole('button',{name:'One week'})).toHaveAttribute('aria-pressed','true');
-    expect(screen.getByRole('button',{name:'Generate and save to Wiki'})).toBeEnabled();
     fireEvent.click(screen.getByRole('button',{name:'Reuse settings'}));
-    fireEvent.click(screen.getByRole('checkbox',{name:/Pilot/}));
-    fireEvent.click(screen.getByRole('button',{name:'Use previous intent and emphasis'}));
     fireEvent.click(screen.getByRole('button',{name:'Use these dates'}));
     expect(screen.getByLabelText('Start date')).toHaveValue('2025-03-01');
     fireEvent.click(screen.getByRole('button',{name:'Generate and save to Wiki'}));
-    await waitFor(()=>expect(reportClient.generate).toHaveBeenCalledWith(expect.objectContaining({
+    await screen.findByRole('alert');
+    expect(screen.getByRole('alert')).toHaveTextContent('Internal detail');
+    expect(reportClient.generate).toHaveBeenLastCalledWith(expect.objectContaining({blocks:prior.request!.blocks}));
+    fireEvent.click(screen.getByRole('checkbox',{name:/Internal detail/}));
+    fireEvent.click(screen.getByRole('button',{name:'Generate and save to Wiki'}));
+    await waitFor(()=>expect(reportClient.generate).toHaveBeenLastCalledWith(expect.objectContaining({
       audience:'VP',locale:'ko',periodMode:'custom',startDate:'2025-03-01',endDate:'2025-03-10',
-      blocks:[expect.objectContaining({taskId:'a',intent:'decision',emphasis:'Talk about risk'})]
+      blocks:prior.request!.blocks.slice(0,2),
     })));
   });
 

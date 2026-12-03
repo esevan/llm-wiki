@@ -124,6 +124,10 @@ export async function prepareReportWriting(harness: Harness, providerUrl: string
   await enter(harness, "report-task-query", title, document, () => !!formRow(title));
   await form(harness, "en");
   await waitFor(() => !!document.querySelector('[data-control="report-retry-save"]'), "visible retry after injected Vault collision");
+  await click(harness, "report-retry-save", reader(), () =>
+    !required<HTMLButtonElement>("report-retry-save", reader()).disabled &&
+    reader().dataset.reportStage === "external_conflict" && !has("report-copy"));
+
   const { reports } = await reportClient.list("");
   const failed = reports[0] && await reportClient.status(reports[0].reportId);
   if (reports.length !== 1 || !failed?.canRetrySave) throw new Error("Expected one saved-state report draft");
@@ -162,7 +166,7 @@ export async function restoreReportWriting(harness: Harness, token: string) {
   await click(harness, "sidebar-view-reports", document, () => !document.querySelector<HTMLElement>(".report-view")?.hidden);
   await waitFor(() => !!document.querySelector('[data-control="report-open"]'), "restarted report history");
   await click(harness, "report-open", document, () => has("report-retry-save"));
-  await click(harness, "report-retry-save", document, () => has("report-copy"));
+  await click(harness, "report-history-retry-save", document, () => has("report-copy"));
   await waitForAsync(async () => (await reportClient.status(id)).stage === "saved", "same draft saved by retry");
   await verifyCopy(harness, "Verified 12 migrations.", "99 rollbacks");
   await harness.step("Restarted with the persisted English candidate, retried save through the UI, and verified reviewed content and the clipboard payload.");
@@ -171,7 +175,9 @@ export async function restoreReportWriting(harness: Harness, token: string) {
   await click(harness, "report-dismiss-previous-dates", document, () => !has("report-use-previous-dates"));
   await click(harness, "report-reuse", document, () => has("report-use-previous-dates"));
   await click(harness, "report-use-previous-dates", document, () => has("report-start")&&!has("report-use-previous-dates"));
-  await harness.step("Restored custom dates require an explicit choice.");
+  await waitFor(() => !!formRow(title) && required<HTMLInputElement>("report-task-choose",formRow(title)!).checked &&
+    required<HTMLInputElement>("report-emphasis",formRow(title)!).value === "Carry this known emphasis forward", "restored task selection and emphasis");
+  await harness.step("Restored selected task and emphasis; custom dates still require an explicit choice.");
   await runComposerControls(harness);
   await harness.step("Exercised report composer controls.");
   await form(harness, "ko");
@@ -227,6 +233,28 @@ export async function restoreReportWriting(harness: Harness, token: string) {
   await harness.step("Cancelled report cannot write a Wiki document.");
   await runEditorControls(harness, id);
   await runSnapshotRecovery(harness, id);
+  // The isolated provider returns malformed content for this exact fixture.
+  // Retry must produce only one new job with the same editable inputs.
+  await enter(harness, "report-history-query", "Retry invalid fixture");
+  await enter(harness, "report-recipient", "Retry invalid fixture");
+  await click(harness, "report-generate", document, () => has("report-history-retry-generation"));
+  const [invalid] = (await reportClient.list("Retry invalid fixture")).reports;
+  if (!invalid) throw new Error("Missing failed report fixture");
+  const before = await reportClient.status(invalid.reportId);
+  await click(harness, "report-history-retry-generation", document, () =>
+    reader()?.dataset.reportId !== invalid.reportId && reader()?.dataset.reportStage === "generation_failed");
+  const retries = (await reportClient.list("Retry invalid fixture")).reports;
+  if (retries.length !== 2) throw new Error("Expected exactly one generation retry");
+  const after = await reportClient.status(retries.find(report => report.reportId !== invalid.reportId)!.reportId);
+  if (before.stage !== "generation_failed" || after.stage !== "generation_failed" ||
+      before.failureDiagnostic?.stage !== "draft" || before.failureDiagnostic.reason !== "content_schema" ||
+      after.failureDiagnostic?.stage !== "draft" || after.failureDiagnostic.reason !== "content_schema" ||
+      before.markdown || after.markdown || before.relativePath || after.relativePath ||
+      !before.request || !after.request || before.request.operationId === after.request.operationId ||
+      JSON.stringify({...before.request,operationId:""}) !== JSON.stringify({...after.request,operationId:""}))
+    throw new Error("Retry fixture did not preserve original inputs and fail closed");
+  await harness.step("A failed generation retried with the same inputs, one new operation, and no saved file.");
+
   const observed = harness.coverage.report();
   const reportControls = taskInteractiveManifest.filter(control => control.family === "F75");
   const missing = reportControls.filter(control => !observed.assertedIds.includes(control.id));
@@ -283,7 +311,7 @@ async function runComposerControls(harness: Harness) {
   await click(harness, "report-move-down", row, () => layout.querySelector("ol > li:last-child") === row);
   await click(harness, "report-remove-block", row, () => !layout.contains(row));
   await selectTask(harness, "Fixture pagination 00", false);
-  // Reuse intentionally restores no output blocks: the final two presets are added by form().
+  // Reuse preserves the original output blocks for the Korean report.
 }
 
 async function runEditorControls(harness: Harness, reportId: string) {

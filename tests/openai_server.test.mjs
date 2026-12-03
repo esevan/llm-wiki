@@ -142,6 +142,7 @@ test("report fixture emits distinct English and Korean claims and verifier rejec
     assert.equal(response.status, 200);
     return JSON.parse((await response.json()).choices[0].message.content);
   };
+  await assert.rejects(call('Return JSON {"sections":[{"blockId":"id","claims":[] }]}', { audience: "Retry invalid fixture" }), SyntaxError);
   const sources = [{ id: "s1", taskId: "t1", text: "We verified 12 migrations in the acceptance fixture." }];
   const blocks = [{ id: "b1", taskId: "t1", type: "task" }, { id: "summary", type: "extra" }, { id: "toc", type: "toc" }];
   for (const [locale, expected] of [["en", "Verified 12 migrations."], ["ko", "마이그레이션 12건을 검증했습니다."]]) {

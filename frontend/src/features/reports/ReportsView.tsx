@@ -29,15 +29,16 @@ const i18n = {
     sectionTitle:'Section title', instructions:'Generation instructions', scoped:'Limit to selected tasks (optional)', allScope:'Use all selected tasks', emptyScope:'No tasks remain in this section’s scope.', up:'Move up', down:'Move down', remove:'Remove',
     generate:'Generate and save to Wiki', savedHere:'Saves an unsent Markdown draft in Reports/. The configured Wiki’s sharing rules apply.',
     history:'Recent reports', historySearch:'Search by title or recipient', noReports:'Your generated drafts will appear here.',
-    open:'Open report', reuse:'Reuse settings', newReport:'New report', preview:'Report draft', review:'Review note', missing:'No supported content; omitted.', partial:'Unsupported material was omitted.',
-    sources:'Grounding records', noCopy:'No confirmed content to save.', copy:'Copy report', copied:'Copied', retry:'Retry saving without regenerating',
-    conflict:'The Wiki file is missing or changed externally. It was not overwritten.', error:'Could not complete the report.', generating:'Generating…', saving:'Saving draft…',
+    open:'Open report', reuse:'Reuse settings', newReport:'New report', preview:'Report draft', review:'Review note', missing:'No supported content; omitted.', partial:'Unsupported material was omitted.', invalidSection:'An invalid part of this section was omitted.', unknownSection:'An unexpected section was omitted.', emptySection:'No verified content for this section.',
+    sources:'Grounding records', noCopy:'No confirmed content to save.', copy:'Copy report', copied:'Copied', retry:'Retry saving without regenerating', retryGeneration:'Retry generation', retrySave:'Retry saving',
+    conflict:'The Wiki file is missing or changed externally. It was not overwritten.', error:'Could not complete the report.', generating:'Generating…', saving:'Saving draft…', queued:'Queued for generation', saved:'Saved to Wiki', failed:'Generation failed', interrupted:'Generation interrupted',
+    draftStage:'Draft generation', verificationStage:'Evidence verification', failureReasons:{response_envelope:'The model response could not be read.', missing_content:'The model did not return report content.', oversized_content:'The model response was too large.', content_schema:'The model output was not in the expected format.', section_contract:'The draft contained invalid sections or claim references.', unknown_claim_id:'The verifier referred to a claim outside the allowed evidence.'},
     invalid:'Enter a recipient and tone, select tasks, and check the dates and section instructions.',
     missingTask:'A selected task is unavailable. Refresh the selection and remove unavailable tasks.',
     context:'The report is over the model context limit. Use fewer tasks or shorter instructions.', cancelled:'Generation cancelled.', cancel:'Cancel generation',
     previousTasks:'Tasks from the previous report', previousSettings:'Use previous intent and emphasis',
     previousRange:'Previous custom dates', useDates:'Use these dates', dismissDates:'Keep current dates',
-    layoutInvalid:'Enter a title and instructions for this section, or remove it.', settingsLoaded:'Previous settings loaded. Choose the tasks for this report.',
+    layoutInvalid:'Enter a title and instructions for this section, or remove it.', settingsLoaded:'Previous settings and selected tasks restored. Review or edit before generating.',
     saveEdits:'Save my edits', copyFallback:'Save a separate copy instead', stale:'That cleanup is no longer current. Preview a new one or save your edits.',
     replaceUnavailable:'This Wiki location does not support safe replacement. Your edits are still here.',
     saveFailed:'Could not save to Wiki. Your edits are still here.', cleanupFailed:'Could not complete AI cleanup. Your edits are still here.',
@@ -58,15 +59,16 @@ const i18n = {
     sectionTitle:'섹션 제목', instructions:'생성 지시어', scoped:'사용할 태스크 제한 (선택)', allScope:'선택한 태스크 모두 사용', emptyScope:'이 섹션의 범위에 남은 태스크가 없어요.', up:'위로 이동', down:'아래로 이동', remove:'제거',
     generate:'생성 및 Wiki 저장', savedHere:'Reports/에 발송하지 않은 Markdown 초안을 저장합니다. Wiki의 기존 공유 권한이 적용됩니다.',
     history:'최근 보고서', historySearch:'제목 또는 수신자 검색', noReports:'생성한 초안은 여기에 표시됩니다.',
-    open:'보고서 열기', reuse:'작성 조건 재사용', newReport:'새 보고서', preview:'보고서 초안', review:'검토 메모', missing:'확인된 본문 근거가 없어 생략했어요.', partial:'확인되지 않은 내용을 생략했어요.',
-    sources:'근거 기록', noCopy:'저장할 수 있는 확인된 내용이 없어요.', copy:'보고서 복사', copied:'복사했어요', retry:'재생성 없이 저장 재시도',
-    conflict:'Wiki 파일이 없거나 외부에서 수정됐어요. 덮어쓰지 않았어요.', error:'보고서를 만들거나 불러오지 못했어요.', generating:'보고서 생성 중…', saving:'초안 저장 중…',
+    open:'보고서 열기', reuse:'작성 조건 재사용', newReport:'새 보고서', preview:'보고서 초안', review:'검토 메모', missing:'확인된 본문 근거가 없어 생략했어요.', partial:'확인되지 않은 내용을 생략했어요.', invalidSection:'응답 형식이 맞지 않는 부분은 생략했어요.', unknownSection:'요청하지 않은 섹션은 생략했어요.', emptySection:'이 섹션에 검증된 본문이 없어요.',
+    sources:'근거 기록', noCopy:'저장할 수 있는 확인된 내용이 없어요.', copy:'보고서 복사', copied:'복사했어요', retry:'재생성 없이 저장 재시도', retryGeneration:'생성 재시도', retrySave:'저장 재시도',
+    conflict:'Wiki 파일이 없거나 외부에서 수정됐어요. 덮어쓰지 않았어요.', error:'보고서를 만들거나 불러오지 못했어요.', generating:'보고서 생성 중…', saving:'초안 저장 중…', queued:'생성 대기 중', saved:'Wiki에 저장됨', failed:'보고서 생성 실패', interrupted:'보고서 생성 중단됨',
+    draftStage:'초안 생성', verificationStage:'근거 검증', failureReasons:{response_envelope:'모델 응답을 읽을 수 없었어요.', missing_content:'모델이 보고서 내용을 반환하지 않았어요.', oversized_content:'모델 응답이 너무 길었어요.', content_schema:'모델 출력이 보고서 형식과 맞지 않았어요.', section_contract:'초안에 유효하지 않은 섹션이나 주장 참조가 있었어요.', unknown_claim_id:'검증 모델이 확인 대상이 아닌 주장을 참조했어요.'},
     invalid:'수신자·톤·태스크를 입력하고 날짜와 섹션 지시어를 확인하세요.',
     missingTask:'선택한 태스크를 불러올 수 없어요. 목록을 확인하고 해당 태스크를 빼 주세요.',
     context:'모델의 입력 한도를 넘었어요. 태스크 수나 지시어를 줄여 주세요.', cancelled:'생성을 취소했어요.', cancel:'생성 취소',
     previousTasks:'이전 보고서의 태스크', previousSettings:'이전 작성 의도와 강조 메시지 가져오기',
     previousRange:'이전 직접 지정 기간', useDates:'이 날짜 사용', dismissDates:'현재 날짜 유지',
-    layoutInvalid:'이 섹션의 제목과 생성 지시어를 채우거나 섹션을 제거하세요.', settingsLoaded:'이전 작성 조건을 불러왔어요. 이번에 포함할 태스크를 선택하세요.',
+    layoutInvalid:'이 섹션의 제목과 생성 지시어를 채우거나 섹션을 제거하세요.', settingsLoaded:'이전 작성 조건과 선택한 태스크를 불러왔어요. 생성 전에 검토하거나 수정할 수 있어요.',
     saveEdits:'내 수정 저장', copyFallback:'별도 사본으로 저장', stale:'현재 편집본과 정리 제안이 달라요. 다시 미리 보거나 내 수정본을 저장하세요.',
     replaceUnavailable:'이 Wiki 위치에서는 안전하게 교체할 수 없어요. 편집 내용은 그대로 남아 있어요.',
     saveFailed:'Wiki에 저장하지 못했어요. 편집 내용은 그대로 남아 있어요.', cleanupFailed:'AI 정리를 완료하지 못했어요. 편집 내용은 그대로 남아 있어요.',
@@ -94,6 +96,36 @@ const dateRange = (days:number) => {
   return {startDate:localDate(start),endDate:localDate(end)};
 };
 const reportInFlight = (r:Report|null) => r && ['queued','generating','save_pending'].includes(r.stage);
+// The history projection carries the stored report stage and queue status
+// separately; combine them without fetching every draft's body.
+function historyStage(report:Report):string {
+  if(report.stage==='queued'){
+    if(report.jobStatus==='running')return 'generating';
+    if(report.jobStatus==='failed')return 'generation_failed';
+    if(report.jobStatus==='cancelled')return 'cancelled';
+  }
+  if(report.stage==='save_pending'){
+    if(report.jobStatus==='failed')return 'save_failed';
+    if(report.jobStatus==='cancelled')return 'cancelled';
+  }
+  return report.stage;
+}
+const generationFailed = (report:Report) => ['generation_failed','generation_interrupted'].includes(report.stage);
+function stageLabel(stage:string,text:(typeof i18n)[Locale]):string|undefined {
+  switch(stage){
+    case 'queued':return text.queued;
+    case 'generating':return text.generating;
+    case 'save_pending':return text.saving;
+    case 'saved':return text.saved;
+    case 'save_failed':return text.saveFailed;
+    case 'generation_failed':return text.failed;
+    case 'generation_interrupted':return text.interrupted;
+    case 'cancelled':return text.cancelled;
+    case 'external_conflict':return text.conflict;
+    case 'no_reportable_content':return text.noCopy;
+  }
+}
+
 const id = () => crypto.randomUUID();
 function rememberGeneration(recent:GenerationOperation|null,result:Report) {
   if(recent?.reportId===result.reportId&&['generation_failed','generation_interrupted','cancelled','saved','no_reportable_content'].includes(result.stage))recent.terminal=true;
@@ -113,12 +145,13 @@ function ToggleGroup<T extends string>({items,value,set, label}:{
 }
 
 function ReviewNote({note,text,omitted=false}:{note:NonNullable<Report['reviewNotes']>[number];text:(typeof i18n)[Locale];omitted?:boolean}) {
-  const reason=note.code==='decision_confirmation_needed'?text.unconfirmed:note.code==='no_supported_content'?text.missing:text.partial;
+  const reason=note.code==='decision_confirmation_needed'?text.unconfirmed:note.code==='no_supported_content'?text.missing:
+    note.code==='invalid_section_omitted'?text.invalidSection:note.code==='unknown_section_omitted'?text.unknownSection:text.partial;
   return <aside className={omitted?'report-review report-omitted':'report-review'}><strong>{omitted?`${note.title} · ${text.review}`:text.review}</strong><span>{reason}</span></aside>;
 }
 function ReviewNotesOnly({report,text}:{report:Report;text:(typeof i18n)[Locale]}) {
   return <>{report.reviewNotes?.filter(note=>!report.sections?.some(section=>section.id===note.blockId))
-    .map((note,index)=><ReviewNote key={`${note.blockId}-${index}`} note={note} text={text} omitted/>)}</>;
+    .map((note,index)=><ReviewNote key={`${note.blockId}-${index}`} note={note} text={text} omitted={!!note.blockId}/>)}</>;
 }
 function TocPreview({report,sectionId}:{report:Report;sectionId:string}) {
   const block=report.request?.blocks.find((b):b is Extract<Block,{type:'toc'}>=>b.id===sectionId&&b.type==='toc');
@@ -129,16 +162,39 @@ function TocPreview({report,sectionId}:{report:Report;sectionId:string}) {
   return ['numbered list','numbered','ordered list','번호 목록','번호 매기기'].includes(style??'')?<ol>{items}</ol>:<ul>{items}</ul>;
 }
 function SectionReview({report, text}:{report:Report;text:(typeof i18n)[Locale]}) {
-  if (!report.sections?.length) return null;
+  const sections=report.sections??[];
+  const notes=report.reviewNotes??[];
+  const shell=generationFailed(report)||report.stage==='no_reportable_content';
+  let taskNumber=0;
+  const ordered=(report.request?.blocks??[]).flatMap(block=>{
+    if(block.type==='task')taskNumber++;
+    const section=sections.find(item=>item.id===block.id);
+    const relevant=notes.filter(note=>note.blockId===block.id);
+    if(!section&&!shell&&!relevant.length)return [];
+    const title=section?.title||relevant.find(note=>note.title)?.title||
+      (block.type==='task'?`${report.request?.locale==='ko'?'태스크':'Task'} ${taskNumber}`:block.title);
+    return [{id:block.id,title,section,notes:relevant}];
+  });
+  for(const section of sections)if(!ordered.some(item=>item.id===section.id)){
+    ordered.push({id:section.id,title:section.title,section,notes:notes.filter(note=>note.blockId===section.id)});
+  }
+  for(const note of notes)if(note.blockId&&!ordered.some(item=>item.id===note.blockId)){
+    ordered.push({id:note.blockId,title:note.title,section:undefined,notes:notes.filter(item=>item.blockId===note.blockId)});
+  }
+  const general=notes.filter(note=>!note.blockId);
+  if(!ordered.length&&!general.length)return null;
   return <div className="report-paper">
-    {report.sections?.map(section=><article key={section.id}>
-      <div><h3>{section.title}</h3>
-        {section.toc ? <TocPreview report={report} sectionId={section.id}/> :
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{section.body}</ReactMarkdown>}
-        {!!report.evidence?.some(e=>e.blockId===section.id) && <details data-control="report-sources" className="report-evidence"><summary>{text.sources}</summary>
-          {report.evidence.filter(e=>e.blockId===section.id).map(e=><div key={e.claimId}><code>{e.locator}</code><blockquote>{e.quote}</blockquote></div>)}
+    {general.map((note,i)=><ReviewNote key={i} note={note} text={text}/>)}
+    {ordered.map(({id,title,section,notes:adjacent})=><article key={id}>
+      <div><h3>{title}</h3>
+        {section ? section.toc ? <TocPreview report={report} sectionId={id}/> :
+          <ReactMarkdown remarkPlugins={[remarkGfm]}>{section.body}</ReactMarkdown> :
+          <aside className="report-review report-omitted">{text.emptySection}</aside>}
+        {section&&!!report.evidence?.some(e=>e.blockId===id) && <details data-control="report-sources" className="report-evidence"><summary>{text.sources}</summary>
+          {report.evidence.filter(e=>e.blockId===id).map(e=><div key={e.claimId}><code>{e.locator}</code><blockquote>{e.quote}</blockquote></div>)}
         </details>}
       </div>
+      {!!adjacent.length&&<div>{adjacent.map((note,i)=><ReviewNote key={i} note={note} text={text}/>)}</div>}
     </article>)}
   </div>;
 }
@@ -276,6 +332,8 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
   const [pollingTick,setPollingTick]=useState(0);
   const creating=useRef(false);
   const operation=useRef<GenerationOperation|null>(null);
+  const retryOperations=useRef(new Map<string,string>());
+  const [retried,setRetried]=useState<ReadonlySet<string>>(new Set());
   const choices=blocks.filter((b):b is TaskBlock=>b.type==='task');
   const invalidBlocks=blocks.filter(b=>b.type!=='task'&&(!b.title.trim()||(b.type==='extra'&&!b.instruction.trim()))).map(b=>b.id);
   const currentDates=mode==='custom'?dates:dateRange(mode==='week'?7:30);
@@ -296,10 +354,22 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
   useEffect(()=>{
     if(!active) return;
     let disposed=false;
-    const timeout=window.setTimeout(()=>{
-      void reportClient.list(historyQuery).then(data=>{if(!disposed)setHistory(data.reports);}).catch(e=>{if(!disposed)setError(String(e.message));});
-    },120);
-    return()=>{disposed=true;window.clearTimeout(timeout);};
+    let watching=false;
+    let timer:number|undefined;
+    const refresh=async()=>{
+      try {
+        const {reports}=await reportClient.list(historyQuery);
+        if(disposed)return;
+        const updated=reports.map(r=>({...r,stage:historyStage(r)}));
+        setHistory(updated);
+        watching=updated.some(reportInFlight);
+      }catch(e){
+        if(!disposed&&!watching)setError(e instanceof Error?e.message:'unknown');
+      }
+      if(!disposed&&watching)timer=window.setTimeout(()=>void refresh(),700);
+    };
+    timer=window.setTimeout(()=>void refresh(),120);
+    return()=>{disposed=true;window.clearTimeout(timer);};
   },[active,historyTick,historyQuery]);
   useEffect(()=>{
     if(!active||!requestedReportId||editing||busy) return;
@@ -309,6 +379,9 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
     }).catch(e=>{if(!disposed&&version===revision.current){setError(String(e.message));clearRequestedReport?.();}});
     return()=>{disposed=true;};
   },[active,requestedReportId,editing,busy,clearRequestedReport]);
+  const diagnostic=current?.stage==='generation_failed'?current.failureDiagnostic:null;
+  const failureDetail=diagnostic&&Object.hasOwn(text.failureReasons,diagnostic.reason)
+    ? `${diagnostic.stage==='verification'?text.verificationStage:text.draftStage}: ${text.failureReasons[diagnostic.reason]}` : null;
   const reportId=current?.reportId;
   const inFlight=Boolean(reportInFlight(current));
   useEffect(()=>{
@@ -455,10 +528,53 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
       creating.current=false;setBusy(false);setPollingTick(v=>v+1);
     }
   }
+  async function retryFromHistory(reportId:string,kind:'generation'|'save'){
+    if(creating.current||busy||editing||inFlight||retried.has(reportId))return;
+    creating.current=true;pollingRevision.current++;
+    const view=++revision.current;
+    setBusy(true);setError('');setCopied(false);setMissingTaskId(null);
+    try {
+      // The history row can be stale. Verify the durable state before
+      // sending any paid generation request or attempting a saved draft.
+      const fresh=await reportClient.status(reportId);
+      if(fresh.reportId!==reportId)throw new Error('unknown');
+      let next=fresh;
+      if(kind==='generation'&&generationFailed(fresh)){
+        if(!fresh.request)throw new Error('invalid_input');
+        const operationId=retryOperations.current.get(reportId)??id();
+        retryOperations.current.set(reportId,operationId);
+        const input={...fresh.request,operationId};
+        if(!validateReportRequest(input))throw new Error('invalid_input');
+        next=await reportClient.generate(input);
+        if(next.reportId!==operationId)throw new Error('unknown');
+        setRetried(previous=>new Set([...previous,reportId]));
+      }
+      if(kind==='save'&&fresh.canRetrySave&&(fresh.stage==='save_failed'||(fresh.stage==='external_conflict'&&!fresh.copyBaseHash))){
+        next=await reportClient.retry(reportId);
+        if(next.reportId!==reportId)throw new Error('unknown');
+      }
+      if(view===revision.current)setCurrent(next);
+    }catch(e){
+      if(view===revision.current){
+        if(e instanceof ReportClientError&&e.message==='missing_task')setMissingTaskId(e.taskId??null);
+        setError(e instanceof Error?e.message:'unknown');
+      }
+    }finally{
+      creating.current=false;setBusy(false);setHistoryTick(v=>v+1);setPollingTick(v=>v+1);
+    }
+  }
   function reuse(report:Report){
     const value=report.request;
     if(!value||creating.current||busy)return;
-    setAudience(value.audience);setTone(value.tone);setTemplate('');setLocale(value.locale);setBlocks([]);blockPresets.current.clear();
+    setAudience(value.audience);setTone(value.tone);setTemplate('');setLocale(value.locale);setBlocks(value.blocks);
+    // Only recognize intact built-in presets; preserve customized title and instructions.
+    blockPresets.current.clear();
+    for(const block of value.blocks){
+      if(block.type==='task')continue;
+      const keys = block.type==='toc' ? ['toc'] as const : ['summary','takeaway','tldr'] as const;
+      const key=keys.find(p=>block.title===i18n[value.locale][p]&&block.instruction===presetInstructions[value.locale][p]);
+      if(key)blockPresets.current.set(block.id,key);
+    }
     setPrevious(new Map(value.blocks.filter((b):b is TaskBlock=>b.type==='task').map(block=>[
       block.taskId,{block,title:known[block.taskId]?.title??report.sections?.find(s=>s.id===block.id)?.title??report.reviewNotes?.find(n=>n.blockId===block.id)?.title},
     ])));
@@ -478,7 +594,7 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
       <label><span>{text.emphasis}</span><input data-control="report-emphasis" maxLength={2000} value={b.emphasis} onChange={e=>replaceBlock({...b,emphasis:e.target.value})}/></label>
     </div>;
   }
-  const missingTitle=missingTaskId?(known[missingTaskId]?.title??previous.get(missingTaskId)?.title):undefined;
+  const missingTitle=missingTaskId?(known[missingTaskId]?.title??previous.get(missingTaskId)?.title??missingTaskId):undefined;
   const errors:Record<string,string>={invalid_input:text.invalid,missing_task:missingTitle?`${text.missingTask} (${missingTitle})`:text.missingTask,context_limit:text.context,external_conflict:text.conflict,clipboard:text.copyFailed,save_failed:text.saveFailed};
   return <section hidden={!active} className="report-view" aria-label={text.title}>
     <header className="report-header"><span>{text.tag}</span><h1>{text.title}</h1><p>{text.intro}</p></header>
@@ -529,7 +645,7 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
               const value=choices.find(b=>b.taskId===taskId);
               return <div key={taskId} className="report-task">
                 <label><input data-control="report-task-choose" type="checkbox" checked={!!value} disabled={!value&&choices.length>=12} onChange={()=>toggleTask(taskId)}/>
-                  <strong>{task?.title??prior?.title??taskId}</strong><span>{prior?text.previousTasks:task?text[task.state]:text.unavailable}</span>
+                  <strong>{task?.title??prior?.title??taskId}</strong><span>{taskId===missingTaskId?text.unavailable:prior?text.previousTasks:task?text[task.state]:text.unavailable}</span>
                 </label>
                 {value&&taskOptions(value)}
               </div>;
@@ -575,7 +691,12 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
           <ul>{history.map(r=><li key={r.reportId}>
             <button data-control="report-open" type="button" disabled={editing||busy} onClick={()=>void open(r.reportId)} aria-current={current?.reportId===r.reportId?'true':undefined}>
               <strong>{r.title||r.audience}</strong><span>{r.title?r.audience:r.createdAt}</span>
+              {stageLabel(r.stage,text)&&<span>{stageLabel(r.stage,text)}</span>}
             </button>
+            {generationFailed(r)&&!retried.has(r.reportId)&&<button data-control="report-history-retry-generation" data-entity-id={r.reportId}
+              type="button" disabled={editing||busy||inFlight} onClick={()=>void retryFromHistory(r.reportId,'generation')}>{text.retryGeneration}</button>}
+            {(r.stage==='save_failed'||(r.stage==='external_conflict'&&r.jobStatus==='failed'))&&<button data-control="report-history-retry-save" data-entity-id={r.reportId}
+              type="button" disabled={editing||busy||inFlight} onClick={()=>void retryFromHistory(r.reportId,'save')}>{text.retrySave}</button>}
           </li>)}</ul>
         </section>
         {current&&<section className="report-reader" aria-label={text.preview} data-report-id={current.reportId} data-report-stage={current.stage}>
@@ -583,12 +704,12 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
             {current.request&&<p className="report-meta">{text.savedPeriod}: {current.request.startDate} → {current.request.endDate}</p>}
             {current.relativePath&&<code>{current.relativePath}</code>}
           </header>
-          {inFlight&&<p role="status">{current.stage==='save_pending'?text.saving:text.generating}</p>}
+          {(inFlight||current.stage==='saved')&&<p role="status">{stageLabel(current.stage,text)}</p>}
           {inFlight&&<button data-control="report-cancel" type="button" disabled={busy} onClick={()=>void reportAction(current.reportId,'cancel')}>{text.cancel}</button>}
-          {current.stage==='no_reportable_content'&&<><p role="status">{text.noCopy}</p><ReviewNotesOnly report={current} text={text}/></>}
+          {current.stage==='no_reportable_content'&&<p role="status">{text.noCopy}</p>}
           {current.stage==='external_conflict'&&<p role="alert">{text.conflict}</p>}
           {['generation_failed','generation_interrupted','save_failed','cancelled'].includes(current.stage)&&
-            <p role="alert">{current.stage==='cancelled'?text.cancelled:current.stage==='save_failed'?text.saveFailed:text.error}</p>}
+            <p role="alert">{stageLabel(current.stage,text)}{failureDetail&&<> <span>{failureDetail}</span></>}</p>}
           {current.canRetrySave&&<button data-control="report-retry-save" type="button" disabled={busy} onClick={()=>void reportAction(current.reportId,'retry')}>{text.retry}</button>}
           {editing ? <ReportEditor key={current.reportId} report={current} text={text}
             onSaved={copy=>{setCurrent(copy);setEditing(false);setHistoryTick(v=>v+1);}}
