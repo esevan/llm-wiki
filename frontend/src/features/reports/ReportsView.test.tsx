@@ -111,6 +111,22 @@ describe('ReportsView',()=>{
     expect(within(omitted.closest('article')!).getByText('No supported content; omitted.')).toBeVisible();
   });
 
+  it('distinguishes a missing period record, a verifier omission and missing summary inputs',async()=>{
+    vi.mocked(reportClient.list).mockResolvedValue({reports:[saved]});
+    vi.mocked(reportClient.status).mockResolvedValue({...saved,stage:'no_reportable_content',sections:[],markdown:null,reviewNotes:[
+      {blockId:'older',title:'Older task',code:'no_progress_evidence_period'},
+      {blockId:'verify',title:'Verification task',code:'verifier_no_claims'},
+      {blockId:'extra',title:'Summary',code:'extra_no_scoped_claims'},
+    ]});
+    render(<ReportsView active/>);
+    fireEvent.click(await screen.findByRole('button',{name:/Weekly report/}));
+    const older=await screen.findByRole('heading',{name:'Older task'});
+    expect(within(older.closest('article')!).getByText(/outside the selected period/)).toBeVisible();
+    expect(screen.getByText('Evidence verification did not confirm any proposed statement.')).toBeVisible();
+    expect(screen.getByText('No verified task statements were available in this section’s scope.')).toBeVisible();
+    expect(screen.queryByRole('button',{name:'Copy report'})).not.toBeInTheDocument();
+  });
+
   it('retries generation with the exact original input once and keeps the same retry ID after an unknown response',async()=>{
     const prior:Report={...saved,stage:'generation_failed',request:{
       operationId:'12345678-1234-1234-1234-123456789012',audience:'Lead',tone:'Brief',locale:'ko',

@@ -178,6 +178,7 @@ pub(crate) enum SourceKind {
     WorkLog,
     CompletionEvidence,
     CompletionReport,
+    RunFinalReport,
     PublishedKnowledge,
 }
 
@@ -353,7 +354,8 @@ pub(crate) fn acceptable_heading(heading: &str, source_title: &str, locale: &str
 fn supported(claim: &InputClaim, source: &Source, task_id: &str, intent: Intent) -> bool {
     let quote = claim.quote.trim();
     let text = claim.text.trim();
-    !quote.is_empty()
+    source.kind != SourceKind::RunFinalReport
+        && !quote.is_empty()
         && quote.chars().count() >= 4
         && quote.len() <= 2048
         && source.text.contains(quote)

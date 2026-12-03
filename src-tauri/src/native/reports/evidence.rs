@@ -136,7 +136,29 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     per / 6,
                 );
             }
-            // Preserve some budget for published Knowledge even when logs are long.
+            // Use only the persisted, redacted final answer of a successful Run linked
+            // to this task and its own Work Log. No live Codex, transcripts or tool output.
+            let run: Option<(String, i64, String, String)> = connection
+                .query_row(
+                    "SELECT r.id,r.revision,r.finished_at,r.final_report
+                 FROM task_work_session_runs r JOIN task_work_log_entries l
+                   ON l.id=r.work_log_entry_id AND l.task_id=r.task_id
+                 WHERE r.task_id=?1 AND r.status='succeeded' AND r.finished_at IS NOT NULL
+                   AND trim(r.final_report)<>'' AND
+                   (CASE WHEN length(r.finished_at)=10 THEN date(r.finished_at)
+                         ELSE date(r.finished_at,'localtime') END) BETWEEN ?2 AND ?3
+                 ORDER BY julianday(r.finished_at) DESC,r.id LIMIT 1",
+                    params![
+                        task,
+                        request.start_date.to_string(),
+                        request.end_date.to_string()
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()
+                .map_err(err)?;
+            // Preserve the complete existing budget and priority of reportable sources.
+            // Add this context only after they have all been considered.
             let log_share = (per / 3).checked_div(rows.len()).unwrap_or(0);
             for (id, when, body) in &rows {
                 push(
@@ -159,6 +181,19 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     &body,
                     per / 5,
                 );
+            }
+            if let Some((id, revision, finished, text)) = run {
+                if date(&finished)
+                    .is_some_and(|when| when >= request.start_date && when <= request.end_date)
+                {
+                    push(
+                        SourceKind::RunFinalReport,
+                        format!("run:{id}:revision:{revision}:final_report"),
+                        &finished,
+                        &text,
+                        per / 6,
+                    );
+                }
             }
             if sources.len() == start {
                 sources.push(Source {
