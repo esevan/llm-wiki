@@ -31,7 +31,7 @@ const i18n = {
     history:'Recent reports', historySearch:'Search by title or recipient', noReports:'Your generated drafts will appear here.',
     open:'Open report', reuse:'Reuse settings', newReport:'New report', preview:'Report draft', review:'Review note', missing:'No supported content; omitted.', partial:'Unsupported material was omitted.', invalidSection:'An invalid part of this section was omitted.', unknownSection:'An unexpected section was omitted.', emptySection:'No verified content for this section.',
     sources:'Grounding records', noCopy:'No confirmed content to save.', copy:'Copy report', copied:'Copied', retry:'Retry saving without regenerating', retryGeneration:'Retry generation', retrySave:'Retry saving',
-    conflict:'The Wiki file is missing or changed externally. It was not overwritten.', error:'Could not complete the report.', generating:'Generating…', saving:'Saving draft…', queued:'Queued for generation', saved:'Saved to Wiki', failed:'Generation failed', interrupted:'Generation interrupted',
+    conflict:'The Wiki file is missing or changed externally. It was not overwritten.', error:'Could not complete the report.', generating:'Generating…', phases:{tasks:'Writing and verifying tasks…',extras:'Writing additional sections…',polish:'Connecting the verified sections…'}, stageNotes:{task_draft_failed:'This task section could not be drafted.',task_verification_failed:'This task section could not be verified.',extra_draft_failed:'This additional section could not be drafted.',polish_skipped:'The final presentation pass was skipped.'}, saving:'Saving draft…', queued:'Queued for generation', saved:'Saved to Wiki', failed:'Generation failed', interrupted:'Generation interrupted',
     draftStage:'Draft generation', verificationStage:'Evidence verification', failureReasons:{response_envelope:'The model response could not be read.', missing_content:'The model did not return report content.', oversized_content:'The model response was too large.', content_schema:'The model output was not in the expected format.', section_contract:'The draft contained invalid sections or claim references.', unknown_claim_id:'The verifier referred to a claim outside the allowed evidence.'},
     invalid:'Enter a recipient and tone, select tasks, and check the dates and section instructions.',
     missingTask:'A selected task is unavailable. Refresh the selection and remove unavailable tasks.',
@@ -61,7 +61,7 @@ const i18n = {
     history:'최근 보고서', historySearch:'제목 또는 수신자 검색', noReports:'생성한 초안은 여기에 표시됩니다.',
     open:'보고서 열기', reuse:'작성 조건 재사용', newReport:'새 보고서', preview:'보고서 초안', review:'검토 메모', missing:'확인된 본문 근거가 없어 생략했어요.', partial:'확인되지 않은 내용을 생략했어요.', invalidSection:'응답 형식이 맞지 않는 부분은 생략했어요.', unknownSection:'요청하지 않은 섹션은 생략했어요.', emptySection:'이 섹션에 검증된 본문이 없어요.',
     sources:'근거 기록', noCopy:'저장할 수 있는 확인된 내용이 없어요.', copy:'보고서 복사', copied:'복사했어요', retry:'재생성 없이 저장 재시도', retryGeneration:'생성 재시도', retrySave:'저장 재시도',
-    conflict:'Wiki 파일이 없거나 외부에서 수정됐어요. 덮어쓰지 않았어요.', error:'보고서를 만들거나 불러오지 못했어요.', generating:'보고서 생성 중…', saving:'초안 저장 중…', queued:'생성 대기 중', saved:'Wiki에 저장됨', failed:'보고서 생성 실패', interrupted:'보고서 생성 중단됨',
+    conflict:'Wiki 파일이 없거나 외부에서 수정됐어요. 덮어쓰지 않았어요.', error:'보고서를 만들거나 불러오지 못했어요.', generating:'보고서 생성 중…', phases:{tasks:'태스크 작성 및 검증 중…',extras:'추가 섹션 작성 중…',polish:'검증된 섹션을 연결하는 중…'}, stageNotes:{task_draft_failed:'이 태스크 섹션을 작성하지 못했어요.',task_verification_failed:'이 태스크 섹션을 검증하지 못했어요.',extra_draft_failed:'이 추가 섹션을 작성하지 못했어요.',polish_skipped:'마지막 표현 정리 단계는 건너뛰었어요.'}, saving:'초안 저장 중…', queued:'생성 대기 중', saved:'Wiki에 저장됨', failed:'보고서 생성 실패', interrupted:'보고서 생성 중단됨',
     draftStage:'초안 생성', verificationStage:'근거 검증', failureReasons:{response_envelope:'모델 응답을 읽을 수 없었어요.', missing_content:'모델이 보고서 내용을 반환하지 않았어요.', oversized_content:'모델 응답이 너무 길었어요.', content_schema:'모델 출력이 보고서 형식과 맞지 않았어요.', section_contract:'초안에 유효하지 않은 섹션이나 주장 참조가 있었어요.', unknown_claim_id:'검증 모델이 확인 대상이 아닌 주장을 참조했어요.'},
     invalid:'수신자·톤·태스크를 입력하고 날짜와 섹션 지시어를 확인하세요.',
     missingTask:'선택한 태스크를 불러올 수 없어요. 목록을 확인하고 해당 태스크를 빼 주세요.',
@@ -111,10 +111,10 @@ function historyStage(report:Report):string {
   return report.stage;
 }
 const generationFailed = (report:Report) => ['generation_failed','generation_interrupted'].includes(report.stage);
-function stageLabel(stage:string,text:(typeof i18n)[Locale]):string|undefined {
+function stageLabel(stage:string,text:(typeof i18n)[Locale],phase?:Report['generationPhase']):string|undefined {
   switch(stage){
     case 'queued':return text.queued;
-    case 'generating':return text.generating;
+    case 'generating':return phase&&Object.hasOwn(text.phases,phase)?text.phases[phase]:text.generating;
     case 'save_pending':return text.saving;
     case 'saved':return text.saved;
     case 'save_failed':return text.saveFailed;
@@ -145,7 +145,7 @@ function ToggleGroup<T extends string>({items,value,set, label}:{
 }
 
 function ReviewNote({note,text,omitted=false}:{note:NonNullable<Report['reviewNotes']>[number];text:(typeof i18n)[Locale];omitted?:boolean}) {
-  const reason=note.code==='decision_confirmation_needed'?text.unconfirmed:note.code==='no_supported_content'?text.missing:
+  const reason=Object.hasOwn(text.stageNotes,note.code)?text.stageNotes[note.code as keyof typeof text.stageNotes]:note.code==='decision_confirmation_needed'?text.unconfirmed:note.code==='no_supported_content'?text.missing:
     note.code==='invalid_section_omitted'?text.invalidSection:note.code==='unknown_section_omitted'?text.unknownSection:text.partial;
   return <aside className={omitted?'report-review report-omitted':'report-review'}><strong>{omitted?`${note.title} · ${text.review}`:text.review}</strong><span>{reason}</span></aside>;
 }
@@ -691,7 +691,7 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
           <ul>{history.map(r=><li key={r.reportId}>
             <button data-control="report-open" type="button" disabled={editing||busy} onClick={()=>void open(r.reportId)} aria-current={current?.reportId===r.reportId?'true':undefined}>
               <strong>{r.title||r.audience}</strong><span>{r.title?r.audience:r.createdAt}</span>
-              {stageLabel(r.stage,text)&&<span>{stageLabel(r.stage,text)}</span>}
+              {stageLabel(r.stage,text,r.generationPhase)&&<span>{stageLabel(r.stage,text,r.generationPhase)}</span>}
             </button>
             {generationFailed(r)&&!retried.has(r.reportId)&&<button data-control="report-history-retry-generation" data-entity-id={r.reportId}
               type="button" disabled={editing||busy||inFlight} onClick={()=>void retryFromHistory(r.reportId,'generation')}>{text.retryGeneration}</button>}
@@ -704,12 +704,12 @@ export function ReportsView({active,requestedReportId,clearRequestedReport}:{act
             {current.request&&<p className="report-meta">{text.savedPeriod}: {current.request.startDate} → {current.request.endDate}</p>}
             {current.relativePath&&<code>{current.relativePath}</code>}
           </header>
-          {(inFlight||current.stage==='saved')&&<p role="status">{stageLabel(current.stage,text)}</p>}
+          {(inFlight||current.stage==='saved')&&<p role="status">{stageLabel(current.stage,text,current.generationPhase)}</p>}
           {inFlight&&<button data-control="report-cancel" type="button" disabled={busy} onClick={()=>void reportAction(current.reportId,'cancel')}>{text.cancel}</button>}
           {current.stage==='no_reportable_content'&&<p role="status">{text.noCopy}</p>}
           {current.stage==='external_conflict'&&<p role="alert">{text.conflict}</p>}
           {['generation_failed','generation_interrupted','save_failed','cancelled'].includes(current.stage)&&
-            <p role="alert">{stageLabel(current.stage,text)}{failureDetail&&<> <span>{failureDetail}</span></>}</p>}
+            <p role="alert">{stageLabel(current.stage,text,current.generationPhase)}{failureDetail&&<> <span>{failureDetail}</span></>}</p>}
           {current.canRetrySave&&<button data-control="report-retry-save" type="button" disabled={busy} onClick={()=>void reportAction(current.reportId,'retry')}>{text.retry}</button>}
           {editing ? <ReportEditor key={current.reportId} report={current} text={text}
             onSaved={copy=>{setCurrent(copy);setEditing(false);setHistoryTick(v=>v+1);}}

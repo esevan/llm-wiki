@@ -21,6 +21,7 @@ export interface Report {
   audience:string;
   stage:string;
   jobStatus?:string;
+  generationPhase?:'tasks'|'extras'|'polish'|null;
   failureDiagnostic?:{
     stage:'draft'|'verification';
     reason:'response_envelope'|'missing_content'|'oversized_content'|'content_schema'|'section_contract'|'unknown_claim_id';

@@ -252,6 +252,15 @@ const server = http.createServer((request, response) => {
         sendJson(response, 200, { choices: [{ message: { content: JSON.stringify(result) } }] });
         return;
       }
+      if (payload.model === "deterministic-report" && reportInstructions.startsWith("Select already verified claim IDs")) {
+        const input = JSON.parse(messageText(payload.messages?.[1]?.content));
+        sendJson(response, 200, { choices: [{ message: { content: JSON.stringify({ claimIds: input.approvedClaims.slice(0, 16).map(claim => claim.id) }) } }] });
+        return;
+      }
+      if (payload.model === "deterministic-report" && reportInstructions.startsWith("Choose neutral transitions")) {
+        sendJson(response, 200, { choices: [{ message: { content: '{"transitions":[]}' } }] });
+        return;
+      }
       if (payload.model === "deterministic-report" && (reportInstructions.includes('confirmedClaimIds') || reportInstructions.includes('{"blockId":"id","claims"'))) {
         const input = JSON.parse(messageText(payload.messages?.[1]?.content));
         if (!reportInstructions.includes('confirmedClaimIds') && input.audience === "Retry invalid fixture") {
