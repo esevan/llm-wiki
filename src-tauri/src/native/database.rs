@@ -26,18 +26,22 @@ fn is_transient_lock(error: &SqliteError) -> bool {
 ///
 /// Retrying is deliberately limited to `BEGIN IMMEDIATE`: no caller-provided operation has run
 /// yet, so a retry cannot replay an external effect or a partially committed database mutation.
-pub(crate) fn immediate_transaction(connection: &mut Connection) -> Result<Transaction<'_>, String> {
-    for attempt in 0..IMMEDIATE_TRANSACTION_ATTEMPTS {
+pub(crate) fn immediate_transaction(
+    connection: &mut Connection,
+) -> Result<Transaction<'_>, String> {
+    let waits = IMMEDIATE_TRANSACTION_RETRY_DELAYS
+        .into_iter()
+        .map(Some)
+        .chain(std::iter::once(None));
+    for wait in waits {
         // `new_unchecked` accepts the shared reference needed for retrying this acquisition;
         // this helper still requires a mutable connection, and all callers use a fresh one.
         match Transaction::new_unchecked(connection, TransactionBehavior::Immediate) {
             Ok(transaction) => return Ok(transaction),
-            Err(error)
-                if is_transient_lock(&error) && attempt + 1 < IMMEDIATE_TRANSACTION_ATTEMPTS =>
-            {
-                std::thread::sleep(IMMEDIATE_TRANSACTION_RETRY_DELAYS[attempt]);
-            }
-            Err(error) => return Err(error.to_string()),
+            Err(error) => match wait {
+                Some(duration) if is_transient_lock(&error) => std::thread::sleep(duration),
+                _ => return Err(error.to_string()),
+            },
         }
     }
     unreachable!("the final transaction attempt always returns")
@@ -550,7 +554,9 @@ mod tests {
             Connection::open(path)
                 .unwrap()
                 .query_row("SELECT value FROM records WHERE id='one'", [], |row| row
-                    .get::<_, String>(0))
+                    .get::<_, String>(
+                    0
+                ))
                 .unwrap(),
             "after"
         );
@@ -564,7 +570,9 @@ mod tests {
         let mut deferred = open(&path).unwrap();
         let deferred_tx = deferred.transaction().unwrap();
         let _: String = deferred_tx
-            .query_row("SELECT value FROM records WHERE id='one'", [], |row| row.get(0))
+            .query_row("SELECT value FROM records WHERE id='one'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         open(&path)
             .unwrap()
@@ -579,7 +587,9 @@ mod tests {
         let mut immediate = open(&path).unwrap();
         let immediate_tx = immediate_transaction(&mut immediate).unwrap();
         let _: String = immediate_tx
-            .query_row("SELECT value FROM records WHERE id='one'", [], |row| row.get(0))
+            .query_row("SELECT value FROM records WHERE id='one'", [], |row| {
+                row.get(0)
+            })
             .unwrap();
         let competing = {
             let connection = open(&path).unwrap();
@@ -598,7 +608,9 @@ mod tests {
             open(&path)
                 .unwrap()
                 .query_row("SELECT value FROM records WHERE id='one'", [], |row| row
-                    .get::<_, String>(0))
+                    .get::<_, String>(
+                    0
+                ))
                 .unwrap(),
             "immediate"
         );

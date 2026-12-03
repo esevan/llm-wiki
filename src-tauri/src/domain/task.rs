@@ -28,7 +28,9 @@ pub fn ensure_content_mutable(state: &str) -> Result<(), String> {
 
 pub fn validate_state_transition(from: &str, to: &str) -> Result<String, String> {
     match (from, to) {
-        ("task", "in_progress") | ("in_progress", "completed") | ("in_progress", "on_hold") => Ok(to.into()),
+        ("task", "in_progress") | ("in_progress", "completed") | ("in_progress", "on_hold") => {
+            Ok(to.into())
+        }
         ("on_hold", "resume") => Ok("in_progress".into()),
         ("in_progress" | "on_hold", "backlog") => Ok("task".into()),
         ("completed", "reopen") => Ok("in_progress".into()),

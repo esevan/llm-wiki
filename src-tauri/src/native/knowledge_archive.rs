@@ -1,7 +1,9 @@
 //! Review exact archive bytes, journal every filesystem step, and advance pointers
 //! only after the same bytes have a structural search receipt.
 use crate::domain::knowledge_archive::{Artifact, Organization};
-use crate::domain::retrieval::{parse_document_at_revision, MAX_CONTEXT_TOKENS, MAX_PASSAGES};
+use crate::domain::retrieval::{
+    document_id_for, parse_document_at_revision, sha256, MAX_CONTEXT_TOKENS, MAX_PASSAGES,
+};
 use crate::native::{
     database, knowledge_distillation, retrieval_index, semantic::SemanticEngine, task_assistance,
     vault,
@@ -41,9 +43,20 @@ fn db_err(e: rusqlite::Error) -> String {
     e.to_string()
 }
 fn bytes_at(root: &Path, relative: &str) -> Result<Option<Vec<u8>>> {
+    const REPORT_CONFLICT: &str = "archive_target_conflict: report files are managed separately";
+    if crate::domain::report::private_report(relative, "") {
+        return Err(REPORT_CONFLICT.into());
+    }
     let path = safe_path(root, relative)?;
     match fs::read(path) {
-        Ok(bytes) => Ok(Some(bytes)),
+        Ok(bytes) => {
+            if std::str::from_utf8(&bytes)
+                .is_ok_and(|body| crate::domain::report::private_report(relative, body))
+            {
+                return Err(REPORT_CONFLICT.into());
+            }
+            Ok(Some(bytes))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
     }
@@ -122,21 +135,25 @@ fn inventory(root: &Path) -> Result<Vec<Value>> {
             .map_err(|e| e.to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        if path.split('/').any(|p| p == "Translations") {
+        if path.split('/').any(|p| p == "Translations")
+            || crate::domain::report::private_report(&path, "")
+        {
             continue;
         }
         safe_path(root, &path)?;
+        let body = fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
+        if crate::domain::report::private_report(&path, &body) {
+            continue;
+        }
         if !paths.insert(path.to_lowercase()) {
             return Err("archive_path_invalid: case collision".into());
         }
-        let body = fs::read_to_string(entry.path()).map_err(|e| e.to_string())?;
-        let parsed = parse_document_at_revision(&path, &body, hash(body.as_bytes()));
-        let document_id = parsed.document_id;
+        let document_id = document_id_for(&path, &body);
         if !document_ids.insert(document_id.clone()) {
             return Err("archive_target_conflict: duplicate document identity".into());
         }
         let metadata = frontmatter(&body);
-        result.push(json!({"path":path,"documentId":document_id,"revision":hash(body.as_bytes()),"title":vault::document_title(Path::new(&path),&body),"tags":metadata["tags"],"aliases":metadata["aliases"],"moc":metadata["moc"],"isMoc":metadata["moc"]==true || metadata["moc"].as_str().is_some_and(|s|!s.trim().is_empty()) || metadata["title"]=="Map of content","excerpt":body.chars().take(600).collect::<String>()}));
+        result.push(json!({"path":path,"documentId":document_id,"revision":sha256(body.as_bytes()),"title":vault::document_title(Path::new(&path),&body),"tags":metadata["tags"],"aliases":metadata["aliases"],"moc":metadata["moc"],"isMoc":metadata["moc"]==true || metadata["moc"].as_str().is_some_and(|s|!s.trim().is_empty()) || metadata["title"]=="Map of content","excerpt":body.chars().take(600).collect::<String>()}));
     }
     result.sort_by_key(|v| v["path"].as_str().unwrap_or("").to_owned());
     Ok(result)
@@ -163,13 +180,23 @@ fn snapshot(tx: &Transaction<'_>, input: &Value) -> Result<Value> {
         .and_then(|vs| vs.iter().find(|v| v["revision"] == revision))
         .ok_or("knowledge_revision_not_found")?;
     if input["simplePublication"] != true && version["qualityState"] != "valid" {
-        return Err("knowledge_unverified: review and resolve draft validation issues before publication".into());
+        return Err(
+            "knowledge_unverified: review and resolve draft validation issues before publication"
+                .into(),
+        );
     }
-    let expected_head = if input["simplePublication"] == true { input["expectedCurrentPrivateRevision"].as_i64().unwrap_or(revision) } else { revision };
+    let expected_head = if input["simplePublication"] == true {
+        input["expectedCurrentPrivateRevision"]
+            .as_i64()
+            .unwrap_or(revision)
+    } else {
+        revision
+    };
     if projection["pointers"]["currentPrivateRevision"] != expected_head
         || version["contentHash"] != input["expectedKnowledgeContentHash"]
-        || (input["simplePublication"] != true && (version["generationSnapshotHash"] != input["expectedGenerationSnapshotHash"]
-        || version["freshness"] != "current"))
+        || (input["simplePublication"] != true
+            && (version["generationSnapshotHash"] != input["expectedGenerationSnapshotHash"]
+                || version["freshness"] != "current"))
     {
         return Err("generation_snapshot_conflict".into());
     }
@@ -246,79 +273,274 @@ fn bounded_overlap_context(mut search: Value) -> Value {
     search
 }
 fn guard_published_file(root: &Path, evidence: &Value) -> Result<()> {
-    if let (Some(path),Some(expected)) = (evidence["pointers"]["publicationPath"].as_str(),evidence["pointers"]["publicationContentHash"].as_str()) {
-        if bytes_at(root,path)?.map(|bytes|hash(&bytes)).as_deref() != Some(expected) {
+    if let (Some(path), Some(expected)) = (
+        evidence["pointers"]["publicationPath"].as_str(),
+        evidence["pointers"]["publicationContentHash"].as_str(),
+    ) {
+        if bytes_at(root, path)?.map(|bytes| hash(&bytes)).as_deref() != Some(expected) {
             return Err("archive_target_conflict: published Knowledge changed outside the reviewed publication; preserve and reconcile external edits before republishing".into());
         }
     }
     Ok(())
 }
 
-
 fn readable_component(value: &str, fallback: &str) -> String {
-    let text=value.chars().map(|c|if c.is_control() || "<>:\"/\\|?*[]#".contains(c){' '}else{c}).collect::<String>();
-    let mut name=text.split_whitespace().collect::<Vec<_>>().join(" ").trim_matches(['.',' ']).chars().scan(0,|bytes,c|{*bytes+=c.len_utf8();(*bytes<=180).then_some(c)}).take(60).collect::<String>().trim_matches(['.',' ']).to_owned();
-    if name.is_empty(){name=fallback.into();}
-    let stem=name.split('.').next().unwrap_or("").to_ascii_uppercase();
-    if ["CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"].contains(&stem.as_str()){name=format!("Note {name}");}
+    let text = value
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*[]#".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>();
+    let mut name = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(['.', ' '])
+        .chars()
+        .scan(0, |bytes, c| {
+            *bytes += c.len_utf8();
+            (*bytes <= 180).then_some(c)
+        })
+        .take(60)
+        .collect::<String>()
+        .trim_matches(['.', ' '])
+        .to_owned();
+    if name.is_empty() {
+        name = fallback.into();
+    }
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ]
+    .contains(&stem.as_str())
+    {
+        name = format!("Note {name}");
+    }
     name
 }
 fn machine_title(value: &str) -> bool {
-    let value=value.trim().trim_start_matches("sha256:");
-    value.len()>=24 && value.chars().all(|c|c.is_ascii_hexdigit()||c=='-')
+    let value = value.trim().trim_start_matches("sha256:");
+    value.len() >= 24 && value.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 fn publication_title(evidence: &Value) -> String {
-    let version=&evidence["version"];let title=version["title"].as_str().unwrap_or("").trim();
-    if !title.is_empty()&&!machine_title(title){return title.into();}
-    if let Some(title)=version["bodyMarkdown"].as_str().unwrap_or("").lines().find_map(|s|s.strip_prefix("# ").map(str::trim)).filter(|s|!s.is_empty()&&!machine_title(s)){return title.into();}
-    evidence["sources"]["task"]["title"].as_str().filter(|s|!s.trim().is_empty()&&!machine_title(s)).unwrap_or("Knowledge").into()
+    let version = &evidence["version"];
+    let title = version["title"].as_str().unwrap_or("").trim();
+    if !title.is_empty() && !machine_title(title) {
+        return title.into();
+    }
+    if let Some(title) = version["bodyMarkdown"]
+        .as_str()
+        .unwrap_or("")
+        .lines()
+        .find_map(|s| s.strip_prefix("# ").map(str::trim))
+        .filter(|s| !s.is_empty() && !machine_title(s))
+    {
+        return title.into();
+    }
+    evidence["sources"]["task"]["title"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && !machine_title(s))
+        .unwrap_or("Knowledge")
+        .into()
 }
 fn topic_matches(text: &str, label: &str) -> bool {
-    let term=label.trim().trim_start_matches('#').to_lowercase();if term.is_empty(){return false;}
-    if !term.is_ascii(){return text.contains(&term);}
-    text.match_indices(&term).any(|(i,_)|!text[..i].chars().next_back().is_some_and(char::is_alphanumeric)&&!text[i+term.len()..].chars().next().is_some_and(char::is_alphanumeric))
+    let term = label.trim().trim_start_matches('#').to_lowercase();
+    if term.is_empty() {
+        return false;
+    }
+    if !term.is_ascii() {
+        return text.contains(&term);
+    }
+    text.match_indices(&term).any(|(i, _)| {
+        !text[..i]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+            && !text[i + term.len()..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric)
+    })
 }
 fn topic_labels(note: &Value) -> Vec<String> {
-    note["tags"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
+    note["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }
-fn free_note_path(root:&Path,taxonomy:&[Value],directory:&str,title:&str,salt:&str)->Result<String>{
-    let base=readable_component(title,"Knowledge");
+fn free_note_path(
+    root: &Path,
+    taxonomy: &[Value],
+    directory: &str,
+    title: &str,
+    salt: &str,
+) -> Result<String> {
+    let base = readable_component(title, "Knowledge");
     for n in 0..100 {
-        let leaf=if n==0{base.clone()}else if n==1{format!("{base} -- {}",&hash(salt.as_bytes())[..8])}else{format!("{base} -- {}-{n}",&hash(salt.as_bytes())[..8])};
-        let path=format!("{directory}/{leaf}.md");
-        if !taxonomy.iter().any(|v|v["path"].as_str().is_some_and(|p|p.to_lowercase()==path.to_lowercase()))&&bytes_at(root,&path)?.is_none(){return Ok(path);}
+        let leaf = if n == 0 {
+            base.clone()
+        } else if n == 1 {
+            format!("{base} -- {}", &hash(salt.as_bytes())[..8])
+        } else {
+            format!("{base} -- {}-{n}", &hash(salt.as_bytes())[..8])
+        };
+        let path = format!("{directory}/{leaf}.md");
+        if !taxonomy.iter().any(|v| {
+            v["path"]
+                .as_str()
+                .is_some_and(|p| p.to_lowercase() == path.to_lowercase())
+        }) && bytes_at(root, &path)?.is_none()
+        {
+            return Ok(path);
+        }
     }
     Err("archive_target_conflict: no unused readable filename".into())
 }
-fn simple_organization(root:&Path,input:&Value,evidence:&Value,taxonomy:&[Value])->Result<Value>{
-    let title=publication_title(evidence);
-    let text=format!("{} {} {}",title,evidence["version"]["bodyMarkdown"].as_str().unwrap_or(""),evidence["version"]["applicability"]).to_lowercase();
-    let mut topics=BTreeSet::new();
-    for note in taxonomy{for tag in topic_labels(note){if topic_matches(&text,&tag){topics.insert(tag);}}}
-    if topics.is_empty(){
-        for(label,terms)in [
-            ("Engineering",vec!["code","rust","typescript","api","software","개발","코드","구현"]),
-            ("Operations",vec!["deploy","deployment","incident","monitoring","배포","운영","장애"]),
-            ("Research",vec!["research","experiment","comparison","조사","연구","실험","비교"]),
-            ("Product",vec!["product","design","ux","제품","디자인","기획"]),
-            ("Learning",vec!["learning","tutorial","학습","공부"]),
-        ]{if terms.iter().any(|term|topic_matches(&text,term)){topics.insert(label.to_owned());}}
+fn simple_organization(
+    root: &Path,
+    input: &Value,
+    evidence: &Value,
+    taxonomy: &[Value],
+) -> Result<Value> {
+    let title = publication_title(evidence);
+    let text = format!(
+        "{} {} {}",
+        title,
+        evidence["version"]["bodyMarkdown"].as_str().unwrap_or(""),
+        evidence["version"]["applicability"]
+    )
+    .to_lowercase();
+    let mut topics = BTreeSet::new();
+    for note in taxonomy {
+        for tag in topic_labels(note) {
+            if topic_matches(&text, &tag) {
+                topics.insert(tag);
+            }
+        }
     }
-    if topics.is_empty(){topics.insert("General".into());}
-    let topics=topics.into_iter().take(4).collect::<Vec<_>>();let primary=&topics[0];
-    let existing=evidence["pointers"]["publicationDocumentId"].as_str().and_then(|id|taxonomy.iter().find(|v|v["documentId"]==id));
-    let directory=taxonomy.iter().filter(|v|v["isMoc"]!=true&&topic_labels(v).iter().any(|t|t.eq_ignore_ascii_case(primary)))
-        .filter_map(|v|Path::new(v["path"].as_str()?).parent()).filter(|p|!p.as_os_str().is_empty()&&p.components().count()<=2&&!p.starts_with("idea")&&!p.starts_with("MOC"))
-        .map(|p|p.to_string_lossy().into_owned()).next().unwrap_or_else(||format!("Knowledge/{}",readable_component(primary,"General")));
-    let(outcome,path)=match existing{Some(note)=>("update",required(note,"path")?.to_owned()),None=>("new",free_note_path(root,taxonomy,&directory,&title,input["taskId"].as_str().unwrap_or("knowledge"))?)};
-    let mut mocs=Vec::new();
-    let mut allocated=taxonomy.to_vec();
-    for topic in &topics{
-        let existing=taxonomy.iter().find(|v|v["isMoc"]==true&&(topic_labels(v).iter().any(|t|t.eq_ignore_ascii_case(topic))||v["title"].as_str().is_some_and(|s|s.eq_ignore_ascii_case(topic)||s.eq_ignore_ascii_case(&format!("{topic} — Map of content")))||(topic=="General"&&v["title"]=="Map of content")));
-        let path=match existing{Some(note)=>required(note,"path")?.to_owned(),None=>free_note_path(root,&allocated,"MOC",topic,&format!("moc:{topic}"))?};
-        if !mocs.contains(&path){allocated.push(json!({"path":path}));mocs.push(path);}
+    if topics.is_empty() {
+        for (label, terms) in [
+            (
+                "Engineering",
+                vec![
+                    "code",
+                    "rust",
+                    "typescript",
+                    "api",
+                    "software",
+                    "개발",
+                    "코드",
+                    "구현",
+                ],
+            ),
+            (
+                "Operations",
+                vec![
+                    "deploy",
+                    "deployment",
+                    "incident",
+                    "monitoring",
+                    "배포",
+                    "운영",
+                    "장애",
+                ],
+            ),
+            (
+                "Research",
+                vec![
+                    "research",
+                    "experiment",
+                    "comparison",
+                    "조사",
+                    "연구",
+                    "실험",
+                    "비교",
+                ],
+            ),
+            (
+                "Product",
+                vec!["product", "design", "ux", "제품", "디자인", "기획"],
+            ),
+            ("Learning", vec!["learning", "tutorial", "학습", "공부"]),
+        ] {
+            if terms.iter().any(|term| topic_matches(&text, term)) {
+                topics.insert(label.to_owned());
+            }
+        }
     }
-    Ok(json!({"outcome":outcome,"path":path,"targetPath":if outcome=="update"{Some(path.clone())}else{None},"rationale":"Use existing topics and managed maps without a model call","tags":topics,"aliases":[],"mocPaths":mocs,"newCategoryRationale":"Shallow topic placement; existing published paths remain stable"}))
+    if topics.is_empty() {
+        topics.insert("General".into());
+    }
+    let topics = topics.into_iter().take(4).collect::<Vec<_>>();
+    let primary = &topics[0];
+    let existing = evidence["pointers"]["publicationDocumentId"]
+        .as_str()
+        .and_then(|id| taxonomy.iter().find(|v| v["documentId"] == id));
+    let directory = taxonomy
+        .iter()
+        .filter(|v| {
+            v["isMoc"] != true
+                && topic_labels(v)
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case(primary))
+        })
+        .filter_map(|v| Path::new(v["path"].as_str()?).parent())
+        .filter(|p| {
+            !p.as_os_str().is_empty()
+                && p.components().count() <= 2
+                && !p.starts_with("idea")
+                && !p.starts_with("MOC")
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+        .next()
+        .unwrap_or_else(|| format!("Knowledge/{}", readable_component(primary, "General")));
+    let (outcome, path) = match existing {
+        Some(note) => ("update", required(note, "path")?.to_owned()),
+        None => (
+            "new",
+            free_note_path(
+                root,
+                taxonomy,
+                &directory,
+                &title,
+                input["taskId"].as_str().unwrap_or("knowledge"),
+            )?,
+        ),
+    };
+    let mut mocs = Vec::new();
+    let mut allocated = taxonomy.to_vec();
+    for topic in &topics {
+        let existing = taxonomy.iter().find(|v| {
+            v["isMoc"] == true
+                && (topic_labels(v)
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case(topic))
+                    || v["title"].as_str().is_some_and(|s| {
+                        s.eq_ignore_ascii_case(topic)
+                            || s.eq_ignore_ascii_case(&format!("{topic} — Map of content"))
+                    })
+                    || (topic == "General" && v["title"] == "Map of content"))
+        });
+        let path = match existing {
+            Some(note) => required(note, "path")?.to_owned(),
+            None => free_note_path(root, &allocated, "MOC", topic, &format!("moc:{topic}"))?,
+        };
+        if !mocs.contains(&path) {
+            allocated.push(json!({"path":path}));
+            mocs.push(path);
+        }
+    }
+    Ok(
+        json!({"outcome":outcome,"path":path,"targetPath":if outcome=="update"{Some(path.clone())}else{None},"rationale":"Use existing topics and managed maps without a model call","tags":topics,"aliases":[],"mocPaths":mocs,"newCategoryRationale":"Shallow topic placement; existing published paths remain stable"}),
+    )
 }
 
 pub async fn prepare(
@@ -342,9 +564,9 @@ pub async fn prepare(
     let taxonomy = inventory(root)?;
     if input["simplePublication"] == true {
         required(&evidence["version"], "bodyMarkdown")?;
-        evidence["version"]["title"]=json!(publication_title(&evidence));
-        let plan=simple_organization(root,input,&evidence,&taxonomy)?;
-        return prepare_from_plan(db,root,input,&evidence,&taxonomy,plan);
+        evidence["version"]["title"] = json!(publication_title(&evidence));
+        let plan = simple_organization(root, input, &evidence, &taxonomy)?;
+        return prepare_from_plan(db, root, input, &evidence, &taxonomy, plan);
     }
     let taxonomy_prompt = taxonomy
         .iter()
@@ -480,7 +702,7 @@ fn prepare_from_plan(
     taxonomy: &[Value],
     plan: Value,
 ) -> Result<Value> {
-    guard_published_file(root,evidence)?;
+    guard_published_file(root, evidence)?;
     let plan: Organization =
         serde_json::from_value(plan).map_err(|e| format!("invalid_archive_plan: {e}"))?;
     if !plan.validate() {
@@ -541,13 +763,21 @@ fn prepare_from_plan(
             for reference in references {
                 let mut source = evidence.clone();
                 source["sources"]["actualReferenceUsages"] = json!([reference]);
-                match reference_links(&c, &source, taxonomy) { Ok(items) => links.extend(items), Err(issue) => link_warnings.push(issue) }
+                match reference_links(&c, &source, taxonomy) {
+                    Ok(items) => links.extend(items),
+                    Err(issue) => link_warnings.push(issue),
+                }
             }
         } else {
-            match reference_links(&c, evidence, taxonomy) { Ok(items) => links.extend(items), Err(issue) => link_warnings.push(issue) }
+            match reference_links(&c, evidence, taxonomy) {
+                Ok(items) => links.extend(items),
+                Err(issue) => link_warnings.push(issue),
+            }
         }
         links
-    } else { reference_links(&c, evidence, taxonomy)? };
+    } else {
+        reference_links(&c, evidence, taxonomy)?
+    };
     let mut artifacts = Vec::new();
     let mut moc_patches = Vec::new();
     if plan.outcome != "conflict" {
@@ -583,10 +813,21 @@ fn prepare_from_plan(
                 }
                 metadata[key] = json!(values);
             }
-            let mut retained_wiki = retained["llm_wiki"].as_object().cloned().unwrap_or_default();
+            let mut retained_wiki = retained["llm_wiki"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
             if plan.outcome == "merge" {
-                let mut combined = metadata["llm_wiki"]["decisions"].as_array().cloned().unwrap_or_default();
-                for old in retained_wiki.get("decisions").and_then(Value::as_array).into_iter().flatten() {
+                let mut combined = metadata["llm_wiki"]["decisions"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                for old in retained_wiki
+                    .get("decisions")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     if !combined.iter().any(|new| new["topic"] == old["topic"]) {
                         combined.push(old.clone());
                     }
@@ -615,10 +856,19 @@ fn prepare_from_plan(
             body = format!("{}\n\n## Reviewed addition\n\n{body}", old_body.trim());
         }
         body.push_str(&links_markdown(&links));
-        if input["simplePublication"]==true&&!plan.moc_paths.is_empty(){
-            metadata["llm_wiki"]["moc_paths"]=json!(plan.moc_paths);
+        if input["simplePublication"] == true && !plan.moc_paths.is_empty() {
+            metadata["llm_wiki"]["moc_paths"] = json!(plan.moc_paths);
             body.push_str("\n\n## Related maps\n");
-            for path in &plan.moc_paths{body.push_str(&format!("- [[{}|{}]]\n",path.trim_end_matches(".md"),Path::new(path).file_stem().unwrap_or_default().to_string_lossy()));}
+            for path in &plan.moc_paths {
+                body.push_str(&format!(
+                    "- [[{}|{}]]\n",
+                    path.trim_end_matches(".md"),
+                    Path::new(path)
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                ));
+            }
         }
         artifacts.push(artifact(
             root,
@@ -649,7 +899,11 @@ fn prepare_from_plan(
                     .collect::<Vec<_>>()
                     .join("\n")
             );
-            let body = managed_patch(&body, &document_id, Some(&format!("[[{}]]", plan.path.trim_end_matches(".md"))))?;
+            let body = managed_patch(
+                &body,
+                &document_id,
+                Some(&format!("[[{}]]", plan.path.trim_end_matches(".md"))),
+            )?;
             let mut item = artifact(
                 root,
                 path,
@@ -738,13 +992,22 @@ fn prepare_from_plan(
                 Some(text) => text,
                 None => markdown(
                     &json!({"title":format!("{} — Map of content",Path::new(path).file_stem().unwrap_or_default().to_string_lossy()),"moc":true,"tags":[Path::new(path).file_stem().unwrap_or_default().to_string_lossy()],"llm_wiki":{"schema":1,"document_id":id,"information_type":"knowledge","status":"current"}}),
-                    &format!("# {} — Map of content",Path::new(path).file_stem().unwrap_or_default().to_string_lossy()),
+                    &format!(
+                        "# {} — Map of content",
+                        Path::new(path)
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                    ),
                 )?,
             };
             let entry = format!(
                 "- [[{}|{}]]",
                 plan.path.trim_end_matches(".md"),
-                evidence["version"]["title"].as_str().unwrap_or("Knowledge").replace(['[',']','|','\n','\r']," ")
+                evidence["version"]["title"]
+                    .as_str()
+                    .unwrap_or("Knowledge")
+                    .replace(['[', ']', '|', '\n', '\r'], " ")
             );
             let after = managed_patch(&base, &document_id, Some(&entry))?;
             moc_patches.push(json!({"path":path,"before":old,"after":after}));
@@ -786,35 +1049,52 @@ fn load_proposal(c: &Connection, id: &str) -> Result<Value> {
     parse(&text)
 }
 pub fn review_state(db: &Path, task_id: &str) -> Result<Value> {
-    let c=database::open(db)?;
-    let mut proposals=Vec::new();
+    let c = database::open(db)?;
+    let mut proposals = Vec::new();
     let mut statement=c.prepare("SELECT json_set(payload_json,'$.state',state) FROM knowledge_archive_proposals WHERE task_id=? OR json_extract(payload_json,'$.target.documentId') IN (SELECT publication_document_id FROM knowledge_pointers WHERE task_id=?) ORDER BY rowid DESC LIMIT 50").map_err(db_err)?;
-    for row in statement.query_map(params![task_id,task_id],|r|r.get::<_,String>(0)).map_err(db_err)? { proposals.push(parse(&row.map_err(db_err)?)?); }
-    let mut operations=Vec::new();
+    for row in statement
+        .query_map(params![task_id, task_id], |r| r.get::<_, String>(0))
+        .map_err(db_err)?
+    {
+        proposals.push(parse(&row.map_err(db_err)?)?);
+    }
+    let mut operations = Vec::new();
     for proposal in &proposals {
         let mut query=c.prepare("SELECT operation_id FROM knowledge_archive_operations WHERE proposal_id=? ORDER BY rowid DESC").map_err(db_err)?;
-        for row in query.query_map([required(proposal,"proposalId")?],|r|r.get::<_,String>(0)).map_err(db_err)? {
-            operations.push(status(db,&json!({"operationId":row.map_err(db_err)?}))?);
+        for row in query
+            .query_map([required(proposal, "proposalId")?], |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(db_err)?
+        {
+            operations.push(status(db, &json!({"operationId":row.map_err(db_err)?}))?);
         }
     }
     Ok(json!({"proposals":proposals,"operations":operations}))
 }
 
 pub fn index_queue_failed(db: &Path, operation_id: &str) -> Result<()> {
-    set_state(&database::open(db)?,operation_id,"index_failed","publication_index_failed: index job could not be queued")
+    set_state(
+        &database::open(db)?,
+        operation_id,
+        "index_failed",
+        "publication_index_failed: index job could not be queued",
+    )
 }
 
 pub fn retry_index(db: &Path, input: &Value) -> Result<Value> {
-    let current=status(db,input)?;
+    let current = status(db, input)?;
     match current["state"].as_str() {
         Some("complete" | "compensated") => return Ok(current),
-        Some("repair_required") => return Err("archive_repair_required: review recovery choices before retry".into()),
-        Some("approved" | "index_failed" | "index_pending") => {},
+        Some("repair_required") => {
+            return Err("archive_repair_required: review recovery choices before retry".into())
+        }
+        Some("approved" | "index_failed" | "index_pending") => {}
         _ => return Err("archive_operation_state_invalid".into()),
     }
-    let c=database::open(db)?;
-    set_state(&c,required(input,"operationId")?,"index_pending","")?;
-    status(db,input)
+    let c = database::open(db)?;
+    set_state(&c, required(input, "operationId")?, "index_pending", "")?;
+    status(db, input)
 }
 
 pub fn status(db: &Path, input: &Value) -> Result<Value> {
@@ -846,7 +1126,8 @@ fn guard_proposal(tx: &Transaction<'_>, taxonomy: &[Value], proposal: &Value) ->
         snapshot(tx, &proposal["input"])?;
     } else {
         let id = required(&proposal["input"], "documentId")?;
-        let revision: String = taxonomy.iter()
+        let revision: String = taxonomy
+            .iter()
             .find(|v| v["documentId"] == id)
             .and_then(|v| v["revision"].as_str().map(str::to_owned))
             .ok_or("archive_document_not_found")?;
@@ -854,8 +1135,7 @@ fn guard_proposal(tx: &Transaction<'_>, taxonomy: &[Value], proposal: &Value) ->
             return Err("archive_proposal_stale".into());
         }
     }
-    if proposal["taxonomySnapshotHash"]
-        != hash(serde_json::to_string(taxonomy).unwrap().as_bytes())
+    if proposal["taxonomySnapshotHash"] != hash(serde_json::to_string(taxonomy).unwrap().as_bytes())
     {
         return Err("archive_taxonomy_conflict".into());
     }
@@ -1080,11 +1360,13 @@ pub fn finish_index(db: &Path, root: &Path, semantic: &SemanticEngine, id: &str)
                 (Some(body), Some(units)) => {
                     retrieval_index::persist_document(
                         &tx,
-                        &a.path,
-                        frontmatter(body)["title"].as_str().unwrap_or(&a.path),
-                        body,
-                        a.sha256.as_deref().unwrap(),
-                        0,
+                        retrieval_index::IndexedDocument {
+                            path: &a.path,
+                            title: frontmatter(body)["title"].as_str().unwrap_or(&a.path),
+                            body,
+                            source_hash: a.sha256.as_deref().unwrap(),
+                            modified_at: 0,
+                        },
                         units,
                         semantic,
                         false,
@@ -1132,7 +1414,9 @@ pub fn finish_index(db: &Path, root: &Path, semantic: &SemanticEngine, id: &str)
                 .ok_or("archive_target_conflict")?;
             tx.execute("UPDATE task_publication_choices SET wont_publish=0,choice_revision=choice_revision+1,updated_at=CURRENT_TIMESTAMP WHERE task_id=? AND wont_publish=1", [required(&proposal,"taskId")?]).map_err(db_err)?;
             let changed = tx.execute("UPDATE knowledge_pointers SET published_revision=?,publication_document_id=?,publication_path=?,publication_content_hash=?,updated_at=CURRENT_TIMESTAMP WHERE task_id=? AND current_private_revision=?",params![integer(&proposal,"knowledgeRevision")?,doc,a.path,a.sha256,required(&proposal,"taskId")?,if proposal["input"]["simplePublication"]==true { proposal["input"]["expectedCurrentPrivateRevision"].as_i64().unwrap_or(integer(&proposal,"knowledgeRevision")?) } else { integer(&proposal,"knowledgeRevision")? }]).map_err(db_err)?;
-            if changed != 1 { return Err("generation_snapshot_conflict: publication pointer changed".into()); }
+            if changed != 1 {
+                return Err("generation_snapshot_conflict: publication pointer changed".into());
+            }
             for link in proposal["referenceLinks"].as_array().into_iter().flatten() {
                 tx.execute("INSERT OR IGNORE INTO knowledge_archive_links(operation_id,source_document_id,target_document_id,target_revision,section,role,rationale) VALUES(?,?,?,?,?,?,?)",params![id,doc,required(link,"documentId")?,required(link,"documentVersion")?,link["section"].as_str().unwrap_or(""),required(link,"role")?,required(link,"rationale")?]).map_err(db_err)?;
             }
@@ -1605,179 +1889,537 @@ mod tests {
         (temp, db, root, input, evidence)
     }
 
-
-    fn topic_revision(db:&Path,evidence:&Value,title:&str,body:&str)->Value {
+    fn topic_revision(db: &Path, evidence: &Value, title: &str, body: &str) -> Value {
         let result:knowledge_distillation::GenerationResult=serde_json::from_value(json!({"article":{"type":"guide","title":title,"bodyMarkdown":body,"finalOutcomes":[],"applicability":{"summary":title,"representativeQuestions":[],"helpsWith":[],"conditions":[],"exclusions":[],"sourceRefs":[]},"claimBindings":[],"assumptionBindings":[]},"ideas":[],"qualityFindings":[]})).unwrap();
-        let prepared=knowledge_distillation::prepared(evidence["sources"].clone(),result,"enhanced","").unwrap();
-        let mut c=database::open(db).unwrap();let tx=c.transaction().unwrap();let saved=knowledge_distillation::append_generated_tx(&tx,&prepared).unwrap();tx.commit().unwrap();
+        let prepared =
+            knowledge_distillation::prepared(evidence["sources"].clone(), result, "enhanced", "")
+                .unwrap();
+        let mut c = database::open(db).unwrap();
+        let tx = c.transaction().unwrap();
+        let saved = knowledge_distillation::append_generated_tx(&tx, &prepared).unwrap();
+        tx.commit().unwrap();
         json!({"operationId":format!("topic-{}",saved["draftRevision"]),"taskId":"task","knowledgeRevision":saved["draftRevision"],"expectedKnowledgeContentHash":saved["contentHash"],"expectedGenerationSnapshotHash":saved["sourceHash"],"simplePublication":true,"selectedIdeaRevisionIds":[]})
     }
     #[tokio::test]
     async fn readable_topics_keep_one_identity_multiple_maps_and_exact_search_titles() {
-        let (_temp,db,root,_input,evidence)=knowledge_fixture();
-        let input=topic_revision(&db,&evidence,"Rust deployment checklist","A personal Rust API deployment record without an H1 or citations.");
-        let proposal=prepare(&db,Path::new("no-model"),&root,&SemanticEngine::new(None),&input).await.unwrap();
-        assert_eq!(proposal["target"]["path"],"Knowledge/Engineering/Rust deployment checklist.md");assert_eq!(proposal["mocPatches"].as_array().unwrap().len(),2);
-        let document=required(&proposal["target"],"documentId").unwrap().to_owned();
-        super::publish(&db,&root,&publish_input(&proposal)).unwrap();finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap();
-        let bytes=fs::read_to_string(root.join("Knowledge/Engineering/Rust deployment checklist.md")).unwrap();assert!(bytes.contains("title: Rust deployment checklist"));assert!(bytes.contains("[[MOC/Operations|Operations]]"));
-        for topic in ["Engineering","Operations"]{let moc=fs::read_to_string(root.join(format!("MOC/{topic}.md"))).unwrap();assert_eq!(moc.matches(&format!("<!-- llm-wiki:{document}:start -->")).count(),1);assert!(moc.contains("Rust deployment checklist"));}
-        vault::index(&db,&root,&SemanticEngine::new(None),false,false).unwrap();
-        let search=vault::search(&db,&SemanticEngine::new(None),"Rust",10,0,false).unwrap();let article=search["results"].as_array().unwrap().iter().find(|v|v["documentId"]==document).unwrap();assert_eq!(article["title"],"Rust deployment checklist");
-        let input=topic_revision(&db,&evidence,"Rust deployment checklist revised","My revised Rust API deployment record.");
-        let next=prepare(&db,Path::new("no-model"),&root,&SemanticEngine::new(None),&input).await.unwrap();assert_eq!(next["outcome"],"update");assert_eq!(next["target"],proposal["target"]);
-        let mut publish=publish_input(&next);publish["operationId"]=json!("publish-two");super::publish(&db,&root,&publish).unwrap();finish_index(&db,&root,&SemanticEngine::new(None),"publish-two").unwrap();
-        for topic in ["Engineering","Operations"]{let moc=fs::read_to_string(root.join(format!("MOC/{topic}.md"))).unwrap();assert_eq!(moc.matches(&format!("<!-- llm-wiki:{document}:start -->")).count(),1);assert!(moc.contains("|Rust deployment checklist revised]]"));assert!(!moc.contains("|Rust deployment checklist]]"));}
-        let c=database::open(&db).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM knowledge_archive_revisions WHERE document_id=?",[document],|r|r.get::<_,i64>(0)).unwrap(),2);assert_eq!(super::publish(&db,&root,&publish).unwrap()["state"],"complete");
+        let (_temp, db, root, _input, evidence) = knowledge_fixture();
+        let input = topic_revision(
+            &db,
+            &evidence,
+            "Rust deployment checklist",
+            "A personal Rust API deployment record without an H1 or citations.",
+        );
+        let proposal = prepare(
+            &db,
+            Path::new("no-model"),
+            &root,
+            &SemanticEngine::new(None),
+            &input,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            proposal["target"]["path"],
+            "Knowledge/Engineering/Rust deployment checklist.md"
+        );
+        assert_eq!(proposal["mocPatches"].as_array().unwrap().len(), 2);
+        let document = required(&proposal["target"], "documentId")
+            .unwrap()
+            .to_owned();
+        super::publish(&db, &root, &publish_input(&proposal)).unwrap();
+        finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap();
+        let bytes =
+            fs::read_to_string(root.join("Knowledge/Engineering/Rust deployment checklist.md"))
+                .unwrap();
+        assert!(bytes.contains("title: Rust deployment checklist"));
+        assert!(bytes.contains("[[MOC/Operations|Operations]]"));
+        for topic in ["Engineering", "Operations"] {
+            let moc = fs::read_to_string(root.join(format!("MOC/{topic}.md"))).unwrap();
+            assert_eq!(
+                moc.matches(&format!("<!-- llm-wiki:{document}:start -->"))
+                    .count(),
+                1
+            );
+            assert!(moc.contains("Rust deployment checklist"));
+        }
+        vault::index(&db, &root, &SemanticEngine::new(None), false, false).unwrap();
+        let search = vault::search(&db, &SemanticEngine::new(None), "Rust", 10, 0, false).unwrap();
+        let article = search["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["documentId"] == document)
+            .unwrap();
+        assert_eq!(article["title"], "Rust deployment checklist");
+        let input = topic_revision(
+            &db,
+            &evidence,
+            "Rust deployment checklist revised",
+            "My revised Rust API deployment record.",
+        );
+        let next = prepare(
+            &db,
+            Path::new("no-model"),
+            &root,
+            &SemanticEngine::new(None),
+            &input,
+        )
+        .await
+        .unwrap();
+        assert_eq!(next["outcome"], "update");
+        assert_eq!(next["target"], proposal["target"]);
+        let mut publish = publish_input(&next);
+        publish["operationId"] = json!("publish-two");
+        super::publish(&db, &root, &publish).unwrap();
+        finish_index(&db, &root, &SemanticEngine::new(None), "publish-two").unwrap();
+        for topic in ["Engineering", "Operations"] {
+            let moc = fs::read_to_string(root.join(format!("MOC/{topic}.md"))).unwrap();
+            assert_eq!(
+                moc.matches(&format!("<!-- llm-wiki:{document}:start -->"))
+                    .count(),
+                1
+            );
+            assert!(moc.contains("|Rust deployment checklist revised]]"));
+            assert!(!moc.contains("|Rust deployment checklist]]"));
+        }
+        let c = database::open(&db).unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM knowledge_archive_revisions WHERE document_id=?",
+                [document],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            super::publish(&db, &root, &publish).unwrap()["state"],
+            "complete"
+        );
     }
     #[tokio::test]
     async fn topic_collision_reuses_declared_maps_and_preserves_unmanaged_content() {
-        let (_temp,db,root,_input,evidence)=knowledge_fixture();
-        fs::create_dir_all(root.join("Guides/API")).unwrap();fs::create_dir_all(root.join("MOC")).unwrap();fs::create_dir_all(root.join("Topics")).unwrap();
-        fs::write(root.join("Guides/API/Existing.md"),"---\ntags: [Engineering]\n---\n# Existing\n").unwrap();fs::write(root.join("Guides/API/Rust deployment.md"),"Keep existing note").unwrap();
-        fs::write(root.join("MOC/Operations.md"),"Unrelated user document").unwrap();
-        let manual="---\ntitle: Engineering\nmoc: true\ntags: [Engineering]\n---\n# Engineering\n\nKeep this introduction.\n";fs::write(root.join("Topics/API index.md"),manual).unwrap();
-        let input=topic_revision(&db,&evidence,"Rust deployment","Personal Rust deployment notes.");let proposal=prepare(&db,Path::new("no-model"),&root,&SemanticEngine::new(None),&input).await.unwrap();
-        assert!(proposal["target"]["path"].as_str().unwrap().starts_with("Guides/API/Rust deployment -- "));assert!(proposal["mocPatches"].as_array().unwrap().iter().any(|v|v["path"]=="Topics/API index.md"));
-        super::publish(&db,&root,&publish_input(&proposal)).unwrap();finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap();
-        assert_eq!(fs::read_to_string(root.join("Guides/API/Rust deployment.md")).unwrap(),"Keep existing note");assert_eq!(fs::read_to_string(root.join("MOC/Operations.md")).unwrap(),"Unrelated user document");assert!(fs::read_to_string(root.join("Topics/API index.md")).unwrap().starts_with(manual));
+        let (_temp, db, root, _input, evidence) = knowledge_fixture();
+        fs::create_dir_all(root.join("Guides/API")).unwrap();
+        fs::create_dir_all(root.join("MOC")).unwrap();
+        fs::create_dir_all(root.join("Topics")).unwrap();
+        fs::write(
+            root.join("Guides/API/Existing.md"),
+            "---\ntags: [Engineering]\n---\n# Existing\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("Guides/API/Rust deployment.md"),
+            "Keep existing note",
+        )
+        .unwrap();
+        fs::write(root.join("MOC/Operations.md"), "Unrelated user document").unwrap();
+        let manual="---\ntitle: Engineering\nmoc: true\ntags: [Engineering]\n---\n# Engineering\n\nKeep this introduction.\n";
+        fs::write(root.join("Topics/API index.md"), manual).unwrap();
+        let input = topic_revision(
+            &db,
+            &evidence,
+            "Rust deployment",
+            "Personal Rust deployment notes.",
+        );
+        let proposal = prepare(
+            &db,
+            Path::new("no-model"),
+            &root,
+            &SemanticEngine::new(None),
+            &input,
+        )
+        .await
+        .unwrap();
+        assert!(proposal["target"]["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("Guides/API/Rust deployment -- "));
+        assert!(proposal["mocPatches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["path"] == "Topics/API index.md"));
+        super::publish(&db, &root, &publish_input(&proposal)).unwrap();
+        finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("Guides/API/Rust deployment.md")).unwrap(),
+            "Keep existing note"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("MOC/Operations.md")).unwrap(),
+            "Unrelated user document"
+        );
+        assert!(fs::read_to_string(root.join("Topics/API index.md"))
+            .unwrap()
+            .starts_with(manual));
     }
     #[tokio::test]
     async fn topic_maps_recover_after_each_durable_write_boundary() {
         for completed_steps in 0..=3 {
-            let (_temp,db,root,_input,evidence)=knowledge_fixture();
-            let input=topic_revision(&db,&evidence,"Rust deployment","My Rust API deployment record.");
-            let proposal=prepare(&db,Path::new("no-model"),&root,&SemanticEngine::new(None),&input).await.unwrap();
-            super::publish(&db,&root,&publish_input(&proposal)).unwrap();
-            let c=database::open(&db).unwrap();
+            let (_temp, db, root, _input, evidence) = knowledge_fixture();
+            let input = topic_revision(
+                &db,
+                &evidence,
+                "Rust deployment",
+                "My Rust API deployment record.",
+            );
+            let proposal = prepare(
+                &db,
+                Path::new("no-model"),
+                &root,
+                &SemanticEngine::new(None),
+                &input,
+            )
+            .await
+            .unwrap();
+            super::publish(&db, &root, &publish_input(&proposal)).unwrap();
+            let c = database::open(&db).unwrap();
             let steps=c.prepare("SELECT path,before_bytes FROM knowledge_archive_steps WHERE operation_id='publish-one' ORDER BY ordinal").unwrap().query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<Vec<u8>>>(1)?))).unwrap().collect::<std::result::Result<Vec<_>,_>>().unwrap();
-            assert_eq!(steps.len(),3);
-            for(path,before)in steps.iter().skip(completed_steps){
-                let target=root.join(path);
-                if let Some(bytes)=before{fs::write(target,bytes).unwrap();}else if target.exists(){fs::remove_file(target).unwrap();}
+            assert_eq!(steps.len(), 3);
+            for (path, before) in steps.iter().skip(completed_steps) {
+                let target = root.join(path);
+                if let Some(bytes) = before {
+                    fs::write(target, bytes).unwrap();
+                } else if target.exists() {
+                    fs::remove_file(target).unwrap();
+                }
             }
             c.execute("UPDATE knowledge_archive_operations SET state='approved' WHERE operation_id='publish-one'",[]).unwrap();
-            assert_eq!(recover_pending(&db,&root,&SemanticEngine::new(None)).unwrap(),1);
-            assert_eq!(status(&db,&json!({"operationId":"publish-one"})).unwrap()["state"],"complete");
-            for topic in ["Engineering","Operations"]{let moc=fs::read_to_string(root.join(format!("MOC/{topic}.md"))).unwrap();assert_eq!(moc.matches("<!-- llm-wiki:").count(),2);}
+            assert_eq!(
+                recover_pending(&db, &root, &SemanticEngine::new(None)).unwrap(),
+                1
+            );
+            assert_eq!(
+                status(&db, &json!({"operationId":"publish-one"})).unwrap()["state"],
+                "complete"
+            );
+            for topic in ["Engineering", "Operations"] {
+                let moc = fs::read_to_string(root.join(format!("MOC/{topic}.md"))).unwrap();
+                assert_eq!(moc.matches("<!-- llm-wiki:").count(), 2);
+            }
         }
     }
     #[test]
     fn topic_map_names_reserve_colliding_sanitized_paths() {
-        let (_temp,_db,root,_)=fixture();
-        let taxonomy=vec![json!({"path":"Existing.md","tags":["A/B","A:B"]})];
-        let evidence=json!({"version":{"title":"A/B and A:B","bodyMarkdown":"Personal note"}});
-        let plan=simple_organization(&root,&json!({"taskId":"task"}),&evidence,&taxonomy).unwrap();
-        let paths=plan["mocPaths"].as_array().unwrap();
-        assert_eq!(paths.len(),2);assert_ne!(paths[0],paths[1]);
+        let (_temp, _db, root, _) = fixture();
+        let taxonomy = vec![json!({"path":"Existing.md","tags":["A/B","A:B"]})];
+        let evidence = json!({"version":{"title":"A/B and A:B","bodyMarkdown":"Personal note"}});
+        let plan =
+            simple_organization(&root, &json!({"taskId":"task"}), &evidence, &taxonomy).unwrap();
+        let paths = plan["mocPaths"].as_array().unwrap();
+        assert_eq!(paths.len(), 2);
+        assert_ne!(paths[0], paths[1]);
     }
     #[test]
     fn readable_names_and_title_fallbacks_are_portable() {
-        assert_eq!(vault::document_title(Path::new("hash.md"),"---\r\ntitle: Human title\r\n---\r\nBody"),"Human title");
-        assert_eq!(vault::document_title(Path::new("fallback.md"),"# Heading\nBody"),"Heading");
-        assert_eq!(vault::document_title(Path::new("fallback.md"),"Body"),"fallback");
-        assert_eq!(readable_component("CON","Knowledge"),"Note CON");assert_eq!(readable_component("A:/bad[title]?","Knowledge"),"A bad title");assert_eq!(readable_component("...","Knowledge"),"Knowledge");assert!(readable_component(&"x".repeat(1000),"Knowledge").len()<=180);
-        let e=json!({"version":{"title":"a".repeat(64),"bodyMarkdown":"# Human heading\n\nText"},"sources":{"task":{"title":"Task title"}}});assert_eq!(publication_title(&e),"Human heading");
-        let e=json!({"version":{"title":"a".repeat(64),"bodyMarkdown":"No H1"},"sources":{"task":{"title":"Task title"}}});assert_eq!(publication_title(&e),"Task title");
+        assert_eq!(
+            vault::document_title(
+                Path::new("hash.md"),
+                "---\r\ntitle: Human title\r\n---\r\nBody"
+            ),
+            "Human title"
+        );
+        assert_eq!(
+            vault::document_title(Path::new("fallback.md"), "# Heading\nBody"),
+            "Heading"
+        );
+        assert_eq!(
+            vault::document_title(Path::new("fallback.md"), "Body"),
+            "fallback"
+        );
+        assert_eq!(readable_component("CON", "Knowledge"), "Note CON");
+        assert_eq!(
+            readable_component("A:/bad[title]?", "Knowledge"),
+            "A bad title"
+        );
+        assert_eq!(readable_component("...", "Knowledge"), "Knowledge");
+        assert!(readable_component(&"x".repeat(1000), "Knowledge").len() <= 180);
+        let e = json!({"version":{"title":"a".repeat(64),"bodyMarkdown":"# Human heading\n\nText"},"sources":{"task":{"title":"Task title"}}});
+        assert_eq!(publication_title(&e), "Human heading");
+        let e = json!({"version":{"title":"a".repeat(64),"bodyMarkdown":"No H1"},"sources":{"task":{"title":"Task title"}}});
+        assert_eq!(publication_title(&e), "Task title");
     }
 
     #[tokio::test]
     async fn simple_publication_native_dispatch_queues_index_and_exposes_search_provenance() {
-        let (_temp,db,root,mut input,_)=knowledge_fixture();input["simplePublication"]=json!(true);
-        let c=database::open(&db).unwrap();c.execute("UPDATE knowledge_draft_versions SET quality_state='blocked_unsupported',model_status='failed'",[]).unwrap();
-        let app=crate::NativeApplication::isolated(&root,&db).unwrap();
-        let prepared=app.execute_workflow(crate::NativeOperation{name:"task-knowledge.archive-prepare".into(),input}).await;
-        assert_eq!(prepared.status,200,"{}",prepared.body);
-        let result=app.execute_workflow(crate::NativeOperation{name:"task-knowledge.archive-publish".into(),input:publish_input(&prepared.body)}).await;
-        assert_eq!(result.status,200,"{}",result.body);
-        assert!(result.body["indexJob"].is_object(),"native dispatch must queue existing index worker: {}",result.body);
-        tokio::time::timeout(std::time::Duration::from_secs(5),async {
+        let (_temp, db, root, mut input, _) = knowledge_fixture();
+        input["simplePublication"] = json!(true);
+        let c = database::open(&db).unwrap();
+        c.execute("UPDATE knowledge_draft_versions SET quality_state='blocked_unsupported',model_status='failed'",[]).unwrap();
+        let app = crate::NativeApplication::isolated(&root, &db).unwrap();
+        let prepared = app
+            .execute_workflow(crate::NativeOperation {
+                name: "task-knowledge.archive-prepare".into(),
+                input,
+            })
+            .await;
+        assert_eq!(prepared.status, 200, "{}", prepared.body);
+        let result = app
+            .execute_workflow(crate::NativeOperation {
+                name: "task-knowledge.archive-publish".into(),
+                input: publish_input(&prepared.body),
+            })
+            .await;
+        assert_eq!(result.status, 200, "{}", result.body);
+        assert!(
+            result.body["indexJob"].is_object(),
+            "native dispatch must queue existing index worker: {}",
+            result.body
+        );
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
             loop {
-                let state=status(&db,&json!({"operationId":"publish-one"})).unwrap();
-                if state["state"]=="complete" { break; }
-                assert!(!matches!(state["state"].as_str(),Some("index_failed"|"repair_required")),"{state}");
+                let state = status(&db, &json!({"operationId":"publish-one"})).unwrap();
+                if state["state"] == "complete" {
+                    break;
+                }
+                assert!(
+                    !matches!(
+                        state["state"].as_str(),
+                        Some("index_failed" | "repair_required")
+                    ),
+                    "{state}"
+                );
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-        }).await.unwrap();
-        let result=app.execute_domain("vault",crate::NativeOperation{name:"vault.search".into(),input:json!({"query":"Approval","semantic":false})});
-        assert_eq!(result.status,200,"{}",result.body);
-        let items=result.body["results"].as_array().unwrap();assert!(!items.is_empty());
-        assert_eq!(items[0]["provenance"]["verification"],"not_verified");
-        assert_eq!(items[0]["provenance"]["authorship"],"ai_generated");
-        assert!(items.iter().all(|v|v["aspect"]!="exploration"));
-        assert!(!result.body["comparisonSources"].as_array().unwrap().is_empty());
+        })
+        .await
+        .unwrap();
+        let result = app.execute_domain(
+            "vault",
+            crate::NativeOperation {
+                name: "vault.search".into(),
+                input: json!({"query":"Approval","semantic":false}),
+            },
+        );
+        assert_eq!(result.status, 200, "{}", result.body);
+        let items = result.body["results"].as_array().unwrap();
+        assert!(!items.is_empty());
+        assert_eq!(items[0]["provenance"]["verification"], "not_verified");
+        assert_eq!(items[0]["provenance"]["authorship"], "ai_generated");
+        assert!(items.iter().all(|v| v["aspect"] != "exploration"));
+        assert!(!result.body["comparisonSources"]
+            .as_array()
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
     async fn simple_publication_allows_selected_history_but_guards_the_observed_private_head() {
-        let (_temp,db,root,mut input,_)=knowledge_fixture();let mut c=database::open(&db).unwrap();
-        let tx=c.transaction().unwrap();knowledge_distillation::restore_as_new_tx(&tx,"task",1,1).unwrap();tx.commit().unwrap();
-        input["simplePublication"]=json!(true);input["expectedCurrentPrivateRevision"]=json!(2);
-        let proposal=prepare(&db,Path::new("none"),&root,&SemanticEngine::new(None),&input).await.unwrap();
-        publish(&db,&root,&publish_input(&proposal)).unwrap();finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap();
-        let pointers:(i64,i64)=c.query_row("SELECT current_private_revision,published_revision FROM knowledge_pointers",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-        assert_eq!(pointers,(2,1));
+        let (_temp, db, root, mut input, _) = knowledge_fixture();
+        let mut c = database::open(&db).unwrap();
+        let tx = c.transaction().unwrap();
+        knowledge_distillation::restore_as_new_tx(&tx, "task", 1, 1).unwrap();
+        tx.commit().unwrap();
+        input["simplePublication"] = json!(true);
+        input["expectedCurrentPrivateRevision"] = json!(2);
+        let proposal = prepare(
+            &db,
+            Path::new("none"),
+            &root,
+            &SemanticEngine::new(None),
+            &input,
+        )
+        .await
+        .unwrap();
+        publish(&db, &root, &publish_input(&proposal)).unwrap();
+        finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap();
+        let pointers: (i64, i64) = c
+            .query_row(
+                "SELECT current_private_revision,published_revision FROM knowledge_pointers",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(pointers, (2, 1));
     }
 
     #[test]
     fn simple_publication_retains_valid_links_and_unresolved_reference_metadata() {
-        let (_temp,db,root,mut input,mut evidence)=knowledge_fixture();input["simplePublication"]=json!(true);
-        evidence["sources"]["actualReferenceUsages"]=json!([
+        let (_temp, db, root, mut input, mut evidence) = knowledge_fixture();
+        input["simplePublication"] = json!(true);
+        evidence["sources"]["actualReferenceUsages"] = json!([
             {"documentId":"known","documentVersion":"v1","disposition":"used","reason":"My source","section":"Result"},
             {"documentId":"missing","documentVersion":"v2","disposition":"used","reason":"Earlier source","section":"Result"}]);
-        fs::write(root.join("Source.md"),markdown(&json!({"llm_wiki":{"schema":1,"document_id":"known","status":"current"}}),"# Source").unwrap()).unwrap();
-        let taxonomy=inventory(&root).unwrap();
-        let proposal=prepare_from_plan(&db,&root,&input,&evidence,&taxonomy,json!({"outcome":"new","path":"Known.md","rationale":"Keep sources"})).unwrap();
-        let bytes=proposal["artifacts"][0]["bytes"].as_str().unwrap();
-        assert!(bytes.contains("actualReferenceUsages"));assert!(bytes.contains("missing"));assert!(bytes.contains("referenceLinkWarnings"));
-        assert_eq!(proposal["referenceLinks"].as_array().unwrap().len(),1);
-        let c=database::open(&db).unwrap();
-        let one=json!({"sources":{"actualReferenceUsages":[{"documentId":"known","documentVersion":"v1","disposition":"used","reason":"My source"}]}});
-        assert_eq!(reference_links(&c,&one,&[json!({"documentId":"known","path":"Source.md"})]).unwrap().len(),1);
+        fs::write(
+            root.join("Source.md"),
+            markdown(
+                &json!({"llm_wiki":{"schema":1,"document_id":"known","status":"current"}}),
+                "# Source",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let taxonomy = inventory(&root).unwrap();
+        let proposal = prepare_from_plan(
+            &db,
+            &root,
+            &input,
+            &evidence,
+            &taxonomy,
+            json!({"outcome":"new","path":"Known.md","rationale":"Keep sources"}),
+        )
+        .unwrap();
+        let bytes = proposal["artifacts"][0]["bytes"].as_str().unwrap();
+        assert!(bytes.contains("actualReferenceUsages"));
+        assert!(bytes.contains("missing"));
+        assert!(bytes.contains("referenceLinkWarnings"));
+        assert_eq!(proposal["referenceLinks"].as_array().unwrap().len(), 1);
+        let c = database::open(&db).unwrap();
+        let one = json!({"sources":{"actualReferenceUsages":[{"documentId":"known","documentVersion":"v1","disposition":"used","reason":"My source"}]}});
+        assert_eq!(
+            reference_links(
+                &c,
+                &one,
+                &[json!({"documentId":"known","path":"Source.md"})]
+            )
+            .unwrap()
+            .len(),
+            1
+        );
     }
 
     #[tokio::test]
     async fn simple_publication_recovers_failed_stale_and_legacy_drafts_without_ai() {
-        for quality in ["valid","blocked_unsupported","blocked_omission"] {
-            let (_temp,db,root,mut input,_)=knowledge_fixture();
-            let c=database::open(&db).unwrap();
+        for quality in ["valid", "blocked_unsupported", "blocked_omission"] {
+            let (_temp, db, root, mut input, _) = knowledge_fixture();
+            let c = database::open(&db).unwrap();
             c.execute("UPDATE knowledge_draft_versions SET quality_state=?,model_status='failed',generation_snapshot_id=NULL",[quality]).unwrap();
-            input["simplePublication"]=json!(true);
-            input["expectedGenerationSnapshotHash"]=json!("stale-or-missing");
-            let proposal=prepare(&db,Path::new("missing-provider-settings"),&root,&SemanticEngine::new(None),&input).await.unwrap();
-            assert_eq!(proposal["artifacts"].as_array().unwrap().len(),2);
-            let text=proposal["artifacts"][0]["bytes"].as_str().unwrap();
-            assert!(text.contains("status: unverified")); assert!(text.contains("not_verified"));
+            input["simplePublication"] = json!(true);
+            input["expectedGenerationSnapshotHash"] = json!("stale-or-missing");
+            let proposal = prepare(
+                &db,
+                Path::new("missing-provider-settings"),
+                &root,
+                &SemanticEngine::new(None),
+                &input,
+            )
+            .await
+            .unwrap();
+            assert_eq!(proposal["artifacts"].as_array().unwrap().len(), 2);
+            let text = proposal["artifacts"][0]["bytes"].as_str().unwrap();
+            assert!(text.contains("status: unverified"));
+            assert!(text.contains("not_verified"));
             assert!(!text.contains("confirmed_final: true"));
-            let approve=publish_input(&proposal);
-            assert_eq!(publish(&db,&root,&approve).unwrap()["state"],"index_pending");
-            assert_eq!(publish(&db,&root,&approve).unwrap()["state"],"index_pending");
-            assert_eq!(finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap()["state"],"complete");
-            assert_eq!(prepare(&db,Path::new("missing-settings"),&root,&SemanticEngine::new(None),&input).await.unwrap(),proposal);
-            assert_eq!(publish(&db,&root,&approve).unwrap()["state"],"complete");
-            let search=vault::search(&db,&SemanticEngine::new(None),"Approval",10,0,true).unwrap();
-            assert!(!search["results"].as_array().unwrap().is_empty(),"published advisory must be searchable: {search}");
-            assert_eq!(c.query_row("SELECT quality_state FROM knowledge_draft_versions",[],|r|r.get::<_,String>(0)).unwrap(),quality);
-            assert_eq!(c.query_row("SELECT count(*) FROM knowledge_archive_operations",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+            let approve = publish_input(&proposal);
+            assert_eq!(
+                publish(&db, &root, &approve).unwrap()["state"],
+                "index_pending"
+            );
+            assert_eq!(
+                publish(&db, &root, &approve).unwrap()["state"],
+                "index_pending"
+            );
+            assert_eq!(
+                finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap()
+                    ["state"],
+                "complete"
+            );
+            assert_eq!(
+                prepare(
+                    &db,
+                    Path::new("missing-settings"),
+                    &root,
+                    &SemanticEngine::new(None),
+                    &input
+                )
+                .await
+                .unwrap(),
+                proposal
+            );
+            assert_eq!(publish(&db, &root, &approve).unwrap()["state"], "complete");
+            let search =
+                vault::search(&db, &SemanticEngine::new(None), "Approval", 10, 0, true).unwrap();
+            assert!(
+                !search["results"].as_array().unwrap().is_empty(),
+                "published advisory must be searchable: {search}"
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT quality_state FROM knowledge_draft_versions",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+                quality
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT count(*) FROM knowledge_archive_operations",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
         }
     }
 
     #[tokio::test]
     async fn simple_publication_preserves_head_hash_destination_and_write_failure_guards() {
-        let (_temp,db,root,mut input,_)=knowledge_fixture();input["simplePublication"]=json!(true);
-        let mut wrong=input.clone();wrong["expectedKnowledgeContentHash"]=json!("wrong");
-        assert!(prepare(&db,Path::new("none"),&root,&SemanticEngine::new(None),&wrong).await.unwrap_err().contains("conflict"));
-        let proposal=prepare(&db,Path::new("none"),&root,&SemanticEngine::new(None),&input).await.unwrap();
-        let mut c=database::open(&db).unwrap();let tx=c.transaction().unwrap();knowledge_distillation::restore_as_new_tx(&tx,"task",1,1).unwrap();tx.commit().unwrap();
-        assert!(publish(&db,&root,&publish_input(&proposal)).unwrap_err().contains("conflict"));
-        c.execute("UPDATE knowledge_pointers SET current_private_revision=1",[]).unwrap();
-        let path=root.join(proposal["target"]["path"].as_str().unwrap());fs::create_dir_all(path.parent().unwrap()).unwrap();fs::write(&path,"External file").unwrap();
-        assert!(publish(&db,&root,&publish_input(&proposal)).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(),"External file");
-        let c=database::open(&db).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM knowledge_archive_operations",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        fs::remove_file(&path).unwrap();fs::remove_dir(path.parent().unwrap()).unwrap();fs::write(path.parent().unwrap(),"Not a directory").unwrap();
-        assert!(publish(&db,&root,&publish_input(&proposal)).is_err());
-        assert_eq!(c.query_row("SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",[],|r|r.get::<_,Option<i64>>(0)).unwrap(),None);
+        let (_temp, db, root, mut input, _) = knowledge_fixture();
+        input["simplePublication"] = json!(true);
+        let mut wrong = input.clone();
+        wrong["expectedKnowledgeContentHash"] = json!("wrong");
+        assert!(prepare(
+            &db,
+            Path::new("none"),
+            &root,
+            &SemanticEngine::new(None),
+            &wrong
+        )
+        .await
+        .unwrap_err()
+        .contains("conflict"));
+        let proposal = prepare(
+            &db,
+            Path::new("none"),
+            &root,
+            &SemanticEngine::new(None),
+            &input,
+        )
+        .await
+        .unwrap();
+        let mut c = database::open(&db).unwrap();
+        let tx = c.transaction().unwrap();
+        knowledge_distillation::restore_as_new_tx(&tx, "task", 1, 1).unwrap();
+        tx.commit().unwrap();
+        assert!(publish(&db, &root, &publish_input(&proposal))
+            .unwrap_err()
+            .contains("conflict"));
+        c.execute(
+            "UPDATE knowledge_pointers SET current_private_revision=1",
+            [],
+        )
+        .unwrap();
+        let path = root.join(proposal["target"]["path"].as_str().unwrap());
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "External file").unwrap();
+        assert!(publish(&db, &root, &publish_input(&proposal)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "External file");
+        let c = database::open(&db).unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM knowledge_archive_operations",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(path.parent().unwrap()).unwrap();
+        fs::write(path.parent().unwrap(), "Not a directory").unwrap();
+        assert!(publish(&db, &root, &publish_input(&proposal)).is_err());
+        assert_eq!(
+            c.query_row(
+                "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
+                [],
+                |r| r.get::<_, Option<i64>>(0)
+            )
+            .unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -1786,22 +2428,38 @@ mod tests {
         let root = _temp.path().join("vault");
         fs::create_dir(&root).unwrap();
         let generated = knowledge_distillation::generation_context(&context);
-        let source = generated["citationCatalog"].as_array().unwrap().iter()
-            .find(|entry| entry["sourceRef"]["type"] == "task_revision"
-                && entry["sourceRef"]["quote"] == "Approval flow").unwrap()["sourceRef"].clone();
+        let source = generated["citationCatalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| {
+                entry["sourceRef"]["type"] == "task_revision"
+                    && entry["sourceRef"]["quote"] == "Approval flow"
+            })
+            .unwrap()["sourceRef"]
+            .clone();
         let mut good = json!({"article":{"type":"concept","title":"Approval flow","bodyMarkdown":"Approval flow",
             "applicability":{"summary":"Approval flow","representativeQuestions":["What was recorded?"],"helpsWith":["Approval flow"],"sourceRefs":[source]},
             "claimBindings":[{"claimId":"reported","statement":"Approval flow","epistemicState":"reported","sourceRefs":[source]}]},"ideas":[]});
         let interpretation = "Planning a review with explicit approval";
         good["article"]["applicability"]["summary"] = json!(interpretation);
-        good["article"]["bodyMarkdown"] = json!(format!("Approval flow\n\nReuse interpretation: {interpretation}"));
+        good["article"]["bodyMarkdown"] = json!(format!(
+            "Approval flow\n\nReuse interpretation: {interpretation}"
+        ));
         good["article"]["assumptionBindings"] = json!([{"assumptionId":"applicability:review","bodyLocator":interpretation,"sourceRefs":[source]}]);
         let mut bad = good.clone();
-        bad["article"]["applicability"]["sourceRefs"][0]["quote"] = json!("Approval flow Keep approval explicit");
+        bad["article"]["applicability"]["sourceRefs"][0]["quote"] =
+            json!("Approval flow Keep approval explicit");
         let mut c = database::open(&db).unwrap();
         let mut saved = Value::Null;
         for result in [bad, good] {
-            let prepared = knowledge_distillation::prepared(context.clone(), serde_json::from_value(result).unwrap(), "enhanced", "").unwrap();
+            let prepared = knowledge_distillation::prepared(
+                context.clone(),
+                serde_json::from_value(result).unwrap(),
+                "enhanced",
+                "",
+            )
+            .unwrap();
             let tx = c.transaction().unwrap();
             saved = knowledge_distillation::append_generated_tx(&tx, &prepared).unwrap();
             tx.commit().unwrap();
@@ -1815,126 +2473,328 @@ mod tests {
             } else {
                 let proposal = prepare_from_plan(&db,&root,&input,&evidence.unwrap(),&[],json!({"outcome":"new","path":"Knowledge/Approval.md","rationale":"Recorded facts","tags":[],"aliases":[],"mocPaths":[]})).unwrap();
                 assert!(!root.join("Knowledge/Approval.md").exists());
-                assert_eq!(super::publish(&db,&root,&publish_input(&proposal)).unwrap()["state"], "index_pending");
-                assert_eq!(finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap()["state"], "complete");
+                assert_eq!(
+                    super::publish(&db, &root, &publish_input(&proposal)).unwrap()["state"],
+                    "index_pending"
+                );
+                assert_eq!(
+                    finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap()
+                        ["state"],
+                    "complete"
+                );
             }
         }
         assert_eq!(saved["draftRevision"], 2);
-        assert_eq!(c.query_row("SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",[],|row|row.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(
+            c.query_row(
+                "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
         assert_eq!(c.query_row("SELECT quality_state FROM knowledge_draft_versions WHERE task_id='task' AND revision=1",[],|row|row.get::<_,String>(0)).unwrap(),"blocked_unsupported");
-        assert!(fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap().contains("Approval flow"));
+        assert!(fs::read_to_string(root.join("Knowledge/Approval.md"))
+            .unwrap()
+            .contains("Approval flow"));
     }
 
     // Realistic deterministic provider-shaped fixture; this is not a real model evaluation.
     #[tokio::test]
-    async fn realistic_fixture_knowledge_contract_parses_applies_revises_and_publishes_original_images() {
-        use crate::workflow_foundation::{PromptId,normalize_prompt_output,validate_prompt_output};
-        let (_temp,db,_)=seed_knowledge_context();let root=_temp.path().join("vault");fs::create_dir(&root).unwrap();
-        let mut c=database::open(&db).unwrap();
+    async fn realistic_fixture_knowledge_contract_parses_applies_revises_and_publishes_original_images(
+    ) {
+        use crate::workflow_foundation::{
+            normalize_prompt_output, validate_prompt_output, PromptId,
+        };
+        let (_temp, db, _) = seed_knowledge_context();
+        let root = _temp.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let mut c = database::open(&db).unwrap();
         c.execute("INSERT INTO input_images(capture_id,name,media_type,data) VALUES('capture','architecture.png','image/png','Y2FwdHVyZQ==')",[]).unwrap();
         c.execute("INSERT INTO task_attachments(id,task_id,entry_id,name,media_type,data,created_at) VALUES('diagram','task','log','flow.png','image/png','ZGlhZ3JhbQ==',CURRENT_TIMESTAMP)",[]).unwrap();
         c.execute("INSERT INTO task_work_log_entries(id,task_id,body,image_data,image_media_type,created_at) VALUES('text-log','task','Approval remains required','dGV4dA==','image/png',CURRENT_TIMESTAMP)",[]).unwrap();
-        let tx=c.transaction().unwrap();let snapshot=knowledge_distillation::capture_snapshot_tx(&tx,"task",1,"en").unwrap();tx.commit().unwrap();
-        let images=super::super::knowledge_images::catalog(&snapshot);assert_eq!(images.len(),3);
-        let text_image=images.iter().find(|i|i["source"]["id"]=="text-log").unwrap();
-        let source=json!({"type":"task_revision","id":"task","revision":"1","locator":"definition","quote":"Approval flow"});
-        let prose="Organize the work around an explicit approval step.";
-        let mut response=json!({"article":{"type":"guide","title":"Approval flow","bodyMarkdown":format!("# Approval flow\n\n{prose}\n\nApproval remains required."),
+        let tx = c.transaction().unwrap();
+        let snapshot = knowledge_distillation::capture_snapshot_tx(&tx, "task", 1, "en").unwrap();
+        tx.commit().unwrap();
+        let images = super::super::knowledge_images::catalog(&snapshot);
+        assert_eq!(images.len(), 3);
+        let text_image = images
+            .iter()
+            .find(|i| i["source"]["id"] == "text-log")
+            .unwrap();
+        let source = json!({"type":"task_revision","id":"task","revision":"1","locator":"definition","quote":"Approval flow"});
+        let prose = "Organize the work around an explicit approval step.";
+        let mut response = json!({"article":{"type":"guide","title":"Approval flow","bodyMarkdown":format!("# Approval flow\n\n{prose}\n\nApproval remains required."),
           "applicability":{"summary":"Approval flow","representativeQuestions":["How should approval work be organized?"],"helpsWith":["Approval flow"],"sourceRefs":[source]},
           "claimBindings":[{"claimId":"work-summary","statement":"Approval flow","bodyLocator":prose,"epistemicState":"reported","sourceRefs":[source],"futureOptionalField":"ignored"}],
           "imageDecisions":[{"imageRef":text_image["imageRef"],"disposition":"text_integrated","rationale":"Only text is needed; preserve its instruction in the article","bodyLocator":"Approval remains required."}]} });
-        normalize_prompt_output(PromptId::KnowledgeDraft,&mut response);
-        validate_prompt_output(PromptId::KnowledgeDraft,&response).unwrap();
-        let result:knowledge_distillation::GenerationResult=serde_json::from_value(response.clone()).unwrap();
-        let prepared=knowledge_distillation::prepared(snapshot.clone(),result,"fixture","").unwrap();assert_eq!(prepared["qualityState"],"valid","{prepared}");
-        let tx=c.transaction().unwrap();let first=knowledge_distillation::append_generated_tx(&tx,&prepared).unwrap();tx.commit().unwrap();
-        assert_eq!(first["draftRevision"],1);
+        normalize_prompt_output(PromptId::KnowledgeDraft, &mut response);
+        validate_prompt_output(PromptId::KnowledgeDraft, &response).unwrap();
+        let result: knowledge_distillation::GenerationResult =
+            serde_json::from_value(response.clone()).unwrap();
+        let prepared =
+            knowledge_distillation::prepared(snapshot.clone(), result, "fixture", "").unwrap();
+        assert_eq!(prepared["qualityState"], "valid", "{prepared}");
+        let tx = c.transaction().unwrap();
+        let first = knowledge_distillation::append_generated_tx(&tx, &prepared).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(first["draftRevision"], 1);
         // Absent optional fields keep persisted payloads readable; wrong types fail explicitly.
-        let mut legacy=response.clone();legacy["article"]["claimBindings"][0].as_object_mut().unwrap().remove("bodyLocator");legacy["article"].as_object_mut().unwrap().remove("imageDecisions");
+        let mut legacy = response.clone();
+        legacy["article"]["claimBindings"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("bodyLocator");
+        legacy["article"]
+            .as_object_mut()
+            .unwrap()
+            .remove("imageDecisions");
         assert!(serde_json::from_value::<knowledge_distillation::GenerationResult>(legacy).is_ok());
-        let mut invalid=response.clone();invalid["article"]["claimBindings"][0]["bodyLocator"]=Value::Null;
-        assert!(validate_prompt_output(PromptId::KnowledgeDraft,&invalid).is_err());
-        let mut candidate=prepared["generationResult"].clone();candidate["article"]["title"]=json!("Approval review guide");
-        let reply=json!({"message":"Clarified the title; preserved the work and visuals","missingEvidence":[],"candidate":candidate});
-        validate_prompt_output(PromptId::KnowledgeRevisionChat,&reply).unwrap();
+        let mut invalid = response.clone();
+        invalid["article"]["claimBindings"][0]["bodyLocator"] = Value::Null;
+        assert!(validate_prompt_output(PromptId::KnowledgeDraft, &invalid).is_err());
+        let mut candidate = prepared["generationResult"].clone();
+        candidate["article"]["title"] = json!("Approval review guide");
+        let reply = json!({"message":"Clarified the title; preserved the work and visuals","missingEvidence":[],"candidate":candidate});
+        validate_prompt_output(PromptId::KnowledgeRevisionChat, &reply).unwrap();
         c.execute("INSERT INTO knowledge_revision_turns(id,task_id,base_revision,base_content_hash,expected_private_revision,request_hash,user_message,source_snapshot_json,state) VALUES('image-revision','task',1,?,1,'fixture','Clarify the title',?,'running')",params![first["contentHash"].as_str(),snapshot.to_string()]).unwrap();
-        let tx=c.transaction().unwrap();let revision_snapshot=knowledge_distillation::capture_snapshot_tx(&tx,"task",1,"en").unwrap();tx.commit().unwrap();
-        let revised=knowledge_distillation::prepared(revision_snapshot,serde_json::from_value(reply["candidate"].clone()).unwrap(),"fixture","").unwrap();assert_eq!(revised["qualityState"],"valid");
+        let tx = c.transaction().unwrap();
+        let revision_snapshot =
+            knowledge_distillation::capture_snapshot_tx(&tx, "task", 1, "en").unwrap();
+        tx.commit().unwrap();
+        let revised = knowledge_distillation::prepared(
+            revision_snapshot,
+            serde_json::from_value(reply["candidate"].clone()).unwrap(),
+            "fixture",
+            "",
+        )
+        .unwrap();
+        assert_eq!(revised["qualityState"], "valid");
         c.execute("UPDATE knowledge_revision_turns SET prepared_json=?,state='proposed' WHERE id='image-revision'",[revised.to_string()]).unwrap();
-        let app=crate::NativeApplication::isolated(&root,&db).unwrap();
-        let applied=app.execute_workflow(crate::NativeOperation{name:"task-knowledge.revision-apply".into(),input:json!({"taskId":"task","turnId":"image-revision"})}).await;
-        assert_eq!(applied.status,200,"{}",applied.body);assert_eq!(applied.body["draftRevision"],2);
-        let input=json!({"operationId":"image-publication","taskId":"task","knowledgeRevision":2,"expectedCurrentPrivateRevision":2,"expectedKnowledgeContentHash":applied.body["contentHash"],"expectedGenerationSnapshotHash":applied.body["sourceHash"],"simplePublication":true,"selectedIdeaRevisionIds":[]});
-        let proposal=prepare(&db,Path::new("no-provider"),&root,&SemanticEngine::new(None),&input).await.unwrap();
-        publish(&db,&root,&publish_input(&proposal)).unwrap();finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap();
-        let published=fs::read_to_string(root.join(proposal["target"]["path"].as_str().unwrap())).unwrap();
+        let app = crate::NativeApplication::isolated(&root, &db).unwrap();
+        let applied = app
+            .execute_workflow(crate::NativeOperation {
+                name: "task-knowledge.revision-apply".into(),
+                input: json!({"taskId":"task","turnId":"image-revision"}),
+            })
+            .await;
+        assert_eq!(applied.status, 200, "{}", applied.body);
+        assert_eq!(applied.body["draftRevision"], 2);
+        let input = json!({"operationId":"image-publication","taskId":"task","knowledgeRevision":2,"expectedCurrentPrivateRevision":2,"expectedKnowledgeContentHash":applied.body["contentHash"],"expectedGenerationSnapshotHash":applied.body["sourceHash"],"simplePublication":true,"selectedIdeaRevisionIds":[]});
+        let proposal = prepare(
+            &db,
+            Path::new("no-provider"),
+            &root,
+            &SemanticEngine::new(None),
+            &input,
+        )
+        .await
+        .unwrap();
+        publish(&db, &root, &publish_input(&proposal)).unwrap();
+        finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap();
+        let published =
+            fs::read_to_string(root.join(proposal["target"]["path"].as_str().unwrap())).unwrap();
         assert!(published.contains(prose));
         for image in &images {
-            let reference=image["imageRef"].as_str().unwrap();
-            if reference==text_image["imageRef"].as_str().unwrap(){assert!(!published.contains(reference));}else{assert!(published.contains(reference));}
-            assert!(super::super::knowledge_images::read(&db,reference).unwrap()["dataUrl"].as_str().unwrap().starts_with("data:image/png;base64,"));
+            let reference = image["imageRef"].as_str().unwrap();
+            if reference == text_image["imageRef"].as_str().unwrap() {
+                assert!(!published.contains(reference));
+            } else {
+                assert!(published.contains(reference));
+            }
+            assert!(
+                super::super::knowledge_images::read(&db, reference).unwrap()["dataUrl"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("data:image/png;base64,")
+            );
         }
-        c.execute("DELETE FROM task_attachments",[]).unwrap();c.execute("DELETE FROM input_images",[]).unwrap();
-        for image in &images {assert!(super::super::knowledge_images::read(&db,image["imageRef"].as_str().unwrap()).is_ok());}
-        let tx=c.transaction().unwrap();let after_removal=knowledge_distillation::capture_snapshot_tx(&tx,"task",1,"en").unwrap();tx.commit().unwrap();
-        let retained=super::super::knowledge_images::catalog(&after_removal);
-        for image in images.iter().filter(|image|image["imageRef"]!=text_image["imageRef"]){assert!(retained.iter().any(|item|item["imageRef"]==image["imageRef"]));}
+        c.execute("DELETE FROM task_attachments", []).unwrap();
+        c.execute("DELETE FROM input_images", []).unwrap();
+        for image in &images {
+            assert!(
+                super::super::knowledge_images::read(&db, image["imageRef"].as_str().unwrap())
+                    .is_ok()
+            );
+        }
+        let tx = c.transaction().unwrap();
+        let after_removal =
+            knowledge_distillation::capture_snapshot_tx(&tx, "task", 1, "en").unwrap();
+        tx.commit().unwrap();
+        let retained = super::super::knowledge_images::catalog(&after_removal);
+        for image in images
+            .iter()
+            .filter(|image| image["imageRef"] != text_image["imageRef"])
+        {
+            assert!(retained
+                .iter()
+                .any(|item| item["imageRef"] == image["imageRef"]));
+        }
         // The text-integrated source may be gone; retain only still-embedded visual assessments.
-        let mut repaired:knowledge_distillation::GenerationResult=serde_json::from_value(revised["generationResult"].clone()).unwrap();
-        repaired.article.image_decisions.retain(|decision|decision.disposition=="preserve_visual");
-        let tx=c.transaction().unwrap();let after_removal=knowledge_distillation::capture_snapshot_tx(&tx,"task",1,"en").unwrap();tx.commit().unwrap();
-        assert!(knowledge_distillation::prepared(after_removal,repaired,"fixture","").is_ok());
+        let mut repaired: knowledge_distillation::GenerationResult =
+            serde_json::from_value(revised["generationResult"].clone()).unwrap();
+        repaired
+            .article
+            .image_decisions
+            .retain(|decision| decision.disposition == "preserve_visual");
+        let tx = c.transaction().unwrap();
+        let after_removal =
+            knowledge_distillation::capture_snapshot_tx(&tx, "task", 1, "en").unwrap();
+        tx.commit().unwrap();
+        assert!(knowledge_distillation::prepared(after_removal, repaired, "fixture", "").is_ok());
 
-        assert!(super::super::knowledge_images::read(&db,"../../secrets").is_err());
-        assert!(super::super::knowledge_images::read(&db,&format!("llm-wiki-image:{}","f".repeat(64))).unwrap_err().contains("missing"));
+        assert!(super::super::knowledge_images::read(&db, "../../secrets").is_err());
+        assert!(super::super::knowledge_images::read(
+            &db,
+            &format!("llm-wiki-image:{}", "f".repeat(64))
+        )
+        .unwrap_err()
+        .contains("missing"));
     }
 
     #[tokio::test]
-    async fn knowledge_revision_chat_republishes_only_after_approval_and_preserves_external_edits() {
-        for external_edit in ["none","before_prepare","after_prepare"] {
-            let (_temp,db,root,input,evidence)=knowledge_fixture();
+    async fn knowledge_revision_chat_republishes_only_after_approval_and_preserves_external_edits()
+    {
+        for external_edit in ["none", "before_prepare", "after_prepare"] {
+            let (_temp, db, root, input, evidence) = knowledge_fixture();
             let first=prepare_from_plan(&db,&root,&input,&evidence,&[],json!({"outcome":"new","path":"Knowledge/Approval.md","rationale":"Approval guide","tags":["approval"],"aliases":[],"mocPaths":[]})).unwrap();
-            super::publish(&db,&root,&publish_input(&first)).unwrap();
-            finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap();
-            let before=fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap();
-            let mut c=database::open(&db).unwrap();
-            let snapshot:Value=c.query_row("SELECT manifest_json FROM knowledge_evidence_snapshots WHERE task_id='task'",[],|r|r.get::<_,String>(0)).map(|s|parse(&s).unwrap()).unwrap();
-            let mut candidate:knowledge_distillation::GenerationResult=serde_json::from_value(evidence["version"]["result"].clone()).unwrap();
-            candidate.article.body_markdown.push_str("\n\nKeep approval explicit");
-            let mut binding=candidate.article.claim_bindings[0].clone();binding.claim_id="detail".into();binding.statement="Keep approval explicit".into();binding.source_refs[0].quote="Keep approval explicit".into();candidate.article.claim_bindings.push(binding);
-            let prepared=knowledge_distillation::prepared(snapshot,candidate,"enhanced","").unwrap();assert_eq!(prepared["qualityState"],"valid");
+            super::publish(&db, &root, &publish_input(&first)).unwrap();
+            finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap();
+            let before = fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap();
+            let mut c = database::open(&db).unwrap();
+            let snapshot: Value = c
+                .query_row(
+                    "SELECT manifest_json FROM knowledge_evidence_snapshots WHERE task_id='task'",
+                    [],
+                    |r| r.get::<_, String>(0),
+                )
+                .map(|s| parse(&s).unwrap())
+                .unwrap();
+            let mut candidate: knowledge_distillation::GenerationResult =
+                serde_json::from_value(evidence["version"]["result"].clone()).unwrap();
+            candidate
+                .article
+                .body_markdown
+                .push_str("\n\nKeep approval explicit");
+            let mut binding = candidate.article.claim_bindings[0].clone();
+            binding.claim_id = "detail".into();
+            binding.statement = "Keep approval explicit".into();
+            binding.source_refs[0].quote = "Keep approval explicit".into();
+            candidate.article.claim_bindings.push(binding);
+            let prepared =
+                knowledge_distillation::prepared(snapshot, candidate, "enhanced", "").unwrap();
+            assert_eq!(prepared["qualityState"], "valid");
             c.execute("INSERT INTO knowledge_revision_turns(id,task_id,base_revision,base_content_hash,expected_private_revision,request_hash,user_message,prepared_json,state) VALUES('chat-republish','task',1,?,1,'request','Keep approval explicit',?,'proposed')",params![input["expectedKnowledgeContentHash"].as_str(),prepared.to_string()]).unwrap();
             // Real send captures the user statement before preparing. Mirror that here.
-            let tx=c.transaction().unwrap();let current=knowledge_distillation::capture_snapshot_tx(&tx,"task",1,"en").unwrap();tx.commit().unwrap();
-            let updated=knowledge_distillation::prepared(current,serde_json::from_value(prepared["generationResult"].clone()).unwrap(),"enhanced","").unwrap();
-            c.execute("UPDATE knowledge_revision_turns SET prepared_json=? WHERE id='chat-republish'",[updated.to_string()]).unwrap();
-            let app=crate::NativeApplication::isolated(&root,&db).unwrap();
-            let applied=app.execute_workflow(crate::NativeOperation{name:"task-knowledge.revision-apply".into(),input:json!({"taskId":"task","turnId":"chat-republish"})}).await;
-            assert_eq!(applied.status,200,"{}",applied.body);assert_eq!(applied.body["draftRevision"],2);
-            assert_eq!(fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap(),before);
-            assert_eq!(c.query_row("SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
-            let update_input=json!({"operationId":"prepare-chat-update","taskId":"task","knowledgeRevision":2,"expectedKnowledgeContentHash":applied.body["contentHash"],"expectedGenerationSnapshotHash":applied.body["sourceHash"],"selectedIdeaRevisionIds":[]});
-            let tx=c.transaction().unwrap();let update_evidence=super::snapshot(&tx,&update_input).unwrap();tx.commit().unwrap();
-            if external_edit == "before_prepare" { fs::write(root.join("Knowledge/Approval.md"),"Earlier external edit").unwrap(); }
-            let proposal=prepare_from_plan(&db,&root,&update_input,&update_evidence,&inventory(&root).unwrap(),json!({"outcome":"update","path":"Knowledge/Approval.md","targetPath":"Knowledge/Approval.md","rationale":"Explicitly reviewed correction","tags":[],"aliases":[],"mocPaths":[]}));
+            let tx = c.transaction().unwrap();
+            let current =
+                knowledge_distillation::capture_snapshot_tx(&tx, "task", 1, "en").unwrap();
+            tx.commit().unwrap();
+            let updated = knowledge_distillation::prepared(
+                current,
+                serde_json::from_value(prepared["generationResult"].clone()).unwrap(),
+                "enhanced",
+                "",
+            )
+            .unwrap();
+            c.execute(
+                "UPDATE knowledge_revision_turns SET prepared_json=? WHERE id='chat-republish'",
+                [updated.to_string()],
+            )
+            .unwrap();
+            let app = crate::NativeApplication::isolated(&root, &db).unwrap();
+            let applied = app
+                .execute_workflow(crate::NativeOperation {
+                    name: "task-knowledge.revision-apply".into(),
+                    input: json!({"taskId":"task","turnId":"chat-republish"}),
+                })
+                .await;
+            assert_eq!(applied.status, 200, "{}", applied.body);
+            assert_eq!(applied.body["draftRevision"], 2);
+            assert_eq!(
+                fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap(),
+                before
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+            let update_input = json!({"operationId":"prepare-chat-update","taskId":"task","knowledgeRevision":2,"expectedKnowledgeContentHash":applied.body["contentHash"],"expectedGenerationSnapshotHash":applied.body["sourceHash"],"selectedIdeaRevisionIds":[]});
+            let tx = c.transaction().unwrap();
+            let update_evidence = super::snapshot(&tx, &update_input).unwrap();
+            tx.commit().unwrap();
+            if external_edit == "before_prepare" {
+                fs::write(root.join("Knowledge/Approval.md"), "Earlier external edit").unwrap();
+            }
+            let proposal = prepare_from_plan(
+                &db,
+                &root,
+                &update_input,
+                &update_evidence,
+                &inventory(&root).unwrap(),
+                json!({"outcome":"update","path":"Knowledge/Approval.md","targetPath":"Knowledge/Approval.md","rationale":"Explicitly reviewed correction","tags":[],"aliases":[],"mocPaths":[]}),
+            );
             if external_edit == "before_prepare" {
                 assert!(proposal.unwrap_err().contains("archive_target_conflict"));
-                assert_eq!(fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap(),"Earlier external edit");
-                assert_eq!(c.query_row("SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+                assert_eq!(
+                    fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap(),
+                    "Earlier external edit"
+                );
+                assert_eq!(
+                    c.query_row(
+                        "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                    1
+                );
                 continue;
             }
-            let proposal=proposal.unwrap();
-            let mut publish=publish_input(&proposal);publish["operationId"]=json!("publish-revised");
+            let proposal = proposal.unwrap();
+            let mut publish = publish_input(&proposal);
+            publish["operationId"] = json!("publish-revised");
             if external_edit == "after_prepare" {
-                fs::write(root.join("Knowledge/Approval.md"),"User external edit").unwrap();
-                assert!(super::publish(&db,&root,&publish).is_err());
-                assert_eq!(fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap(),"User external edit");
-                assert_eq!(c.query_row("SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+                fs::write(root.join("Knowledge/Approval.md"), "User external edit").unwrap();
+                assert!(super::publish(&db, &root, &publish).is_err());
+                assert_eq!(
+                    fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap(),
+                    "User external edit"
+                );
+                assert_eq!(
+                    c.query_row(
+                        "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                    1
+                );
             } else {
-                super::publish(&db,&root,&publish).unwrap();
-                assert_eq!(finish_index(&db,&root,&SemanticEngine::new(None),"publish-revised").unwrap()["state"],"complete");
-                assert_eq!(c.query_row("SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",[],|r|r.get::<_,i64>(0)).unwrap(),2);
-                let bytes=fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap();assert!(bytes.contains("Keep approval explicit"));assert!(bytes.contains("approval"));
+                super::publish(&db, &root, &publish).unwrap();
+                assert_eq!(
+                    finish_index(&db, &root, &SemanticEngine::new(None), "publish-revised")
+                        .unwrap()["state"],
+                    "complete"
+                );
+                assert_eq!(
+                    c.query_row(
+                        "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                    2
+                );
+                let bytes = fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap();
+                assert!(bytes.contains("Keep approval explicit"));
+                assert!(bytes.contains("approval"));
             }
         }
     }
@@ -1945,13 +2805,19 @@ mod tests {
         let c = database::open(&db).unwrap();
         c.execute("INSERT INTO task_publication_choices(task_id,wont_publish,choice_revision) VALUES('task',1,1)",[]).unwrap();
         let proposal=prepare_from_plan(&db,&root,&input,&evidence,&[],json!({"outcome":"new","path":"Knowledge/Approval.md","rationale":"Approval guide","tags":["approval"],"aliases":["Approval guide"],"mocPaths":["Index.md"]})).unwrap();
-        assert_eq!(review_state(&db,"task").unwrap()["proposals"][0]["proposalId"], proposal["proposalId"]);
+        assert_eq!(
+            review_state(&db, "task").unwrap()["proposals"][0]["proposalId"],
+            proposal["proposalId"]
+        );
         let reviewed = proposal["artifacts"][0]["bytes"]
             .as_str()
             .unwrap()
             .to_owned();
         super::publish(&db, &root, &publish_input(&proposal)).unwrap();
-        assert_eq!(review_state(&db,"task").unwrap()["operations"][0]["state"],"index_pending");
+        assert_eq!(
+            review_state(&db, "task").unwrap()["operations"][0]["state"],
+            "index_pending"
+        );
         assert_eq!(
             c.query_row(
                 "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
@@ -1965,9 +2831,21 @@ mod tests {
             fs::read_to_string(root.join("Knowledge/Approval.md")).unwrap(),
             reviewed
         );
-        assert_eq!(c.query_row("SELECT wont_publish FROM task_publication_choices WHERE task_id='task'",[],|r|r.get::<_,bool>(0)).unwrap(),true);
+        assert!(c
+            .query_row(
+                "SELECT wont_publish FROM task_publication_choices WHERE task_id='task'",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap());
         finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap();
-        assert_eq!(c.query_row("SELECT wont_publish FROM task_publication_choices WHERE task_id='task'",[],|r|r.get::<_,bool>(0)).unwrap(),false);
+        assert!(!c
+            .query_row(
+                "SELECT wont_publish FROM task_publication_choices WHERE task_id='task'",
+                [],
+                |r| r.get::<_, bool>(0)
+            )
+            .unwrap());
         assert_eq!(
             c.query_row(
                 "SELECT published_revision FROM knowledge_pointers WHERE task_id='task'",
@@ -2012,7 +2890,11 @@ mod tests {
             .iter()
             .all(|u| u.document_id == proposal["target"]["documentId"].as_str().unwrap()));
         let moc = &proposal["artifacts"][1];
-        let parsed = parse_document_at_revision("Index.md", moc["bytes"].as_str().unwrap(), moc["sha256"].as_str().unwrap().into());
+        let parsed = parse_document_at_revision(
+            "Index.md",
+            moc["bytes"].as_str().unwrap(),
+            moc["sha256"].as_str().unwrap().into(),
+        );
         assert_eq!(parsed.document_id, moc["documentId"].as_str().unwrap());
     }
     #[test]
@@ -2023,28 +2905,44 @@ mod tests {
             fs::write(root.join("Old.md"), &original).unwrap();
             evidence["version"]["result"]["article"]["finalOutcomes"] = json!([{"topicKey":"approval","statement":"Explicit approval","claimIds":["claim"]}]);
             let taxonomy = inventory(&root).unwrap();
-            let path = if outcome == "supersede" { "New.md" } else { "Old.md" };
+            let path = if outcome == "supersede" {
+                "New.md"
+            } else {
+                "Old.md"
+            };
             let proposal = prepare_from_plan(&db, &root, &input, &evidence, &taxonomy, json!({"outcome":outcome,"path":path,"targetPath":"Old.md","rationale":"Same approval topic","tags":["new"]})).unwrap();
             assert_eq!(fs::read_to_string(root.join("Old.md")).unwrap(), original);
             if outcome == "conflict" {
                 assert!(proposal["artifacts"].as_array().unwrap().is_empty());
-                assert!(super::publish(&db,&root,&publish_input(&proposal)).is_err());
+                assert!(super::publish(&db, &root, &publish_input(&proposal)).is_err());
             } else if outcome == "supersede" {
-                let predecessor = proposal["artifacts"].as_array().unwrap().iter().find(|a|a["path"]=="Old.md").unwrap()["bytes"].as_str().unwrap();
+                let predecessor = proposal["artifacts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| a["path"] == "Old.md")
+                    .unwrap()["bytes"]
+                    .as_str()
+                    .unwrap();
                 let metadata = frontmatter(predecessor);
-                assert_eq!(metadata["llm_wiki"]["status"],"current");
-                assert_eq!(metadata["llm_wiki"]["decisions"][0]["status"],"superseded");
-                assert_eq!(metadata["llm_wiki"]["decisions"][1]["status"],"adopted");
-                assert_eq!(metadata["llm_wiki"]["decisions"][1]["confirmed_final"],true);
+                assert_eq!(metadata["llm_wiki"]["status"], "current");
+                assert_eq!(metadata["llm_wiki"]["decisions"][0]["status"], "superseded");
+                assert_eq!(metadata["llm_wiki"]["decisions"][1]["status"], "adopted");
+                assert_eq!(
+                    metadata["llm_wiki"]["decisions"][1]["confirmed_final"],
+                    true
+                );
                 assert!(metadata["llm_wiki"]["decisions"][1]["successor_id"].is_null());
-                assert_eq!(metadata["custom"]["preserve"],"exact value");
+                assert_eq!(metadata["custom"]["preserve"], "exact value");
             } else {
-                let body=proposal["artifacts"][0]["bytes"].as_str().unwrap();
-                let metadata=frontmatter(body);
-                assert_eq!(metadata["custom"]["preserve"],"exact value");
-                assert_eq!(metadata["tags"],json!(["existing","new"]));
-                assert_eq!(metadata["llm_wiki"]["document_id"],"old");
-                if outcome=="merge" { assert!(body.contains("Keep billing guidance.")); }
+                let body = proposal["artifacts"][0]["bytes"].as_str().unwrap();
+                let metadata = frontmatter(body);
+                assert_eq!(metadata["custom"]["preserve"], "exact value");
+                assert_eq!(metadata["tags"], json!(["existing", "new"]));
+                assert_eq!(metadata["llm_wiki"]["document_id"], "old");
+                if outcome == "merge" {
+                    assert!(body.contains("Keep billing guidance."));
+                }
             }
         }
     }
@@ -2052,35 +2950,41 @@ mod tests {
     #[test]
     fn archive_reference_eligibility_keeps_exact_versions_and_repairable_links() {
         let (_temp, db, root, _input) = fixture();
-        let c=database::open(&db).unwrap();
-        let taxonomy=inventory(&root).unwrap();
-        let evidence=json!({"sources":{"actualReferenceUsages":[
+        let c = database::open(&db).unwrap();
+        let taxonomy = inventory(&root).unwrap();
+        let evidence = json!({"sources":{"actualReferenceUsages":[
             {"documentId":"document-one","documentVersion":"v1","section":"Limits","disposition":"used","reason":"Applicable to internal approval"},
             {"documentId":"document-one","documentVersion":"v2","section":"Exceptions","disposition":"counterevidence","reason":"External requests differ"},
             {"documentId":"missing","documentVersion":"v3","disposition":"viewed"}
         ]}});
-        let links=reference_links(&c,&evidence,&taxonomy).unwrap();
-        assert_eq!(links.len(),2);
-        let markdown=links_markdown(&links);
+        let links = reference_links(&c, &evidence, &taxonomy).unwrap();
+        assert_eq!(links.len(), 2);
+        let markdown = links_markdown(&links);
         assert!(markdown.contains("[[Approval#Limits]]"));
         assert!(markdown.contains("<!-- llm-wiki:document-one:start -->"));
         assert!(markdown.contains("v1") && markdown.contains("v2"));
-        let mut invalid=evidence;
-        invalid["sources"]["actualReferenceUsages"][0]["reason"]=json!("");
-        assert!(reference_links(&c,&invalid,&taxonomy).unwrap_err().contains("reference_unresolved"));
+        let mut invalid = evidence;
+        invalid["sources"]["actualReferenceUsages"][0]["reason"] = json!("");
+        assert!(reference_links(&c, &invalid, &taxonomy)
+            .unwrap_err()
+            .contains("reference_unresolved"));
     }
 
     #[test]
     fn archive_taxonomy_and_source_heads_reject_stale_review() {
-        let (_temp, db, root, input, evidence)=knowledge_fixture();
-        let plan=json!({"outcome":"new","path":"Guide.md","rationale":"Reuse guide"});
-        let proposal=prepare_from_plan(&db,&root,&input,&evidence,&[],plan).unwrap();
-        fs::write(root.join("New external.md"),"External").unwrap();
-        assert!(super::publish(&db,&root,&publish_input(&proposal)).unwrap_err().contains("taxonomy_conflict"));
+        let (_temp, db, root, input, evidence) = knowledge_fixture();
+        let plan = json!({"outcome":"new","path":"Guide.md","rationale":"Reuse guide"});
+        let proposal = prepare_from_plan(&db, &root, &input, &evidence, &[], plan).unwrap();
+        fs::write(root.join("New external.md"), "External").unwrap();
+        assert!(super::publish(&db, &root, &publish_input(&proposal))
+            .unwrap_err()
+            .contains("taxonomy_conflict"));
         assert!(!root.join("Guide.md").exists());
-        let mut stale=input.clone();stale["expectedKnowledgeContentHash"]=json!("stale");
-        let mut c=database::open(&db).unwrap();let tx=c.transaction().unwrap();
-        assert!(snapshot(&tx,&stale).is_err());
+        let mut stale = input.clone();
+        stale["expectedKnowledgeContentHash"] = json!("stale");
+        let mut c = database::open(&db).unwrap();
+        let tx = c.transaction().unwrap();
+        assert!(snapshot(&tx, &stale).is_err());
     }
 
     #[test]
@@ -2124,6 +3028,20 @@ mod tests {
     async fn archive_prepare_dispatches_registered_prompt_and_replays_without_provider() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let (temp, db, root, input, _) = knowledge_fixture();
+        let managed_path = "Reports/report-f0000000-0000-0000-0000-000000000001.md";
+        let moved_path = "PrivateMovedReportFixture.md";
+        fs::create_dir_all(root.join("Reports")).unwrap();
+        fs::write(root.join(managed_path), "# PrivateManagedTitleFixture").unwrap();
+        fs::write(
+            root.join(moved_path),
+            "---\nllm_wiki_kind: report\n---\n# PrivateMovedTitleFixture",
+        )
+        .unwrap();
+        fs::write(
+            root.join("PublicTaxonomyFixture.md"),
+            "# PublicTaxonomyTitleFixture",
+        )
+        .unwrap();
         let settings_path = temp.path().join("settings.json");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -2161,64 +3079,180 @@ mod tests {
             String::from_utf8(request).unwrap()
         });
 
-        let proposal = prepare(&db,&settings_path,&root,&SemanticEngine::new(None),&input).await.unwrap();
-        let request=server.await.unwrap();
+        let proposal = prepare(
+            &db,
+            &settings_path,
+            &root,
+            &SemanticEngine::new(None),
+            &input,
+        )
+        .await
+        .unwrap();
+        let request = server.await.unwrap();
         assert!(request.contains("Organize the supplied reviewed Knowledge"));
         assert!(request.contains("overlapCandidates") && request.contains("taxonomy"));
         assert!(request.contains("retrievedContextEstimatedTokens"));
         assert!(request.contains("Approval flow"));
+        assert!(request.contains("PublicTaxonomyTitleFixture"));
+        for private in [
+            managed_path,
+            moved_path,
+            "PrivateManagedTitleFixture",
+            "PrivateMovedTitleFixture",
+        ] {
+            assert!(
+                !request.contains(private),
+                "{private} escaped archive isolation"
+            );
+        }
         assert!(!root.join("Approval.md").exists());
         // The one-response server has exited; replay must not call the model.
-        assert_eq!(prepare(&db,&settings_path,&root,&SemanticEngine::new(None),&input).await.unwrap(),proposal);
+        assert_eq!(
+            prepare(
+                &db,
+                &settings_path,
+                &root,
+                &SemanticEngine::new(None),
+                &input
+            )
+            .await
+            .unwrap(),
+            proposal
+        );
+    }
+
+    #[test]
+    fn archive_inventory_keeps_managed_and_moved_reports_out_of_ai_taxonomy() {
+        let (_temp, _db, root, _) = fixture();
+        fs::create_dir_all(root.join("Reports")).unwrap();
+        fs::write(
+            root.join("Reports/report-00000000-0000-0000-0000-000000000001.md"),
+            [0xff, 0xfe],
+        )
+        .unwrap();
+        assert_eq!(
+            bytes_at(
+                &root,
+                "Reports/report-00000000-0000-0000-0000-000000000002.md"
+            )
+            .unwrap_err(),
+            "archive_target_conflict: report files are managed separately"
+        );
+        fs::write(
+            root.join("moved-report.md"),
+            "---\nllm_wiki_kind: report\n---\n# Private moved report",
+        )
+        .unwrap();
+        fs::write(root.join("ordinary.md"), "# Ordinary knowledge").unwrap();
+        let entries = inventory(&root).unwrap();
+        assert!(entries.iter().any(|item| item["path"] == "ordinary.md"));
+        assert!(!entries.iter().any(|item| {
+            item["path"] == "moved-report.md"
+                || item["path"].as_str().unwrap().starts_with("Reports/")
+        }));
+    }
+
+    #[test]
+    fn archive_cannot_overwrite_a_report_at_the_approved_destination() {
+        let (_temp, db, root, input) = fixture();
+        let source = root.join("Approval.md");
+        let before = fs::read(&source).unwrap();
+        let proposal = organize(&db, &root, &input).unwrap();
+        let taxonomy = inventory(&root).unwrap();
+        let target = root.join("Guides/Approval.md");
+        assert!(!target.exists());
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let private_report = b"---\nllm_wiki_kind: report\n---\n# Private report";
+        fs::write(&target, private_report).unwrap();
+        assert_eq!(inventory(&root).unwrap(), taxonomy);
+        assert_eq!(
+            publish(&db, &root, &publish_input(&proposal)).unwrap_err(),
+            "archive_target_conflict: report files are managed separately"
+        );
+        assert_eq!(fs::read(&target).unwrap(), private_report);
+        assert_eq!(fs::read(&source).unwrap(), before);
+        let connection = database::open(&db).unwrap();
+        let operation_exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM knowledge_archive_operations WHERE operation_id = 'publish-one')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!operation_exists);
     }
 
     #[test]
     fn archive_inventory_budget_keeps_thousand_notes_outside_write_locks() {
-        let (_temp,_db,root,_)=fixture();
-        let body=format!("# Existing note\n{}", "useful knowledge ".repeat(625));
-        for n in 0..1000 { fs::write(root.join(format!("note-{n:04}.md")),&body).unwrap(); }
-        let started=std::time::Instant::now();
-        let notes=inventory(&root).unwrap();
-        let elapsed=started.elapsed();
-        assert_eq!(notes.len(),1001);
-        eprintln!("archive inventory 1001 notes/~10MB: {}ms",elapsed.as_millis());
+        let (_temp, _db, root, _) = fixture();
+        let body = format!("# Existing note\n{}", "useful knowledge ".repeat(625));
+        for n in 0..1000 {
+            fs::write(root.join(format!("note-{n:04}.md")), &body).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let notes = inventory(&root).unwrap();
+        let elapsed = started.elapsed();
+        assert_eq!(notes.len(), 1001);
+        eprintln!(
+            "archive inventory 1001 notes/~10MB: {}ms",
+            elapsed.as_millis()
+        );
         assert!(elapsed < std::time::Duration::from_secs(3));
     }
 
     #[test]
     fn archive_recovery_finishes_each_partial_file_boundary() {
         for completed_steps in 0..=2 {
-            let (_temp,db,root,input)=fixture();
-            let proposal=organize(&db,&root,&input).unwrap();
-            super::publish(&db,&root,&publish_input(&proposal)).unwrap();
-            let c=database::open(&db).unwrap();
+            let (_temp, db, root, input) = fixture();
+            let proposal = organize(&db, &root, &input).unwrap();
+            super::publish(&db, &root, &publish_input(&proposal)).unwrap();
+            let c = database::open(&db).unwrap();
             let steps=c.prepare("SELECT path,before_bytes FROM knowledge_archive_steps WHERE operation_id='publish-one' ORDER BY ordinal").unwrap().query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<Vec<u8>>>(1)?))).unwrap().collect::<std::result::Result<Vec<_>,_>>().unwrap();
             // Reproduce a process stopping after each durable per-file boundary.
-            for (path,before) in steps.iter().skip(completed_steps) {
-                let target=root.join(path);
-                if let Some(bytes)=before { fs::write(target,bytes).unwrap(); }
-                else if target.exists() { fs::remove_file(target).unwrap(); }
+            for (path, before) in steps.iter().skip(completed_steps) {
+                let target = root.join(path);
+                if let Some(bytes) = before {
+                    fs::write(target, bytes).unwrap();
+                } else if target.exists() {
+                    fs::remove_file(target).unwrap();
+                }
             }
             c.execute("UPDATE knowledge_archive_operations SET state='approved' WHERE operation_id='publish-one'",[]).unwrap();
-            assert_eq!(recover_pending(&db,&root,&SemanticEngine::new(None)).unwrap(),1);
+            assert_eq!(
+                recover_pending(&db, &root, &SemanticEngine::new(None)).unwrap(),
+                1
+            );
             assert!(!root.join("Approval.md").exists());
             assert!(root.join("Guides/Approval.md").exists());
-            assert_eq!(status(&db,&json!({"operationId":"publish-one"})).unwrap()["state"],"complete");
+            assert_eq!(
+                status(&db, &json!({"operationId":"publish-one"})).unwrap()["state"],
+                "complete"
+            );
         }
     }
 
     #[test]
     fn archive_reopen_overlays_proposal_state_and_retry_restarts_pending_status() {
-        let (_temp,db,root,input,evidence)=knowledge_fixture();
-        let proposal=prepare_from_plan(&db,&root,&input,&evidence,&[],json!({"outcome":"new","path":"Guide.md","rationale":"Reuse guide"})).unwrap();
-        super::publish(&db,&root,&publish_input(&proposal)).unwrap();
-        let c=database::open(&db).unwrap();
-        set_state(&c,"publish-one","index_failed","temporary index failure").unwrap();
-        assert_eq!(retry_index(&db,&json!({"operationId":"publish-one"})).unwrap()["state"],"index_pending");
-        finish_index(&db,&root,&SemanticEngine::new(None),"publish-one").unwrap();
-        let reopened=review_state(&db,"task").unwrap();
-        assert_eq!(reopened["proposals"][0]["state"],"applied");
-        assert_eq!(reopened["operations"][0]["state"],"complete");
+        let (_temp, db, root, input, evidence) = knowledge_fixture();
+        let proposal = prepare_from_plan(
+            &db,
+            &root,
+            &input,
+            &evidence,
+            &[],
+            json!({"outcome":"new","path":"Guide.md","rationale":"Reuse guide"}),
+        )
+        .unwrap();
+        super::publish(&db, &root, &publish_input(&proposal)).unwrap();
+        let c = database::open(&db).unwrap();
+        set_state(&c, "publish-one", "index_failed", "temporary index failure").unwrap();
+        assert_eq!(
+            retry_index(&db, &json!({"operationId":"publish-one"})).unwrap()["state"],
+            "index_pending"
+        );
+        finish_index(&db, &root, &SemanticEngine::new(None), "publish-one").unwrap();
+        let reopened = review_state(&db, "task").unwrap();
+        assert_eq!(reopened["proposals"][0]["state"], "applied");
+        assert_eq!(reopened["operations"][0]["state"], "complete");
     }
-
 }

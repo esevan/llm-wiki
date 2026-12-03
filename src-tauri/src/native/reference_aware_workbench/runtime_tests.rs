@@ -87,24 +87,34 @@ impl Fixture {
         execute(&self.db, &self.vault, name, &input)
     }
 }
-// An actual HTTP provider exercises the registry -> request parser -> stored job path.
-fn provider(
-    f: &Fixture,
-    turns: usize,
-    delay_last: bool,
-    optional: bool,
-) -> (
+type ProviderFixture = (
     Arc<Mutex<Vec<Value>>>,
     mpsc::Receiver<()>,
     mpsc::Sender<()>,
     std::thread::JoinHandle<()>,
-) {
-    provider_mode(f,turns,delay_last,optional,false)
+);
+
+// An actual HTTP provider exercises the registry -> request parser -> stored job path.
+fn provider(f: &Fixture, turns: usize, delay_last: bool, optional: bool) -> ProviderFixture {
+    provider_mode(f, turns, delay_last, optional, false)
 }
-fn provider_mode(f:&Fixture,turns:usize,delay_last:bool,optional:bool,standalone:bool)->(Arc<Mutex<Vec<Value>>>,mpsc::Receiver<()>,mpsc::Sender<()>,std::thread::JoinHandle<()>) {
-    provider_variant(f,turns,delay_last,optional,standalone,false)
+fn provider_mode(
+    f: &Fixture,
+    turns: usize,
+    delay_last: bool,
+    optional: bool,
+    standalone: bool,
+) -> ProviderFixture {
+    provider_variant(f, turns, delay_last, optional, standalone, false)
 }
-fn provider_variant(f:&Fixture,turns:usize,delay_last:bool,optional:bool,standalone:bool,sparse:bool)->(Arc<Mutex<Vec<Value>>>,mpsc::Receiver<()>,mpsc::Sender<()>,std::thread::JoinHandle<()>) {
+fn provider_variant(
+    f: &Fixture,
+    turns: usize,
+    delay_last: bool,
+    optional: bool,
+    standalone: bool,
+    sparse: bool,
+) -> ProviderFixture {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     settings::save_provider(
@@ -118,7 +128,7 @@ fn provider_variant(f:&Fixture,turns:usize,delay_last:bool,optional:bool,standal
     let (go_tx, go_rx) = mpsc::channel();
     let handle = std::thread::spawn(move || {
         for request_index in 0..turns * 3 + usize::from(optional) - usize::from(standalone) {
-            let i=request_index+usize::from(standalone);
+            let i = request_index + usize::from(standalone);
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(Duration::from_secs(10)))
@@ -161,12 +171,18 @@ fn provider_variant(f:&Fixture,turns:usize,delay_last:bool,optional:bool,standal
             .unwrap();
             log.lock().unwrap().push(context.clone());
             let output = if sparse {
-                if i%3==1 {
-                    assert_eq!(context["session"]["taskSnapshot"]["title"],"Original contract");
+                if i % 3 == 1 {
+                    assert_eq!(
+                        context["session"]["taskSnapshot"]["title"],
+                        "Original contract"
+                    );
                     json!({"retrieval":{"needed":true}})
                 } else {
-                    assert_eq!(context["context"]["session"]["taskSnapshot"]["title"],"Original contract");
-                    assert_eq!(context["retrievalOutcome"],"unverified");
+                    assert_eq!(
+                        context["context"]["session"]["taskSnapshot"]["title"],
+                        "Original contract"
+                    );
+                    assert_eq!(context["retrievalOutcome"], "unverified");
                     json!({"preview":{"goal":"New goal"}})
                 }
             } else if i == turns * 3 {
@@ -183,10 +199,12 @@ fn provider_variant(f:&Fixture,turns:usize,delay_last:bool,optional:bool,standal
                     _ => {
                         assert_eq!(context["retrievalOutcome"], "results");
                         let r = &context["references"][0];
-                        let wire = &request["response_format"]["json_schema"]["schema"]["properties"]["claimSources"]["items"]["properties"];
+                        let wire = &request["response_format"]["json_schema"]["schema"]
+                            ["properties"]["claimSources"]["items"]["properties"];
                         assert_eq!(wire["referenceId"]["enum"], json!([r["referenceId"]]));
                         assert!(wire.get("documentId").is_none());
-                        let title_schema = &request["response_format"]["json_schema"]["schema"]["properties"]["preview"]["properties"]["title"];
+                        let title_schema = &request["response_format"]["json_schema"]["schema"]
+                            ["properties"]["preview"]["properties"]["title"];
                         assert_eq!(title_schema["maxLength"], 70);
                         assert_eq!(title_schema["type"], "string");
                         assert!(r["referenceId"].as_str().unwrap().starts_with("ref_"));
@@ -232,7 +250,15 @@ async fn command_job_provider_retrieves_before_preview_and_explicit_apply_is_ato
     }
 
     let c = database::open(&f.db).unwrap();
-    assert_eq!(c.query_row("SELECT prompt_version FROM ai_jobs_v2 WHERE task_kind='refinement_preview' LIMIT 1", [], |r| r.get::<_,i64>(0)).unwrap(),4);
+    assert_eq!(
+        c.query_row(
+            "SELECT prompt_version FROM ai_jobs_v2 WHERE task_kind='refinement_preview' LIMIT 1",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        4
+    );
     assert_eq!(c.query_row("SELECT prompt_version FROM work_preview_versions WHERE derivation_kind='generated' LIMIT 1", [], |r| r.get::<_,i64>(0)).unwrap(),4);
     assert_eq!(
         c.query_row(
@@ -393,7 +419,11 @@ fn planner_accepts_unicode_queries_and_rejects_blank_or_over_budget_queries() {
     let mut request = intent(true);
     request["queries"] = json!(["\u{d55c}".repeat(500)]);
     assert!(validate_planner(&json!({"retrieval":request})).is_ok());
-    for bad in [json!(["\u{d55c}".repeat(501)]),json!(["valid", " "]),json!(["1","2","3","4","5"])] {
+    for bad in [
+        json!(["\u{d55c}".repeat(501)]),
+        json!(["valid", " "]),
+        json!(["1", "2", "3", "4", "5"]),
+    ] {
         request["queries"] = bad;
         assert!(validate_planner(&json!({"retrieval":request})).is_err());
     }
@@ -552,33 +582,96 @@ async fn actual_retrieval_applies_aspects_filters_and_bounded_requery() {
     assert!(validate_planner(&json!({"retrieval":request})).is_err());
 }
 
-
 #[tokio::test]
 async fn standalone_initial_generation_uses_exact_heads_and_registered_job() {
-    let f=Fixture::new().await;
-    let(seen,_,_,server)=provider_mode(&f,1,false,false,true);
-    let input=json!({"operationId":"initial-preview","sessionId":f.session,"expectedContextRevision":"refinement:0","expectedTaskRevision":1,"locale":"en"});
-    let queued=task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.reference-generate",&input).await.unwrap();
-    let replay=task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.reference-generate",&input).await.unwrap();
-    assert_eq!(queued,replay);f.wait_jobs(1).await;server.join().unwrap();
-    assert_eq!(seen.lock().unwrap().len(),2);
-    let workspace=f.op("task-refinement.reference-workspace",json!({})).unwrap();assert_eq!(workspace["preview"]["currentVersion"],1);
-    let c=database::open(&f.db).unwrap();
-    assert_eq!(c.query_row("SELECT count(*) FROM refinement_messages",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-    assert_eq!(c.query_row("SELECT prompt_id FROM ai_jobs_v2 LIMIT 1",[],|r|r.get::<_,String>(0)).unwrap(),"work_preview_finalizer");
+    let f = Fixture::new().await;
+    let (seen, _, _, server) = provider_mode(&f, 1, false, false, true);
+    let input = json!({"operationId":"initial-preview","sessionId":f.session,"expectedContextRevision":"refinement:0","expectedTaskRevision":1,"locale":"en"});
+    let queued = task_assistance::execute(
+        &f.db,
+        &f.settings,
+        &f.vault,
+        SemanticEngine::new(None),
+        "task-refinement.reference-generate",
+        &input,
+    )
+    .await
+    .unwrap();
+    let replay = task_assistance::execute(
+        &f.db,
+        &f.settings,
+        &f.vault,
+        SemanticEngine::new(None),
+        "task-refinement.reference-generate",
+        &input,
+    )
+    .await
+    .unwrap();
+    assert_eq!(queued, replay);
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["preview"]["currentVersion"], 1);
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM refinement_messages", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        c.query_row("SELECT prompt_id FROM ai_jobs_v2 LIMIT 1", [], |r| r
+            .get::<_, String>(0))
+            .unwrap(),
+        "work_preview_finalizer"
+    );
 }
 #[tokio::test]
 async fn mention_drafts_lookup_and_sending_preserve_exact_bindings() {
-    let f=Fixture::new().await;
-    let results=f.op("task-refinement.reference-list",json!({"query":"approval"})).unwrap();
-    let mut mention=results["items"][0].clone();mention["mentionId"]=json!("m1");mention["displayLabel"]=json!("Approval");
-    let draft=json!({"operationId":"save-mention","sessionId":f.session,"expectedDraftRevision":0,"text":"Use @Approval","mentions":[mention.clone()]});
-    let saved=task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.mention-draft",&draft).await.unwrap();
-    assert_eq!(f.op("task-refinement.reference-workspace",json!({})).unwrap()["mentionDraft"]["text"],"Use @Approval");
-    let mut c=database::open(&f.db).unwrap();assert_eq!(c.query_row("SELECT count(*) FROM refinement_messages",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-    let tx=database::immediate_transaction(&mut c).unwrap();bind_sent_mentions_tx(&tx,&f.session,&saved["mentions"]).unwrap();tx.commit().unwrap();
-    assert_eq!(sent_mention_references(&c,&f.session).unwrap()[0]["documentVersion"],mention["documentVersion"]);
-    assert_eq!(mention_draft(&c,&f.session).unwrap()["text"],"");
+    let f = Fixture::new().await;
+    let results = f
+        .op(
+            "task-refinement.reference-list",
+            json!({"query":"approval"}),
+        )
+        .unwrap();
+    let mut mention = results["items"][0].clone();
+    mention["mentionId"] = json!("m1");
+    mention["displayLabel"] = json!("Approval");
+    let draft = json!({"operationId":"save-mention","sessionId":f.session,"expectedDraftRevision":0,"text":"Use @Approval","mentions":[mention.clone()]});
+    let saved = task_assistance::execute(
+        &f.db,
+        &f.settings,
+        &f.vault,
+        SemanticEngine::new(None),
+        "task-refinement.mention-draft",
+        &draft,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        f.op("task-refinement.reference-workspace", json!({}))
+            .unwrap()["mentionDraft"]["text"],
+        "Use @Approval"
+    );
+    let mut c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM refinement_messages", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let tx = database::immediate_transaction(&mut c).unwrap();
+    bind_sent_mentions_tx(&tx, &f.session, &saved["mentions"]).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(
+        sent_mention_references(&c, &f.session).unwrap()[0]["documentVersion"],
+        mention["documentVersion"]
+    );
+    assert_eq!(mention_draft(&c, &f.session).unwrap()["text"], "");
 }
 
 #[tokio::test]
@@ -592,28 +685,50 @@ async fn exact_reference_open_resolves_moves_and_optional_findings() {
     let mut findings = Value::Null;
     for _ in 0..300 {
         findings = current_findings(&c, &f.session).unwrap();
-        if !findings.as_array().unwrap().is_empty() { break; }
+        if !findings.as_array().unwrap().is_empty() {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let mut binding = findings[0]["references"][0].clone();
     assert!(binding.is_object());
-    let workspace = execute(&f.db, &f.vault, "task-refinement.reference-workspace", &json!({"sessionId":f.session})).unwrap();
-    execute(&f.db, &f.vault, "task-refinement.reference-edit", &json!({
-        "operationId":"edit-before-open", "sessionId":f.session, "version":1,
-        "expectedCurrentPreviewVersion":1,
-        "expectedContentHash":workspace["preview"]["current"]["contentHash"],
-        "fields":fields()
-    })).unwrap();
+    let workspace = execute(
+        &f.db,
+        &f.vault,
+        "task-refinement.reference-workspace",
+        &json!({"sessionId":f.session}),
+    )
+    .unwrap();
+    execute(
+        &f.db,
+        &f.vault,
+        "task-refinement.reference-edit",
+        &json!({
+            "operationId":"edit-before-open", "sessionId":f.session, "version":1,
+            "expectedCurrentPreviewVersion":1,
+            "expectedContentHash":workspace["preview"]["current"]["contentHash"],
+            "fields":fields()
+        }),
+    )
+    .unwrap();
     // Historical investigation-only references keep their original context.
-    c.execute("DELETE FROM work_preview_references", []).unwrap();
-    std::fs::rename(f.vault.join("Knowledge/approval.md"), f.vault.join("Knowledge/moved.md")).unwrap();
+    c.execute("DELETE FROM work_preview_references", [])
+        .unwrap();
+    std::fs::rename(
+        f.vault.join("Knowledge/approval.md"),
+        f.vault.join("Knowledge/moved.md"),
+    )
+    .unwrap();
     vault::index(&f.db, &f.vault, &SemanticEngine::new(None), false, false).unwrap();
     binding["sessionId"] = json!(f.session);
     binding["version"] = json!(1);
     binding["path"] = json!("../../outside.md");
     let opened = execute(&f.db, &f.vault, "task-refinement.reference-open", &binding).unwrap();
     assert_eq!(opened["source"]["path"], "Knowledge/moved.md");
-    assert!(opened["source"]["markdown"].as_str().unwrap().contains("approval before"));
+    assert!(opened["source"]["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("approval before"));
     binding["documentVersion"] = json!("wrong-version");
     assert!(execute(&f.db, &f.vault, "task-refinement.reference-open", &binding).is_err());
 }
@@ -625,75 +740,146 @@ async fn workspace_returns_exact_usage_metadata_and_persisted_assumption_status(
     f.message("projection-metadata").await;
     f.wait_jobs(1).await;
     server.join().unwrap();
-    let workspace = f.op("task-refinement.reference-workspace", json!({})).unwrap();
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
     let preview = workspace["preview"]["id"].as_str().unwrap();
     let binding = &workspace["preview"]["current"]["references"][0];
     assert_eq!(binding["informationType"], "knowledge");
-    assert!(workspace["interactions"].as_array().unwrap().iter().any(|fact|
-        fact["kind"] == "used" && fact["documentId"] == binding["documentId"]
-        && fact["documentVersion"] == binding["documentVersion"] && fact["section"] == binding["section"]));
+    assert!(workspace["interactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|fact| fact["kind"] == "used"
+            && fact["documentId"] == binding["documentId"]
+            && fact["documentVersion"] == binding["documentVersion"]
+            && fact["section"] == binding["section"]));
     let c = database::open(&f.db).unwrap();
     c.execute("INSERT INTO work_preview_assumptions(preview_id,version,id,text,status,basis) VALUES(?,1,'confirmed','Recorded condition','confirmed','source')", [preview]).unwrap();
-    let saved = f.op("task-refinement.reference-version", json!({"version":1})).unwrap();
+    let saved = f
+        .op("task-refinement.reference-version", json!({"version":1}))
+        .unwrap();
     assert_eq!(saved["assumptions"][0]["status"], "confirmed");
     assert_eq!(saved["assumptions"][0]["basis"], "source");
-    let refreshed = f.op("task-refinement.reference-workspace", json!({})).unwrap();
-    assert_eq!(refreshed["preview"]["current"]["assumptions"], saved["assumptions"]);
+    let refreshed = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(
+        refreshed["preview"]["current"]["assumptions"],
+        saved["assumptions"]
+    );
 }
 
 #[test]
 fn missing_preview_fields_preserve_task_patch_and_never_invent_evidence() {
-    let context=json!({"context":{"session":{"taskSnapshot":{"title":"Original title","detail":"Exact existing detail","outcome":"Existing goal","scope":"Existing scope","nonGoals":"Keep out"}}},"planner":{"generationStatus":"partial"}});
-    let mut output=json!({"preview":{"goal":"New goal"}});
-    normalize_response(crate::workflow_foundation::PromptId::WorkPreviewFinalizer,&mut output,&context);
+    let context = json!({"context":{"session":{"taskSnapshot":{"title":"Original title","detail":"Exact existing detail","outcome":"Existing goal","scope":"Existing scope","nonGoals":"Keep out"}}},"planner":{"generationStatus":"partial"}});
+    let mut output = json!({"preview":{"goal":"New goal"}});
+    normalize_response(
+        crate::workflow_foundation::PromptId::WorkPreviewFinalizer,
+        &mut output,
+        &context,
+    );
     validate_output(&output).unwrap();
-    assert_eq!(output["preview"]["description"],"Exact existing detail");
-    assert_eq!(output["generationStatus"],"partial");
-    let mut patch=task_fields(&output["preview"]);
-    preserve_omitted_task_fields(&mut patch,&output["omittedPreviewFields"]);
-    assert_eq!(patch,json!({"outcome":"New goal"}));
-    assert_eq!(output["claimSources"],json!([]));
-    assert_eq!(output["optionalInvestigation"]["needed"],false);
+    assert_eq!(output["preview"]["description"], "Exact existing detail");
+    assert_eq!(output["generationStatus"], "partial");
+    let mut patch = task_fields(&output["preview"]);
+    preserve_omitted_task_fields(&mut patch, &output["omittedPreviewFields"]);
+    assert_eq!(patch, json!({"outcome":"New goal"}));
+    assert_eq!(output["claimSources"], json!([]));
+    assert_eq!(output["optionalInvestigation"]["needed"], false);
 }
 #[test]
 fn incomplete_planner_skips_lookup_without_claiming_adequate_evidence() {
-    for mut output in [json!({}),json!({"retrieval":{"needed":true}})] {
-        normalize_response(crate::workflow_foundation::PromptId::WorkPreviewPlanner,&mut output,&Value::Null);
+    for mut output in [json!({}), json!({"retrieval":{"needed":true}})] {
+        normalize_response(
+            crate::workflow_foundation::PromptId::WorkPreviewPlanner,
+            &mut output,
+            &Value::Null,
+        );
         validate_planner_output(&output).unwrap();
         assert!(!validate_planner(&output).unwrap().needed);
-        assert_eq!(output["generationStatus"],"partial");
+        assert_eq!(output["generationStatus"], "partial");
     }
-    for mut output in [json!({"retrieval":{"needed":"yes"}}),json!({"retrieval":{"needed":true,"queries":"wrong"}})] {
-        normalize_response(crate::workflow_foundation::PromptId::WorkPreviewPlanner,&mut output,&Value::Null);
+    for mut output in [
+        json!({"retrieval":{"needed":"yes"}}),
+        json!({"retrieval":{"needed":true,"queries":"wrong"}}),
+    ] {
+        normalize_response(
+            crate::workflow_foundation::PromptId::WorkPreviewPlanner,
+            &mut output,
+            &Value::Null,
+        );
         assert!(validate_planner_output(&output).is_err());
     }
 }
 
 #[tokio::test]
 async fn sparse_no_run_generation_keeps_two_calls_and_persists_partial_preview() {
-    let f=Fixture::new().await;
+    let f = Fixture::new().await;
     database::open(&f.db).unwrap().execute("UPDATE task_revisions SET validation_criteria='Original acceptance criterion' WHERE task_id=? AND revision=1",[&f.task]).unwrap();
-    let(seen,_,_,server)=provider_variant(&f,1,false,false,true,true);
+    let (seen, _, _, server) = provider_variant(&f, 1, false, false, true, true);
     task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.reference-generate",&json!({"operationId":"sparse","sessionId":f.session,"expectedContextRevision":"refinement:0","expectedTaskRevision":1,"locale":"en"})).await.unwrap();
-    f.wait_jobs(1).await;server.join().unwrap();
-    assert_eq!(seen.lock().unwrap().len(),2);
-    let workspace=f.op("task-refinement.reference-workspace",json!({})).unwrap();
-    assert_eq!(workspace["preview"]["currentVersion"],1,"{workspace}");
-    assert_eq!(workspace["generationStatus"],"partial");
-    let current=&workspace["preview"]["current"];
-    let mut edited=current["fields"].clone();
-    edited["goal"]=json!("User edited goal");
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["preview"]["currentVersion"], 1, "{workspace}");
+    assert_eq!(workspace["generationStatus"], "partial");
+    let current = &workspace["preview"]["current"];
+    let mut edited = current["fields"].clone();
+    edited["goal"] = json!("User edited goal");
     let edit=f.op("task-refinement.reference-edit",json!({"operationId":"edit-sparse-goal","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":current["contentHash"],"fields":edited})).unwrap();
-    let workspace=f.op("task-refinement.reference-workspace",json!({})).unwrap();
-    assert!(workspace["preview"]["current"]["omittedPreviewFields"].as_array().unwrap().contains(&json!("completionCriteria")));
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert!(workspace["preview"]["current"]["omittedPreviewFields"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("completionCriteria")));
     let result=f.op("task-refinement.reference-apply",json!({"operationId":"apply-sparse","version":2,"expectedCurrentPreviewVersion":2,"expectedContentHash":edit["contentHash"],"expectedTaskRevision":1})).unwrap();
-    assert_eq!(result["task"]["taskRevision"],2);
-    let c=database::open(&f.db).unwrap();
-    let saved:(String,String,String)=c.query_row("SELECT title,detail,outcome FROM task_revisions WHERE task_id=? AND revision=2",[&f.task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
-    assert_eq!(saved,("Original contract".into(),"User text".into(),"User edited goal".into()));
-    assert_eq!(c.query_row("SELECT validation_criteria FROM task_revisions WHERE task_id=? AND revision=2",[&f.task],|r|r.get::<_,String>(0)).unwrap(),"Original acceptance criterion");
-    assert_eq!(c.query_row("SELECT count(*) FROM task_work_session_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-    assert_eq!(c.query_row("SELECT detail FROM task_revisions WHERE task_id=? AND revision=1",[&f.task],|r|r.get::<_,String>(0)).unwrap(),"User text");
+    assert_eq!(result["task"]["taskRevision"], 2);
+    let c = database::open(&f.db).unwrap();
+    let saved: (String, String, String) = c
+        .query_row(
+            "SELECT title,detail,outcome FROM task_revisions WHERE task_id=? AND revision=2",
+            [&f.task],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        saved,
+        (
+            "Original contract".into(),
+            "User text".into(),
+            "User edited goal".into()
+        )
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT validation_criteria FROM task_revisions WHERE task_id=? AND revision=2",
+            [&f.task],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Original acceptance criterion"
+    );
+    assert_eq!(
+        c.query_row("SELECT count(*) FROM task_work_session_runs", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT detail FROM task_revisions WHERE task_id=? AND revision=1",
+            [&f.task],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "User text"
+    );
 }
 
 #[tokio::test]
@@ -703,73 +889,147 @@ async fn title_edits_and_apply_complete_capture_and_task_refinement_without_losi
         let f = Fixture::new().await;
         if capture_mode {
             let c = database::open(&f.db).unwrap();
-            c.execute("INSERT INTO captures(id,text) VALUES('title-capture','Review approval')", []).unwrap();
-            c.execute("UPDATE refinement_sessions SET task_id=NULL,capture_id='title-capture' WHERE id=?", [&f.session]).unwrap();
+            c.execute(
+                "INSERT INTO captures(id,text) VALUES('title-capture','Review approval')",
+                [],
+            )
+            .unwrap();
+            c.execute(
+                "UPDATE refinement_sessions SET task_id=NULL,capture_id='title-capture' WHERE id=?",
+                [&f.session],
+            )
+            .unwrap();
         }
         let (_, _, _, server) = provider(&f, 1, false, false);
         // The mocked model receives the actual chat and emits its new title through
         // the real HTTP schema, parser, version persistence and Apply transaction.
         task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.message",
             &json!({"operationId":"title-chat","sessionId":f.session,"message":"제목을 새 승인 제목 😀으로 바꿔줘","locale":"ko","autoReview":false})).await.unwrap();
-        f.wait_jobs(1).await; server.join().unwrap();
-        let ws = f.op("task-refinement.reference-workspace",json!({})).unwrap();
+        f.wait_jobs(1).await;
+        server.join().unwrap();
+        let ws = f
+            .op("task-refinement.reference-workspace", json!({}))
+            .unwrap();
         let first = &ws["preview"]["current"];
         assert_eq!(first["fields"]["title"], "새 승인 제목 😀");
         let mut fields = first["fields"].clone();
         fields["title"] = json!("가".repeat(71));
         let edit = json!({"operationId":"bad-title","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":first["contentHash"],"fields":fields});
-        assert!(f.op("task-refinement.reference-edit",edit).unwrap_err().contains("70"));
+        assert!(f
+            .op("task-refinement.reference-edit", edit)
+            .unwrap_err()
+            .contains("70"));
         fields["title"] = json!("😀".repeat(70));
         f.op("task-refinement.reference-edit",json!({"operationId":"good-title","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":first["contentHash"],"fields":fields})).unwrap();
-        let edited = f.op("task-refinement.reference-workspace",json!({})).unwrap()["preview"]["current"].clone();
-        let comparison=f.op("task-refinement.reference-compare",json!({"left":1,"right":2})).unwrap();
-        assert!(comparison["comparison"]["fields"].as_array().unwrap().iter().any(|f|f["key"]=="title" && f["state"]=="changed"));
-        assert_eq!(edited["references"],first["references"]);
-        assert_eq!(edited["assumptions"],first["assumptions"]);
+        let edited = f
+            .op("task-refinement.reference-workspace", json!({}))
+            .unwrap()["preview"]["current"]
+            .clone();
+        let comparison = f
+            .op(
+                "task-refinement.reference-compare",
+                json!({"left":1,"right":2}),
+            )
+            .unwrap();
+        assert!(comparison["comparison"]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["key"] == "title" && f["state"] == "changed"));
+        assert_eq!(edited["references"], first["references"]);
+        assert_eq!(edited["assumptions"], first["assumptions"]);
         assert!(f.op("task-refinement.reference-apply",json!({"operationId":"old-head","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":first["contentHash"],"expectedTaskRevision":first["taskRevision"]})).is_err());
         let result = f.op("task-refinement.reference-apply",json!({"operationId":"title-apply","version":2,"expectedCurrentPreviewVersion":2,"expectedContentHash":edited["contentHash"],"expectedTaskRevision":edited["taskRevision"]})).unwrap();
         let task_id = result["task"]["id"].as_str().unwrap();
-        if !capture_mode { assert_eq!(task_id,f.task); }
-        let service=TaskApplicationService::new(&f.db);
-        let saved=service.execute("task.get",&json!({"taskId":task_id})).unwrap();
-        assert_eq!(saved["title"],"😀".repeat(70));
-        assert_eq!(saved["refinedRevision"],saved["taskRevision"]);
-        let board=service.execute("workbench.get",&json!({})).unwrap();
-        assert!(!board["refiningShortcuts"].as_array().unwrap().iter().any(|s|s["id"]==task_id || s["id"]=="title-capture"));
-        let c=database::open(&f.db).unwrap();
-        assert_eq!(c.query_row("SELECT state FROM refinement_sessions WHERE id=?",[&f.session],|r|r.get::<_,String>(0)).unwrap(),"completed");
-        assert!(c.query_row("SELECT count(*) FROM reference_interactions WHERE kind='adopted'",[],|r|r.get::<_,i64>(0)).unwrap()>0);
+        if !capture_mode {
+            assert_eq!(task_id, f.task);
+        }
+        let service = TaskApplicationService::new(&f.db);
+        let saved = service
+            .execute("task.get", &json!({"taskId":task_id}))
+            .unwrap();
+        assert_eq!(saved["title"], "😀".repeat(70));
+        assert_eq!(saved["refinedRevision"], saved["taskRevision"]);
+        let board = service.execute("workbench.get", &json!({})).unwrap();
+        assert!(!board["refiningShortcuts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == task_id || s["id"] == "title-capture"));
+        let c = database::open(&f.db).unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT state FROM refinement_sessions WHERE id=?",
+                [&f.session],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "completed"
+        );
+        assert!(
+            c.query_row(
+                "SELECT count(*) FROM reference_interactions WHERE kind='adopted'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap()
+                > 0
+        );
     }
 }
 
 #[tokio::test]
-async fn existing_long_titles_are_preserved_but_new_titles_and_legacy_preview_apply_are_validated() {
+async fn existing_long_titles_are_preserved_but_new_titles_and_legacy_preview_apply_are_validated()
+{
     use crate::application::task_service::TaskApplicationService;
-    let f=Fixture::new().await;
-    let service=TaskApplicationService::new(&f.db);
+    let f = Fixture::new().await;
+    let service = TaskApplicationService::new(&f.db);
     assert!(service.execute("task.create",&json!({"operationId":"too-long-create","inputText":"가".repeat(71),"title":"가".repeat(71)})).unwrap_err().contains("70"));
-    let c=database::open(&f.db).unwrap();
-    let legacy="기존".repeat(60);
-    c.execute("UPDATE task_revisions SET title=? WHERE task_id=?",params![legacy,&f.task]).unwrap();
+    let c = database::open(&f.db).unwrap();
+    let legacy = "기존".repeat(60);
+    c.execute(
+        "UPDATE task_revisions SET title=? WHERE task_id=?",
+        params![legacy, &f.task],
+    )
+    .unwrap();
     let changed=service.execute("task.revision",&json!({"operationId":"keep-legacy-title","taskId":f.task,"expectedTaskRevision":1,"patch":{"outcome":"Changed outcome"}})).unwrap();
-    assert_eq!(changed["title"],legacy);
+    assert_eq!(changed["title"], legacy);
     assert!(service.execute("task.revision",&json!({"operationId":"invalid-new-title","taskId":f.task,"expectedTaskRevision":2,"patch":{"title":"😀".repeat(71)}})).unwrap_err().contains("70"));
-    let (_,_,_,server)=provider(&f,1,false,false);
-    f.message("legacy-preview").await; f.wait_jobs(1).await; server.join().unwrap();
-    let ws=f.op("task-refinement.reference-workspace",json!({})).unwrap();
-    let preview=ws["preview"]["id"].as_str().unwrap();
-    let mut legacy_fields=ws["preview"]["current"]["fields"].clone();
+    let (_, _, _, server) = provider(&f, 1, false, false);
+    f.message("legacy-preview").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let ws = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    let preview = ws["preview"]["id"].as_str().unwrap();
+    let mut legacy_fields = ws["preview"]["current"]["fields"].clone();
     legacy_fields.as_object_mut().unwrap().remove("title");
-    legacy_fields["description"]=json!(legacy);
-    let original_hash=hash(&legacy_fields);
+    legacy_fields["description"] = json!(legacy);
+    let original_hash = hash(&legacy_fields);
     c.execute("UPDATE work_preview_versions SET fields_json=?,content_hash=? WHERE preview_id=? AND version=1",params![legacy_fields.to_string(),original_hash,preview]).unwrap();
-    let read=f.op("task-refinement.reference-version",json!({"version":1})).unwrap();
+    let read = f
+        .op("task-refinement.reference-version", json!({"version":1}))
+        .unwrap();
     assert!(read["fields"].get("title").is_none());
-    assert_eq!(read["fields"]["description"],legacy);
-    assert_eq!(read["contentHash"],original_hash);
+    assert_eq!(read["fields"]["description"], legacy);
+    assert_eq!(read["contentHash"], original_hash);
     assert!(f.op("task-refinement.reference-apply",json!({"operationId":"reject-long-legacy-preview","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":original_hash,"expectedTaskRevision":2})).unwrap_err().contains("70"));
-    assert_eq!(service.execute("task.get",&json!({"taskId":f.task})).unwrap()["title"],legacy);
-    assert_eq!(c.query_row("SELECT content_hash FROM work_preview_versions WHERE preview_id=? AND version=1",[preview],|r|r.get::<_,String>(0)).unwrap(),original_hash);
+    assert_eq!(
+        service
+            .execute("task.get", &json!({"taskId":f.task}))
+            .unwrap()["title"],
+        legacy
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT content_hash FROM work_preview_versions WHERE preview_id=? AND version=1",
+            [preview],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        original_hash
+    );
 }
 
 #[tokio::test]
@@ -864,37 +1124,81 @@ async fn rerefinement_keeps_applied_task_refined_and_completion_rejects_late_pre
     let (_, ready, release, server) = provider(&f, 2, true, false);
     f.message("first-refinement").await;
     f.wait_jobs(1).await;
-    let current = f.op("task-refinement.reference-version", json!({"version":1})).unwrap();
+    let current = f
+        .op("task-refinement.reference-version", json!({"version":1}))
+        .unwrap();
     let applied = f.op("task-refinement.reference-apply", json!({"operationId":"apply-first","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":current["contentHash"],"expectedTaskRevision":1})).unwrap();
     let revision = applied["task"]["taskRevision"].as_i64().unwrap();
     let tasks = TaskApplicationService::new(&f.db);
     let board = || tasks.execute("workbench.get", &json!({})).unwrap();
-    task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.open",&json!({"operationId":"open-again","taskId":f.task})).await.unwrap();
+    task_assistance::execute(
+        &f.db,
+        &f.settings,
+        &f.vault,
+        SemanticEngine::new(None),
+        "task-refinement.open",
+        &json!({"operationId":"open-again","taskId":f.task}),
+    )
+    .await
+    .unwrap();
     assert!(board()["refiningShortcuts"].as_array().unwrap().is_empty());
     f.message("second-refinement").await;
     let mut waiting = false;
     for _ in 0..300 {
-        if ready.try_recv().is_ok() { waiting = true; break; }
+        if ready.try_recv().is_ok() {
+            waiting = true;
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert!(waiting, "second preview did not reach the delayed provider");
-    let before = tasks.execute("task.get", &json!({"taskId":f.task})).unwrap();
+    let before = tasks
+        .execute("task.get", &json!({"taskId":f.task}))
+        .unwrap();
     assert_eq!(before["state"], "task");
     assert_eq!(before["refinedRevision"], revision);
     assert!(board()["refiningShortcuts"].as_array().unwrap().is_empty());
     tasks.execute("task.transition", &json!({"operationId":"start","taskId":f.task,"expectedTaskRevision":revision,"to":"in_progress"})).unwrap();
     tasks.execute("task.completion.create", &json!({"operationId":"complete","taskId":f.task,"expectedTaskRevision":revision,"evidence":"Finished before the second preview"})).unwrap();
-    let completed = tasks.execute("task.get", &json!({"taskId":f.task})).unwrap();
-    for name in ["task-refinement.reference-edit", "task-refinement.reference-restore", "task-refinement.reference-apply", "task-refinement.reference-usage"] {
-        assert!(f.op(name,json!({"operationId":name})).unwrap_err().contains("task_completed"), "{name}");
+    let completed = tasks
+        .execute("task.get", &json!({"taskId":f.task}))
+        .unwrap();
+    for name in [
+        "task-refinement.reference-edit",
+        "task-refinement.reference-restore",
+        "task-refinement.reference-apply",
+        "task-refinement.reference-usage",
+    ] {
+        assert!(
+            f.op(name, json!({"operationId":name}))
+                .unwrap_err()
+                .contains("task_completed"),
+            "{name}"
+        );
     }
     release.send(()).unwrap();
     f.wait_jobs(2).await;
     server.join().unwrap();
-    assert_eq!(tasks.execute("task.get", &json!({"taskId":f.task})).unwrap(), completed);
-    let workspace = f.op("task-refinement.reference-workspace",json!({})).unwrap();
-    assert_eq!(workspace["preview"]["currentVersion"],1);
-    assert_eq!(f.op("task-refinement.reference-version",json!({"version":1})).unwrap(),current);
-    assert!(f.op("task-refinement.reference-compare",json!({"left":1,"right":1})).is_ok());
+    assert_eq!(
+        tasks
+            .execute("task.get", &json!({"taskId":f.task}))
+            .unwrap(),
+        completed
+    );
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["preview"]["currentVersion"], 1);
+    assert_eq!(
+        f.op("task-refinement.reference-version", json!({"version":1}))
+            .unwrap(),
+        current
+    );
+    assert!(f
+        .op(
+            "task-refinement.reference-compare",
+            json!({"left":1,"right":1})
+        )
+        .is_ok());
     assert!(board()["refiningShortcuts"].as_array().unwrap().is_empty());
 }

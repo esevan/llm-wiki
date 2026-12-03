@@ -96,6 +96,9 @@ pub fn browse(vault: &Path) -> Result<Value, String> {
             .ok()
             .and_then(|b| String::from_utf8(b).ok());
         let content = body.as_deref().unwrap_or("");
+        if crate::domain::report::private_report(&relative, content) {
+            continue;
+        }
         let normalized = content.replace("\r\n", "\n");
         let metadata = normalized
             .strip_prefix("---\n")

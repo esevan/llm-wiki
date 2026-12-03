@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -8,17 +7,12 @@ pub const MAX_CONTEXT_TOKENS: usize = 6_000;
 const MAX_UNIT_CHARS: usize = 4_000;
 const RRF_K: f64 = 60.0;
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InformationType {
+    #[default]
     Knowledge,
     Idea,
-}
-
-impl Default for InformationType {
-    fn default() -> Self {
-        Self::Knowledge
-    }
 }
 
 impl InformationType {
@@ -244,17 +238,13 @@ pub fn embedding_is_compatible(
         && stored.dimensions.checked_mul(4) == Some(vector_bytes.len())
 }
 
+#[cfg(test)]
 pub fn parse_document(path: &str, markdown: &str) -> ParsedDocument {
     let source_revision = sha256(markdown.as_bytes());
     parse_document_at_revision(path, markdown, source_revision)
 }
 
-pub fn parse_document_at_revision(
-    path: &str,
-    markdown: &str,
-    source_revision: String,
-) -> ParsedDocument {
-    let normalized_path = path.replace('\\', "/");
+fn parse_document_metadata(markdown: &str) -> (Option<LlmWikiMetadata>, &str, Vec<String>) {
     let (front_matter, body, mut warnings) = split_front_matter(markdown);
     let metadata = front_matter.and_then(|yaml| match serde_yaml::from_str::<FrontMatter>(yaml) {
         Ok(front) => front.llm_wiki.and_then(|metadata| {
@@ -273,11 +263,30 @@ pub fn parse_document_at_revision(
             None
         }
     });
-    let document_id = metadata
-        .as_ref()
+    (metadata, body, warnings)
+}
+
+fn metadata_document_id(normalized_path: &str, metadata: Option<&LlmWikiMetadata>) -> String {
+    metadata
         .and_then(|value| nonempty(value.document_id.as_deref()))
         .map(str::to_owned)
-        .unwrap_or_else(|| format!("path:{normalized_path}"));
+        .unwrap_or_else(|| format!("path:{normalized_path}"))
+}
+
+/// Return exactly the same identity as indexing without creating search units.
+pub(crate) fn document_id_for(path: &str, markdown: &str) -> String {
+    let (metadata, _, _) = parse_document_metadata(markdown);
+    metadata_document_id(&path.replace('\\', "/"), metadata.as_ref())
+}
+
+pub fn parse_document_at_revision(
+    path: &str,
+    markdown: &str,
+    source_revision: String,
+) -> ParsedDocument {
+    let normalized_path = path.replace('\\', "/");
+    let (metadata, body, mut warnings) = parse_document_metadata(markdown);
+    let document_id = metadata_document_id(&normalized_path, metadata.as_ref());
     let declared_revision = metadata
         .as_ref()
         .and_then(|value| nonempty(value.source_revision.as_deref()))
@@ -434,18 +443,21 @@ pub fn parse_document_at_revision(
             format!("{section} [{}]", *occurrence)
         };
         let published_knowledge = information_type == InformationType::Knowledge
-            && metadata.as_ref().is_some_and(|m|m.provenance["userApprovedForPublication"] == true);
+            && metadata
+                .as_ref()
+                .is_some_and(|m| m.provenance["userApprovedForPublication"] == true);
         let aspect = if is_applicability_heading(&section) {
             SearchAspect::Applicability
         } else if information_type == InformationType::Idea
-            || (!published_knowledge && matches!(
-                status,
-                Some(
-                    KnowledgeStatus::Unverified
-                        | KnowledgeStatus::Deferred
-                        | KnowledgeStatus::Rejected
-                )
-            ))
+            || (!published_knowledge
+                && matches!(
+                    status,
+                    Some(
+                        KnowledgeStatus::Unverified
+                            | KnowledgeStatus::Deferred
+                            | KnowledgeStatus::Rejected
+                    )
+                ))
         {
             SearchAspect::Exploration
         } else {
@@ -866,13 +878,51 @@ fn nonempty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
-fn sha256(value: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(value))
+pub(crate) fn sha256(value: &[u8]) -> String {
+    // ring's SHA-256 uses CPU dispatch on macOS/arm64. Keep the same
+    // lowercase wire/storage encoding as the other SHA-256 consumers.
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = ring::digest::digest(&ring::digest::SHA256, value);
+    let mut output = String::with_capacity(64);
+    for &byte in digest.as_ref() {
+        output.push(char::from(HEX[usize::from(byte >> 4)]));
+        output.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    output
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identity_only_matches_full_index_metadata_fallbacks() {
+        let path = r"Knowledge\source.md";
+        for (markdown, expected) in [
+            ("# Plain", "path:Knowledge/source.md"),
+            ("---\nllm_wiki: [bad\n---\n# Broken", "path:Knowledge/source.md"),
+            ("---\nllm_wiki:\n  schema: 2\n  document_id: ignored\n---\n# Future", "path:Knowledge/source.md"),
+            ("---\nllm_wiki:\n  schema: 1\n  document_id: ' stable '\n---\n# Typed", "stable"),
+            ("---\nllm_wiki:\n  schema: 1\n  document_id: stable\n  decisions: invalid\n---\n# Invalid related field", "path:Knowledge/source.md"),
+            ("---\nllm_wiki:\n  schema: 1\n  document_id: stable", "path:Knowledge/source.md"),
+        ] {
+            let id = document_id_for(path, markdown);
+            assert_eq!(id, expected, "{markdown}");
+            assert_eq!(id, parse_document(path, markdown).document_id);
+        }
+    }
+
+    #[test]
+    fn accelerated_sha256_matches_the_persisted_format() {
+        use sha2::{Digest, Sha256};
+
+        let data = "한글 test 🧪".repeat(6_000);
+        let data = data.as_bytes();
+        for length in [0, 1, 55, 56, 63, 64, 65, 128, 4_001, data.len()] {
+            let input = &data[..length];
+            assert_eq!(sha256(input), format!("{:x}", Sha256::digest(input)));
+        }
+    }
 
     fn decision_markdown(
         id: &str,
@@ -894,9 +944,15 @@ mod tests {
     #[test]
     fn approved_citation_free_knowledge_is_content_without_becoming_verified() {
         let parsed=parse_document("Personal.md","---\nllm_wiki:\n  schema: 1\n  document_id: personal\n  information_type: knowledge\n  status: unverified\n  provenance:\n    userApprovedForPublication: true\n    verification: not_verified\n---\n# My experience\n\nI tried this and it worked for me.");
-        assert!(parsed.units.iter().all(|u|u.aspect==SearchAspect::Content));
-        assert!(parsed.units.iter().all(|u|u.status==Some(KnowledgeStatus::Unverified) && u.decision.is_none()));
-        assert!(parsed.units.iter().all(|u|u.warnings.is_empty()));
+        assert!(parsed
+            .units
+            .iter()
+            .all(|u| u.aspect == SearchAspect::Content));
+        assert!(parsed
+            .units
+            .iter()
+            .all(|u| u.status == Some(KnowledgeStatus::Unverified) && u.decision.is_none()));
+        assert!(parsed.units.iter().all(|u| u.warnings.is_empty()));
     }
     #[test]
     fn parses_standard_yaml_and_explicit_aspects() {
@@ -1087,7 +1143,7 @@ llm_wiki:
             SuccessorResolution::Current(new.unit_id.clone())
         );
         assert!(matches!(
-            resolve_successor(&old, &[old.clone()], &[]),
+            resolve_successor(&old, std::slice::from_ref(&old), &[]),
             SuccessorResolution::Unresolved(_)
         ));
         assert!(matches!(
@@ -1106,11 +1162,11 @@ llm_wiki:
             matches!(resolve_successor(&old, &[old.clone(), cycle], &[]), SuccessorResolution::Unresolved(message) if message.contains("cycle"))
         );
         assert!(matches!(
-            resolve_successor(&new, &[new.clone()], &[]),
+            resolve_successor(&new, std::slice::from_ref(&new), &[]),
             SuccessorResolution::Unresolved(message) if message.contains("conditions")
         ));
         assert!(matches!(
-            resolve_successor(&new, &[new.clone()], &["cloud".into()]),
+            resolve_successor(&new, std::slice::from_ref(&new), &["cloud".into()]),
             SuccessorResolution::Unresolved(message) if message.contains("conditions")
         ));
     }
