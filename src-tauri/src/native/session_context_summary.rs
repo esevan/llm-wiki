@@ -236,9 +236,14 @@ pub(crate) async fn using_settings(
     settings: &Path,
     token: &CancellationToken,
 ) -> Result<Value, String> {
-    using_settings_tracked(context,settings,token,None).await
+    using_settings_tracked(context, settings, token, None).await
 }
-pub(crate) async fn using_settings_tracked(context: &Value, settings: &Path, token: &CancellationToken, tracking: Option<&super::foreground_jobs::Tracking>) -> Result<Value,String> {
+pub(crate) async fn using_settings_tracked(
+    context: &Value,
+    settings: &Path,
+    token: &CancellationToken,
+    tracking: Option<&super::foreground_jobs::Tracking>,
+) -> Result<Value, String> {
     let (base, model, key) = super::settings::provider_credentials_for(
         settings,
         "run_report_distillation",
@@ -246,12 +251,20 @@ pub(crate) async fn using_settings_tracked(context: &Value, settings: &Path, tok
     .map_err(|e| {
         format!("context_summary_failed: existing AI setup is required for semantic summaries: {e}")
     })?;
-    if let Some(tracking)=tracking {tracking.set_model(&model)?;}
+    if let Some(tracking) = tracking {
+        tracking.set_model(&model)?;
+    }
     let client = super::settings::provider_client(settings)
         .map_err(|e| format!("context_summary_failed: {e}"))?;
     let mut budget = Budget::for_provider(&base, &model)?;
-    budget.final_bytes = context["metadata"]["budgetBytes"].as_u64().map(|v|v as usize).unwrap_or(super::settings::context_size_bytes(settings)?);
-    budget.basis.push_str(&format!("; Context Size {} UTF-8 bytes; original user request unchanged",budget.final_bytes));
+    budget.final_bytes = context["metadata"]["budgetBytes"]
+        .as_u64()
+        .map(|v| v as usize)
+        .unwrap_or(super::settings::context_size_bytes(settings)?);
+    budget.basis.push_str(&format!(
+        "; Context Size {} UTF-8 bytes; original user request unchanged",
+        budget.final_bytes
+    ));
     summarize(context,&budget,token,|prompt,limit| {
         let (client,base,model,key)=(client.clone(),base.clone(),model.clone(),key.clone());
         async move {

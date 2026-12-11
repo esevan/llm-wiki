@@ -247,7 +247,14 @@ impl SqliteWorkTrackingStore {
     ) {
         if let Ok(connection) = database::open(&self.path) {
             Self::record_activity_on(
-                &connection, source, connection_id, session_id, operation, outcome, error, duration_ms,
+                &connection,
+                source,
+                connection_id,
+                session_id,
+                operation,
+                outcome,
+                error,
+                duration_ms,
             );
         }
     }
@@ -929,8 +936,14 @@ impl SqliteWorkTrackingStore {
             &request_hash,
         )? {
             Self::record_activity_on(
-                &transaction, "chat", Some(connection_id), Some(session_id),
-                "inbound_work_append", "accepted", None, started.elapsed().as_millis(),
+                &transaction,
+                "chat",
+                Some(connection_id),
+                Some(session_id),
+                "inbound_work_append",
+                "accepted",
+                None,
+                started.elapsed().as_millis(),
             );
             transaction.commit().map_err(storage_error)?;
             return Ok(response);
@@ -1004,8 +1017,14 @@ impl SqliteWorkTrackingStore {
             &timestamp,
         )?;
         Self::record_activity_on(
-            &transaction, "chat", Some(connection_id), Some(session_id),
-            "inbound_work_append", "accepted", None, started.elapsed().as_millis(),
+            &transaction,
+            "chat",
+            Some(connection_id),
+            Some(session_id),
+            "inbound_work_append",
+            "accepted",
+            None,
+            started.elapsed().as_millis(),
         );
         transaction.commit().map_err(storage_error)?;
         Ok(response)

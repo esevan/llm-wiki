@@ -322,7 +322,17 @@ async fn capture_adoption_exports_exact_scoped_use_through_knowledge_and_archive
     later["sessionId"] = json!(session);
     later["kind"] = json!("excluded");
     later["reason"] = json!("Reconsidered after review");
-    assert!(task_assistance::execute(&db,&settings_path,&wiki,SemanticEngine::new(None),"task-refinement.reference-usage",&later).await.unwrap_err().contains("task_completed"));
+    assert!(task_assistance::execute(
+        &db,
+        &settings_path,
+        &wiki,
+        SemanticEngine::new(None),
+        "task-refinement.reference-usage",
+        &later
+    )
+    .await
+    .unwrap_err()
+    .contains("task_completed"));
     service.execute("task.reopen", &json!({"operationId":"reopen-for-new-exclusion","taskId":task,"expectedTaskRevision":revision})).unwrap();
     refinement(
         &db,
