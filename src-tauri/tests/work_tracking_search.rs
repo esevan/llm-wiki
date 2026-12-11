@@ -99,11 +99,18 @@ fn semantic_unavailability_is_explicit_and_lexical_remains_available() {
     let root = tempdir().unwrap();
     let vault = root.path().join("vault");
     std::fs::create_dir_all(&vault).unwrap();
-    std::fs::write(vault.join("fallback.md"), "# Related idea\n\nLexical fallback evidence").unwrap();
+    std::fs::write(
+        vault.join("fallback.md"),
+        "# Related idea\n\nLexical fallback evidence",
+    )
+    .unwrap();
     let app = NativeApplication::isolated(&vault, &root.path().join("db.sqlite")).unwrap();
     let indexed = app.execute_domain(
         "vault",
-        NativeOperation { name: "vault.index".into(), input: json!({}) },
+        NativeOperation {
+            name: "vault.index".into(),
+            input: json!({}),
+        },
     );
     assert_eq!(indexed.status, 200, "{}", indexed.body);
     let semantic = app.execute_work_tracking(NativeOperation {

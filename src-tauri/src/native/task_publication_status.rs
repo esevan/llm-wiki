@@ -34,7 +34,7 @@ pub(crate) fn project(c: &Connection) -> Result<BTreeMap<String, Value>, String>
     }).map_err(|e|e.to_string())?.collect::<Result<BTreeMap<_,_>,_>>().map_err(|e|e.to_string())?;
     Ok(rows)
 }
-fn task<'a>(input: &'a Value) -> Result<&'a str, String> {
+fn task(input: &Value) -> Result<&str, String> {
     input["taskId"]
         .as_str()
         .filter(|s| !s.is_empty())

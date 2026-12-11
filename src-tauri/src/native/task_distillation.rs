@@ -32,30 +32,59 @@ fn ensure_derived_task_available(connection: &Connection, task_id: &str) -> Resu
         "SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND NOT EXISTS(SELECT 1 FROM deleted_entities WHERE entity_type='tasks' AND entity_id=tasks.id))",
         [task_id], |row| row.get(0),
     ).map_err(|error| error.to_string())?;
-    if !available { return Err("Task not found".into()); }
+    if !available {
+        return Err("Task not found".into());
+    }
     Ok(())
 }
 
 /// Keep read-only context separate from the exact mutation allowlist.
 pub(crate) fn scope_generation_input(value: &mut Value, affected: &[String]) {
-    let graph = value.get("readOnlySemanticGraph").unwrap_or(&value["existingSemanticGraph"]).clone();
+    let graph = value
+        .get("readOnlySemanticGraph")
+        .unwrap_or(&value["existingSemanticGraph"])
+        .clone();
     value["readOnlySemanticGraph"] = graph.clone();
     value["existingSemanticGraph"] = graph;
-    value["distillationInput"]["existingTopicStates"] = value["existingSemanticGraph"]["topicStates"].as_array().cloned().map(Value::Array).unwrap_or(json!([]));
-    let topics: Vec<crate::application::task_distillation_service::TopicState> = serde_json::from_value(value["distillationInput"]["existingTopicStates"].clone()).unwrap_or_default();
+    value["distillationInput"]["existingTopicStates"] = value["existingSemanticGraph"]
+        ["topicStates"]
+        .as_array()
+        .cloned()
+        .map(Value::Array)
+        .unwrap_or(json!([]));
+    let topics: Vec<crate::application::task_distillation_service::TopicState> =
+        serde_json::from_value(value["distillationInput"]["existingTopicStates"].clone())
+            .unwrap_or_default();
     value["topicMutationScope"] = json!({"mutableTopicKeys":topics.iter().filter(|topic|crate::application::task_distillation_service::topic_in_scope(topic, affected)).map(|topic|&topic.topic_key).collect::<Vec<_>>(),"readOnlyTopicKeys":topics.iter().filter(|topic|!crate::application::task_distillation_service::topic_in_scope(topic, affected)).map(|topic|&topic.topic_key).collect::<Vec<_>>()});
     value["distillationInput"]["affectedSemanticIds"] = json!(affected);
     if let Some(targets) = value["distillationInput"]["semanticTargetRevisions"].as_object_mut() {
         targets.retain(|id, _| affected.contains(id));
     }
     if let Some(nodes) = value["existingSemanticGraph"]["nodes"].as_array_mut() {
-        nodes.retain(|node| node["id"].as_str().is_some_and(|id| affected.iter().any(|allowed| allowed == id)));
+        nodes.retain(|node| {
+            node["id"]
+                .as_str()
+                .is_some_and(|id| affected.iter().any(|allowed| allowed == id))
+        });
     }
     if let Some(edges) = value["existingSemanticGraph"]["relationships"].as_array_mut() {
-        edges.retain(|edge| ["from", "to"].iter().all(|key| edge[*key].as_str().is_some_and(|id| affected.iter().any(|allowed| allowed == id))));
+        edges.retain(|edge| {
+            ["from", "to"].iter().all(|key| {
+                edge[*key]
+                    .as_str()
+                    .is_some_and(|id| affected.iter().any(|allowed| allowed == id))
+            })
+        });
     }
     if let Some(topics) = value["existingSemanticGraph"]["topicStates"].as_array_mut() {
-        topics.retain(|topic| topic["currentNodeId"].as_str().is_some_and(|id| affected.iter().any(|allowed| allowed == id)) && topic["replacementNodeId"].as_str().is_none_or(|id| affected.iter().any(|allowed| allowed == id)));
+        topics.retain(|topic| {
+            topic["currentNodeId"]
+                .as_str()
+                .is_some_and(|id| affected.iter().any(|allowed| allowed == id))
+                && topic["replacementNodeId"]
+                    .as_str()
+                    .is_none_or(|id| affected.iter().any(|allowed| allowed == id))
+        });
     }
 }
 
@@ -118,13 +147,11 @@ fn derived_dependencies(
         }
     }
     for relationship in &result.relationship_changes {
-
         for source in &relationship.sources {
             output.push((source.clone(), String::new(), relationship.id.clone()));
         }
     }
     for topic in &result.topic_states {
-
         for source in &topic.sources {
             output.push((source.clone(), String::new(), String::new()));
         }
@@ -200,10 +227,19 @@ fn check_expected_targets(
 }
 
 fn scoped_input(input: &DistillationInput) -> bool {
-    !input.existing_topic_states.is_empty() || !input.affected_semantic_ids.is_empty() || input.repair_reason.as_deref().is_some_and(|reason| reason.starts_with("targeted source change:"))
+    !input.existing_topic_states.is_empty()
+        || !input.affected_semantic_ids.is_empty()
+        || input
+            .repair_reason
+            .as_deref()
+            .is_some_and(|reason| reason.starts_with("targeted source change:"))
 }
 
-fn unchanged_topics(tx: &Transaction<'_>, input: &DistillationInput, result: &DistillationResult) -> Result<BTreeSet<String>, String> {
+fn unchanged_topics(
+    tx: &Transaction<'_>,
+    input: &DistillationInput,
+    result: &DistillationResult,
+) -> Result<BTreeSet<String>, String> {
     let mut unchanged = BTreeSet::new();
     for topic in &result.topic_states {
         let prior: Option<crate::application::task_distillation_service::TopicState> = tx.query_row(
@@ -213,8 +249,14 @@ fn unchanged_topics(tx: &Transaction<'_>, input: &DistillationInput, result: &Di
             }),
         ).optional().map_err(|e|e.to_string())?;
         if let Some(prior) = prior {
-            if prior == *topic { unchanged.insert(topic.topic_key.clone()); }
-            else if scoped_input(input) && !crate::application::task_distillation_service::topic_in_scope(&prior,&input.affected_semantic_ids) {
+            if prior == *topic {
+                unchanged.insert(topic.topic_key.clone());
+            } else if scoped_input(input)
+                && !crate::application::task_distillation_service::topic_in_scope(
+                    &prior,
+                    &input.affected_semantic_ids,
+                )
+            {
                 return Err("topic change reaches outside the affected semantic subgraph".into());
             }
         }
@@ -293,8 +335,13 @@ fn apply_semantics(
     for relationship in &result.relationship_changes {
         if scoped_input(input) {
             let prior: Option<(String,String)> = tx.query_row("SELECT from_node_id,to_node_id FROM task_distillation_relationships WHERE task_id=? AND relationship_id=?",params![task,&relationship.id],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|e|e.to_string())?;
-            if prior.is_some_and(|(from,to)| !input.affected_semantic_ids.contains(&from) || !input.affected_semantic_ids.contains(&to)) {
-                return Err("relationship change reaches outside the affected semantic subgraph".into());
+            if prior.is_some_and(|(from, to)| {
+                !input.affected_semantic_ids.contains(&from)
+                    || !input.affected_semantic_ids.contains(&to)
+            }) {
+                return Err(
+                    "relationship change reaches outside the affected semantic subgraph".into(),
+                );
             }
         }
         for endpoint in [&relationship.from, &relationship.to] {
@@ -306,7 +353,9 @@ fn apply_semantics(
         tx.execute("INSERT INTO task_distillation_relationships(task_id,relationship_id,kind,from_node_id,to_node_id,reason,sources_json,active,projection_revision) VALUES(?,?,?,?,?,?,?,1,?) ON CONFLICT(task_id,relationship_id) DO UPDATE SET kind=excluded.kind,from_node_id=excluded.from_node_id,to_node_id=excluded.to_node_id,reason=excluded.reason,sources_json=excluded.sources_json,active=1,projection_revision=excluded.projection_revision",params![task,&relationship.id,&relationship.kind,&relationship.from,&relationship.to,&relationship.reason,serde_json::to_string(&relationship.sources).map_err(|e|e.to_string())?,projection_revision]).map_err(|error|error.to_string())?;
     }
     for topic in &result.topic_states {
-        if unchanged.contains(&topic.topic_key) { continue; }
+        if unchanged.contains(&topic.topic_key) {
+            continue;
+        }
         let prior:Option<String>=tx.query_row("SELECT current_node_id FROM task_distillation_topics WHERE task_id=? AND topic_key=?",params![task,&topic.topic_key],|row|row.get(0)).optional().map_err(|e|e.to_string())?.flatten();
         if let Some(prior) = prior.filter(|id| Some(id) != topic.current_node_id.as_ref()) {
             if !result.node_changes.iter().any(|change| {
@@ -368,9 +417,22 @@ pub fn publish_for_worker(
 }
 
 pub(crate) fn publish_for_parent_worker(
-    connection: &mut Connection, job_id: &str, input: &DistillationInput, result: &DistillationResult, prompt: (PromptId,u32), ownership: (&str,&str),
-) -> Result<Value,String> {
-    publish_inner(connection,job_id,input,result,prompt.0,prompt.1,Some((ownership.0,Some(ownership.1))))
+    connection: &mut Connection,
+    job_id: &str,
+    input: &DistillationInput,
+    result: &DistillationResult,
+    prompt: (PromptId, u32),
+    ownership: (&str, &str),
+) -> Result<Value, String> {
+    publish_inner(
+        connection,
+        job_id,
+        input,
+        result,
+        prompt.0,
+        prompt.1,
+        Some((ownership.0, Some(ownership.1))),
+    )
 }
 
 fn publish_inner(
@@ -380,7 +442,7 @@ fn publish_inner(
     result: &DistillationResult,
     prompt_id: PromptId,
     prompt_version: u32,
-    ownership: Option<(&str,Option<&str>)>,
+    ownership: Option<(&str, Option<&str>)>,
 ) -> Result<Value, String> {
     validate_result(input, result)?;
     let (owner_type, owner_id) = owner(input)?;
@@ -390,13 +452,17 @@ fn publish_inner(
     ensure_derived_task_available(&tx, &input.owner.task_id)?;
     if let Some(run) = input.owner.run_id.as_deref() {
         let owned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM task_work_session_runs WHERE id=? AND task_id=? AND work_log_entry_id=?)",params![run,&input.owner.task_id,&input.owner.work_log_entry_id],|r|r.get(0)).map_err(|e|e.to_string())?;
-        if !owned { return Err("Run does not belong to this Task and Work Log".into()); }
+        if !owned {
+            return Err("Run does not belong to this Task and Work Log".into());
+        }
     }
-    if let Some((worker,parent)) = ownership {
+    if let Some((worker, parent)) = ownership {
         let owns:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM ai_jobs_v2 WHERE id=? AND worker_id=? AND status='running')",params![job_id,worker],|row|row.get(0)).map_err(|e|e.to_string())?;
         if let Some(parent) = parent {
             let parent_owns: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM ai_jobs_v2 WHERE id=? AND worker_id=? AND status='running')",params![parent,worker],|r|r.get(0)).map_err(|e|e.to_string())?;
-            if !parent_owns { return Err("stale_job: parent worker no longer owns publication".into()); }
+            if !parent_owns {
+                return Err("stale_job: parent worker no longer owns publication".into());
+            }
         }
         if !owns {
             return Err("stale_job: worker no longer owns publication".into());
@@ -755,181 +821,578 @@ mod tests {
 
     #[test]
     fn generation_scope_filters_schema_targets_and_keeps_read_only_context() {
-        let graph=json!({"nodes":[{"id":"allowed","revision":2},{"id":"read-only","revision":4}],"relationships":[],"topicStates":[]});
-        let mut value=json!({"existingSemanticGraph":graph,"distillationInput":{"semanticTargetRevisions":{"allowed":2,"read-only":4}}});
-        scope_generation_input(&mut value,&["allowed".into()]);
-        assert_eq!(value["readOnlySemanticGraph"]["nodes"].as_array().unwrap().len(),2);
-        assert_eq!(value["existingSemanticGraph"]["nodes"].as_array().unwrap().len(),1);
-        assert_eq!(value["distillationInput"]["semanticTargetRevisions"],json!({"allowed":2}));
-        let schema=crate::workflow_foundation::structured_output::schema(PromptId::RunReportDistillation,&value).unwrap();
-        assert_eq!(schema["$defs"]["NodeChange"]["properties"]["targetIds"]["items"]["enum"],json!(["allowed"]));
-        scope_generation_input(&mut value,&[]);
-        let schema=crate::workflow_foundation::structured_output::schema(PromptId::RunReportDistillation,&value).unwrap();
-        assert_eq!(schema["$defs"]["NodeChange"]["properties"]["targetIds"]["maxItems"],0);
+        let graph = json!({"nodes":[{"id":"allowed","revision":2},{"id":"read-only","revision":4}],"relationships":[],"topicStates":[]});
+        let mut value = json!({"existingSemanticGraph":graph,"distillationInput":{"semanticTargetRevisions":{"allowed":2,"read-only":4}}});
+        scope_generation_input(&mut value, &["allowed".into()]);
+        assert_eq!(
+            value["readOnlySemanticGraph"]["nodes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            value["existingSemanticGraph"]["nodes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            value["distillationInput"]["semanticTargetRevisions"],
+            json!({"allowed":2})
+        );
+        let schema = crate::workflow_foundation::structured_output::schema(
+            PromptId::RunReportDistillation,
+            &value,
+        )
+        .unwrap();
+        assert_eq!(
+            schema["$defs"]["NodeChange"]["properties"]["targetIds"]["items"]["enum"],
+            json!(["allowed"])
+        );
+        scope_generation_input(&mut value, &[]);
+        let schema = crate::workflow_foundation::structured_output::schema(
+            PromptId::RunReportDistillation,
+            &value,
+        )
+        .unwrap();
+        assert_eq!(
+            schema["$defs"]["NodeChange"]["properties"]["targetIds"]["maxItems"],
+            0
+        );
     }
 
     #[test]
     fn topic_prompt_scope_retains_reserved_keys_and_null_or_historical_owners() {
-        let mut value=json!({"distillationInput":{"semanticTargetRevisions":{"allowed":1,"other":2}},"existingSemanticGraph":{"nodes":[{"id":"allowed"},{"id":"other"}],"relationships":[],"topicStates":[
+        let mut value = json!({"distillationInput":{"semanticTargetRevisions":{"allowed":1,"other":2}},"existingSemanticGraph":{"nodes":[{"id":"allowed"},{"id":"other"}],"relationships":[],"topicStates":[
             {"topicKey":"mutable","status":"unresolved","currentNodeId":"allowed","replacementNodeId":null,"sources":[]},
             {"topicKey":"read-only","status":"unresolved","currentNodeId":"other","replacementNodeId":null,"sources":[]},
             {"topicKey":"empty","status":"unresolved","currentNodeId":null,"replacementNodeId":null,"sources":[]},
             {"topicKey":"historical","status":"unresolved","currentNodeId":"allowed","replacementNodeId":"other","sources":[]}
         ]}});
-        scope_generation_input(&mut value,&["allowed".into()]);
-        assert_eq!(value["topicMutationScope"]["mutableTopicKeys"],json!(["mutable"]));
-        assert_eq!(value["topicMutationScope"]["readOnlyTopicKeys"],json!(["read-only","empty","historical"]));
-        assert_eq!(value["existingSemanticGraph"]["topicStates"].as_array().unwrap().len(),1);
-        assert_eq!(value["distillationInput"]["existingTopicStates"].as_array().unwrap().len(),4);
-        scope_generation_input(&mut value,&[]);
-        assert!(value["existingSemanticGraph"]["topicStates"].as_array().unwrap().is_empty());
-        assert_eq!(value["distillationInput"]["existingTopicStates"].as_array().unwrap().len(),4);
+        scope_generation_input(&mut value, &["allowed".into()]);
+        assert_eq!(
+            value["topicMutationScope"]["mutableTopicKeys"],
+            json!(["mutable"])
+        );
+        assert_eq!(
+            value["topicMutationScope"]["readOnlyTopicKeys"],
+            json!(["read-only", "empty", "historical"])
+        );
+        assert_eq!(
+            value["existingSemanticGraph"]["topicStates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            value["distillationInput"]["existingTopicStates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        scope_generation_input(&mut value, &[]);
+        assert!(value["existingSemanticGraph"]["topicStates"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            value["distillationInput"]["existingTopicStates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
     }
 
     #[test]
     fn completed_task_derived_publication_preserves_original_and_scope_guards() {
-        let (_root,db,mut input,mut result)=fixture();
-        let mut c=database::open(&db).unwrap();
-        c.execute("UPDATE tasks SET state='completed' WHERE id='task'",[]).unwrap();
-        assert_eq!(terminal_run_for_repair(&c,"task",Some("run")).unwrap(),"run");
-        input.projection_kind="work_log".into();
-        result.work_log_view.sections.push(WorkLogSection { kind:"outcome".into(),claim_ids:vec!["claim".into()] });
-        job(&c,&input,"work-job");
-        publish(&mut c,"work-job",&input,&result,PromptId::RunReportDistillation,5).unwrap();
-        assert_eq!(c.query_row("SELECT body FROM task_work_log_entries WHERE id='log'",[],|r|r.get::<_,String>(0)).unwrap(),"original");
-        assert!(crate::application::task_service::ensure_task_mutable(&c,"task").unwrap_err().contains("read-only"));
-        input.projection_kind="task_journey".into();
-        job(&c,&input,"first");publish(&mut c,"first",&input,&result,PromptId::TaskJourneyIncrement,3).unwrap();
-        input.expected_projection_revision=1;
-        input.semantic_target_revisions.insert("node".into(),1);
-        input.repair_reason=Some("targeted source change: completion".into());
-        result.node_changes[0].action="enrich".into();
-        result.node_changes[0].target_ids=vec!["node".into()];
-        result.node_changes[0].expected_target_revisions.insert("node".into(),1);
-        let before=task_projection(&c,"task").unwrap();
-        job(&c,&input,"outside");
-        assert!(publish(&mut c,"outside",&input,&result,PromptId::TaskJourneyIncrement,3).unwrap_err().contains("outside the affected"));
-        assert_eq!(task_projection(&c,"task").unwrap(),before);
-        input.affected_semantic_ids=vec!["node".into()];
-        job(&c,&input,"allowed");publish(&mut c,"allowed",&input,&result,PromptId::TaskJourneyIncrement,3).unwrap();
-        assert_eq!(c.query_row("SELECT revision FROM task_distillation_nodes WHERE node_id='node'",[],|r|r.get::<_,i64>(0)).unwrap(),2);
-        c.execute("INSERT INTO deleted_entities(entity_type,entity_id) VALUES('tasks','task')",[]).unwrap();
-        assert!(terminal_run_for_repair(&c,"task",Some("run")).is_err());
+        let (_root, db, mut input, mut result) = fixture();
+        let mut c = database::open(&db).unwrap();
+        c.execute("UPDATE tasks SET state='completed' WHERE id='task'", [])
+            .unwrap();
+        assert_eq!(
+            terminal_run_for_repair(&c, "task", Some("run")).unwrap(),
+            "run"
+        );
+        input.projection_kind = "work_log".into();
+        result.work_log_view.sections.push(WorkLogSection {
+            kind: "outcome".into(),
+            claim_ids: vec!["claim".into()],
+        });
+        job(&c, &input, "work-job");
+        publish(
+            &mut c,
+            "work-job",
+            &input,
+            &result,
+            PromptId::RunReportDistillation,
+            5,
+        )
+        .unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT body FROM task_work_log_entries WHERE id='log'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "original"
+        );
+        assert!(
+            crate::application::task_service::ensure_task_mutable(&c, "task")
+                .unwrap_err()
+                .contains("read-only")
+        );
+        input.projection_kind = "task_journey".into();
+        job(&c, &input, "first");
+        publish(
+            &mut c,
+            "first",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            3,
+        )
+        .unwrap();
+        input.expected_projection_revision = 1;
+        input.semantic_target_revisions.insert("node".into(), 1);
+        input.repair_reason = Some("targeted source change: completion".into());
+        result.node_changes[0].action = "enrich".into();
+        result.node_changes[0].target_ids = vec!["node".into()];
+        result.node_changes[0]
+            .expected_target_revisions
+            .insert("node".into(), 1);
+        let before = task_projection(&c, "task").unwrap();
+        job(&c, &input, "outside");
+        assert!(publish(
+            &mut c,
+            "outside",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            3
+        )
+        .unwrap_err()
+        .contains("outside the affected"));
+        assert_eq!(task_projection(&c, "task").unwrap(), before);
+        input.affected_semantic_ids = vec!["node".into()];
+        job(&c, &input, "allowed");
+        publish(
+            &mut c,
+            "allowed",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            3,
+        )
+        .unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT revision FROM task_distillation_nodes WHERE node_id='node'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        c.execute(
+            "INSERT INTO deleted_entities(entity_type,entity_id) VALUES('tasks','task')",
+            [],
+        )
+        .unwrap();
+        assert!(terminal_run_for_repair(&c, "task", Some("run")).is_err());
     }
 
     #[test]
     fn scoped_report_and_journey_preserve_read_only_topic_echoes_without_writes() {
         let (_root, db, mut input, mut result) = fixture();
         let mut c = database::open(&db).unwrap();
-        let kept = TopicState { topic_key:"export".into(), status:"unresolved".into(), current_node_id:Some("node".into()), replacement_node_id:None, sources:result.claims[0].sources.clone() };
+        let kept = TopicState {
+            topic_key: "export".into(),
+            status: "unresolved".into(),
+            current_node_id: Some("node".into()),
+            replacement_node_id: None,
+            sources: result.claims[0].sources.clone(),
+        };
         result.topic_states = vec![kept.clone()];
-        job(&c,&input,"initial"); publish(&mut c,"initial",&input,&result,PromptId::TaskJourneyIncrement,4).unwrap();
+        job(&c, &input, "initial");
+        publish(
+            &mut c,
+            "initial",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            4,
+        )
+        .unwrap();
         c.execute("INSERT INTO task_distillation_topics(task_id,topic_key,status,sources_json,projection_revision) VALUES('task','empty-topic','unresolved','[]',1)", []).unwrap();
-        c.execute("UPDATE tasks SET state='completed' WHERE id='task'",[]).unwrap();
+        c.execute("UPDATE tasks SET state='completed' WHERE id='task'", [])
+            .unwrap();
         c.execute("INSERT INTO task_completions(id,task_id,task_revision,evidence,report,operation_id,created_at) VALUES('completion','task',1,'Export recorded','Implemented export','complete',CURRENT_TIMESTAMP)",[]).unwrap();
-        let mut refresh=crate::application::task_execution_service::TaskExecutionApplicationService::new(&db).distillation_job_input("run","en").unwrap();
-        refresh["distillationInput"]["repairReason"]=json!("targeted source change: completion");
-        scope_generation_input(&mut refresh,&[]);
-        input=serde_json::from_value(refresh["distillationInput"].clone()).unwrap();
-        attach_recorded_completion(&input,&mut result);
-        assert_eq!(input.expected_journey_revision,1);
+        let mut refresh =
+            crate::application::task_execution_service::TaskExecutionApplicationService::new(&db)
+                .distillation_job_input("run", "en")
+                .unwrap();
+        refresh["distillationInput"]["repairReason"] = json!("targeted source change: completion");
+        scope_generation_input(&mut refresh, &[]);
+        input = serde_json::from_value(refresh["distillationInput"].clone()).unwrap();
+        attach_recorded_completion(&input, &mut result);
+        assert_eq!(input.expected_journey_revision, 1);
         // A genuinely new node/topic can be added while an unrelated old topic
         // is echoed verbatim. The null-owner topic is also read-only context.
-        let completion_claim=result.claims.last().unwrap().clone();
+        let completion_claim = result.claims.last().unwrap().clone();
         result.node_changes[0].candidate_id = "new-node".into();
-        result.node_changes[0].claim_ids=vec![completion_claim.id];
-        result.node_changes[0].sources=completion_claim.sources.clone();
-        result.topic_states.push(TopicState { topic_key:"new-topic".into(), current_node_id:Some("new-node".into()), sources:completion_claim.sources, ..kept.clone() });
-        result.topic_states.push(input.existing_topic_states.iter().find(|t|t.topic_key=="empty-topic").unwrap().clone());
-        canonicalize_semantic_ids(&input,&mut result).unwrap();
-        let added_node=result.node_changes[0].candidate_id.clone();
-        input.projection_kind = "work_log".into(); input.expected_projection_revision = 0;
-        job(&c,&input,"report"); publish(&mut c,"report",&input,&result,PromptId::RunReportDistillation,6).unwrap();
-        input.projection_kind = "task_journey".into(); input.expected_projection_revision = 1;
-        job(&c,&input,"increment"); publish(&mut c,"increment",&input,&result,PromptId::TaskJourneyIncrement,4).unwrap();
+        result.node_changes[0].claim_ids = vec![completion_claim.id];
+        result.node_changes[0].sources = completion_claim.sources.clone();
+        result.topic_states.push(TopicState {
+            topic_key: "new-topic".into(),
+            current_node_id: Some("new-node".into()),
+            sources: completion_claim.sources,
+            ..kept.clone()
+        });
+        result.topic_states.push(
+            input
+                .existing_topic_states
+                .iter()
+                .find(|t| t.topic_key == "empty-topic")
+                .unwrap()
+                .clone(),
+        );
+        canonicalize_semantic_ids(&input, &mut result).unwrap();
+        let added_node = result.node_changes[0].candidate_id.clone();
+        input.projection_kind = "work_log".into();
+        input.expected_projection_revision = 0;
+        job(&c, &input, "report");
+        publish(
+            &mut c,
+            "report",
+            &input,
+            &result,
+            PromptId::RunReportDistillation,
+            6,
+        )
+        .unwrap();
+        input.projection_kind = "task_journey".into();
+        input.expected_projection_revision = 1;
+        job(&c, &input, "increment");
+        publish(
+            &mut c,
+            "increment",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            4,
+        )
+        .unwrap();
         assert_eq!(c.query_row("SELECT projection_revision FROM task_distillation_topics WHERE task_id='task' AND topic_key='export'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
         assert_eq!(c.query_row("SELECT projection_revision FROM task_distillation_topics WHERE topic_key='empty-topic'",[],|r|r.get::<_,i64>(0)).unwrap(),1);
-        assert_eq!(c.query_row("SELECT count(*) FROM task_distillation_node_history",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        assert_eq!(c.query_row("SELECT count(*) FROM task_distillation_nodes WHERE node_id=?",[&added_node],|r|r.get::<_,i64>(0)).unwrap(),1);
-        assert_eq!(current(&c,"task_journey","task").unwrap().unwrap()["projectionRevision"],2);
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM task_distillation_node_history",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM task_distillation_nodes WHERE node_id=?",
+                [&added_node],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            current(&c, "task_journey", "task").unwrap().unwrap()["projectionRevision"],
+            2
+        );
         // Exercise the downstream private-draft gate with no model/provider.
-        let tx=c.transaction().unwrap();
-        let snapshot=crate::native::knowledge_distillation::capture_snapshot_tx(&tx,"task",1,"en").unwrap();
-        let article=json!({"article":{"type":"concept","title":"Export notes","bodyMarkdown":"Recorded export completion","finalOutcomes":[],"applicability":{"summary":"Export notes","representativeQuestions":["What was recorded?"],"helpsWith":["Export notes"],"conditions":[],"exclusions":[],"sourceRefs":[]},"claimBindings":[],"assumptionBindings":[]},"ideas":[],"qualityFindings":[]});
-        let prepared=crate::native::knowledge_distillation::prepared(snapshot,serde_json::from_value(article).unwrap(),"enhanced","").unwrap();
-        crate::native::knowledge_distillation::append_generated_tx(&tx,&prepared).unwrap();tx.commit().unwrap();
+        let tx = c.transaction().unwrap();
+        let snapshot =
+            crate::native::knowledge_distillation::capture_snapshot_tx(&tx, "task", 1, "en")
+                .unwrap();
+        let article = json!({"article":{"type":"concept","title":"Export notes","bodyMarkdown":"Recorded export completion","finalOutcomes":[],"applicability":{"summary":"Export notes","representativeQuestions":["What was recorded?"],"helpsWith":["Export notes"],"conditions":[],"exclusions":[],"sourceRefs":[]},"claimBindings":[],"assumptionBindings":[]},"ideas":[],"qualityFindings":[]});
+        let prepared = crate::native::knowledge_distillation::prepared(
+            snapshot,
+            serde_json::from_value(article).unwrap(),
+            "enhanced",
+            "",
+        )
+        .unwrap();
+        crate::native::knowledge_distillation::append_generated_tx(&tx, &prepared).unwrap();
+        tx.commit().unwrap();
         let pointers:(i64,Option<i64>)=c.query_row("SELECT current_private_revision,published_revision FROM knowledge_pointers WHERE task_id='task'",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-        assert_eq!(pointers,(1,None));
+        assert_eq!(pointers, (1, None));
     }
 
     #[test]
     fn mutable_topic_enrichment_still_requires_fresh_evidence_and_target_revision() {
-        let (_root, db, mut input, mut result) = fixture(); let mut c=database::open(&db).unwrap();
-        let topic=TopicState {topic_key:"export".into(),status:"unresolved".into(),current_node_id:Some("node".into()),replacement_node_id:None,sources:result.claims[0].sources.clone()};
-        result.topic_states=vec![topic.clone()]; job(&c,&input,"initial-topic");publish(&mut c,"initial-topic",&input,&result,PromptId::TaskJourneyIncrement,4).unwrap();
-        input.existing_topic_states=vec![topic];input.affected_semantic_ids=vec!["node".into()];input.semantic_target_revisions.insert("node".into(),1);input.expected_projection_revision=1;
-        result.node_changes[0].action="enrich".into();result.node_changes[0].target_ids=vec!["node".into()];result.node_changes[0].expected_target_revisions.insert("node".into(),1);
-        result.topic_states[0].sources[0].quote="export".into();
-        job(&c,&input,"mutable-topic");publish(&mut c,"mutable-topic",&input,&result,PromptId::TaskJourneyIncrement,4).unwrap();
-        assert!(c.query_row("SELECT sources_json FROM task_distillation_topics WHERE topic_key='export'",[],|r|r.get::<_,String>(0)).unwrap().contains("\"quote\":\"export\""));
-        assert_eq!(c.query_row("SELECT revision FROM task_distillation_nodes WHERE node_id='node'",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        let (_root, db, mut input, mut result) = fixture();
+        let mut c = database::open(&db).unwrap();
+        let topic = TopicState {
+            topic_key: "export".into(),
+            status: "unresolved".into(),
+            current_node_id: Some("node".into()),
+            replacement_node_id: None,
+            sources: result.claims[0].sources.clone(),
+        };
+        result.topic_states = vec![topic.clone()];
+        job(&c, &input, "initial-topic");
+        publish(
+            &mut c,
+            "initial-topic",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            4,
+        )
+        .unwrap();
+        input.existing_topic_states = vec![topic];
+        input.affected_semantic_ids = vec!["node".into()];
+        input.semantic_target_revisions.insert("node".into(), 1);
+        input.expected_projection_revision = 1;
+        result.node_changes[0].action = "enrich".into();
+        result.node_changes[0].target_ids = vec!["node".into()];
+        result.node_changes[0]
+            .expected_target_revisions
+            .insert("node".into(), 1);
+        result.topic_states[0].sources[0].quote = "export".into();
+        job(&c, &input, "mutable-topic");
+        publish(
+            &mut c,
+            "mutable-topic",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            4,
+        )
+        .unwrap();
+        assert!(c
+            .query_row(
+                "SELECT sources_json FROM task_distillation_topics WHERE topic_key='export'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap()
+            .contains("\"quote\":\"export\""));
+        assert_eq!(
+            c.query_row(
+                "SELECT revision FROM task_distillation_nodes WHERE node_id='node'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
         // Mutable echoes do not get the read-only-context exemption.
-        let mut invalid=result.clone();invalid.claims.clear();invalid.node_changes.clear();invalid.work_log_view.sections.clear();invalid.topic_states[0].sources[0].quote="not recorded".into();
-        input.existing_topic_states=invalid.topic_states.clone();
-        assert!(validate_result(&input,&invalid).is_err());
+        let mut invalid = result.clone();
+        invalid.claims.clear();
+        invalid.node_changes.clear();
+        invalid.work_log_view.sections.clear();
+        invalid.topic_states[0].sources[0].quote = "not recorded".into();
+        input.existing_topic_states = invalid.topic_states.clone();
+        assert!(validate_result(&input, &invalid).is_err());
     }
 
     #[test]
     fn scoped_topic_mutations_and_forged_echoes_fail_atomically() {
-        let (_root, db, mut input, mut result) = fixture(); let mut c = database::open(&db).unwrap();
-        let prior = TopicState { topic_key:"kept".into(),status:"unresolved".into(),current_node_id:Some("node".into()),replacement_node_id:None,sources:result.claims[0].sources.clone() };
+        let (_root, db, mut input, mut result) = fixture();
+        let mut c = database::open(&db).unwrap();
+        let prior = TopicState {
+            topic_key: "kept".into(),
+            status: "unresolved".into(),
+            current_node_id: Some("node".into()),
+            replacement_node_id: None,
+            sources: result.claims[0].sources.clone(),
+        };
         result.topic_states = vec![prior.clone()];
-        job(&c,&input,"first-topic"); publish(&mut c,"first-topic",&input,&result,PromptId::TaskJourneyIncrement,4).unwrap();
-        input.expected_projection_revision=1; input.repair_reason=Some("targeted source change: completion".into()); input.existing_topic_states=vec![prior.clone()];
-        result.node_changes[0].candidate_id="should-rollback".into();
-        let before = task_projection(&c,"task").unwrap();
-        for kind in ["status","pointer","source","forged"] {
-            result.topic_states=vec![prior.clone()]; input.existing_topic_states=vec![prior.clone()];
-            match kind { "status"=>result.topic_states[0].status="deferred".into(), "pointer"=>result.topic_states[0].current_node_id=Some("should-rollback".into()), _=>result.topic_states[0].sources.clear() }
-            if kind=="forged" { input.existing_topic_states=result.topic_states.clone(); }
-            let id=format!("outside-{kind}"); job(&c,&input,&id);
-            assert!(publish(&mut c,&id,&input,&result,PromptId::TaskJourneyIncrement,4).unwrap_err().contains("outside the affected"));
-            assert_eq!(task_projection(&c,"task").unwrap(),before);
-            assert_eq!(c.query_row("SELECT count(*) FROM task_distillation_nodes WHERE node_id='should-rollback'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        job(&c, &input, "first-topic");
+        publish(
+            &mut c,
+            "first-topic",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            4,
+        )
+        .unwrap();
+        input.expected_projection_revision = 1;
+        input.repair_reason = Some("targeted source change: completion".into());
+        input.existing_topic_states = vec![prior.clone()];
+        result.node_changes[0].candidate_id = "should-rollback".into();
+        let before = task_projection(&c, "task").unwrap();
+        for kind in ["status", "pointer", "source", "forged"] {
+            result.topic_states = vec![prior.clone()];
+            input.existing_topic_states = vec![prior.clone()];
+            match kind {
+                "status" => result.topic_states[0].status = "deferred".into(),
+                "pointer" => {
+                    result.topic_states[0].current_node_id = Some("should-rollback".into())
+                }
+                _ => result.topic_states[0].sources.clear(),
+            }
+            if kind == "forged" {
+                input.existing_topic_states = result.topic_states.clone();
+            }
+            let id = format!("outside-{kind}");
+            job(&c, &input, &id);
+            assert!(publish(
+                &mut c,
+                &id,
+                &input,
+                &result,
+                PromptId::TaskJourneyIncrement,
+                4
+            )
+            .unwrap_err()
+            .contains("outside the affected"));
+            assert_eq!(task_projection(&c, "task").unwrap(), before);
+            assert_eq!(
+                c.query_row(
+                    "SELECT count(*) FROM task_distillation_nodes WHERE node_id='should-rollback'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                0
+            );
         }
     }
 
     #[test]
     fn empty_scope_cannot_change_read_only_topics_or_null_topic_state() {
-        let (_root,db,mut input,mut result)=fixture();let mut c=database::open(&db).unwrap();
-        job(&c,&input,"first");publish(&mut c,"first",&input,&result,PromptId::TaskJourneyIncrement,3).unwrap();
+        let (_root, db, mut input, mut result) = fixture();
+        let mut c = database::open(&db).unwrap();
+        job(&c, &input, "first");
+        publish(
+            &mut c,
+            "first",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            3,
+        )
+        .unwrap();
         c.execute("INSERT INTO task_distillation_topics(task_id,topic_key,status,current_node_id,sources_json,projection_revision) VALUES('task','kept','unresolved',NULL,'[]',1)",[]).unwrap();
-        input.expected_projection_revision=1; input.repair_reason=Some("targeted source change: completion".into());
+        input.expected_projection_revision = 1;
+        input.repair_reason = Some("targeted source change: completion".into());
         result.node_changes.clear();
-        result.topic_states=vec![TopicState { topic_key:"kept".into(),status:"unresolved".into(),current_node_id:Some("node".into()),replacement_node_id:None,sources:result.claims[0].sources.clone() }];
-        job(&c,&input,"outside-topic");
-        assert!(publish(&mut c,"outside-topic",&input,&result,PromptId::TaskJourneyIncrement,3).unwrap_err().contains("outside the affected"));
-        result.topic_states[0].current_node_id=None;
-        job(&c,&input,"null-topic");
-        assert!(publish(&mut c,"null-topic",&input,&result,PromptId::TaskJourneyIncrement,3).unwrap_err().contains("outside the affected"));
-        assert_eq!(current(&c,"task_journey","task").unwrap().unwrap()["projectionRevision"],1);
-        assert_eq!(c.query_row("SELECT count(*) FROM task_distillation_node_history",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        result.topic_states = vec![TopicState {
+            topic_key: "kept".into(),
+            status: "unresolved".into(),
+            current_node_id: Some("node".into()),
+            replacement_node_id: None,
+            sources: result.claims[0].sources.clone(),
+        }];
+        job(&c, &input, "outside-topic");
+        assert!(publish(
+            &mut c,
+            "outside-topic",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            3
+        )
+        .unwrap_err()
+        .contains("outside the affected"));
+        result.topic_states[0].current_node_id = None;
+        job(&c, &input, "null-topic");
+        assert!(publish(
+            &mut c,
+            "null-topic",
+            &input,
+            &result,
+            PromptId::TaskJourneyIncrement,
+            3
+        )
+        .unwrap_err()
+        .contains("outside the affected"));
+        assert_eq!(
+            current(&c, "task_journey", "task").unwrap().unwrap()["projectionRevision"],
+            1
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM task_distillation_node_history",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
     }
 
     #[test]
     fn superseded_worker_cannot_replay_work_log_or_apply_its_journey_child() {
-        let (_root,db,mut input,mut result)=fixture();let mut c=database::open(&db).unwrap();
-        input.projection_kind="work_log".into();
-        result.work_log_view.sections.push(WorkLogSection { kind:"outcome".into(),claim_ids:vec!["claim".into()] });
-        job(&c,&input,"parent");c.execute("UPDATE ai_jobs_v2 SET worker_id='old' WHERE id='parent'",[]).unwrap();
-        publish_for_worker(&mut c,"parent",&input,&result,PromptId::RunReportDistillation,5,"old").unwrap();
-        c.execute("UPDATE ai_jobs_v2 SET worker_id='new' WHERE id='parent'",[]).unwrap();
-        assert!(publish_for_worker(&mut c,"parent",&input,&result,PromptId::RunReportDistillation,5,"old").unwrap_err().contains("worker"));
-        input.projection_kind="task_journey".into();job(&c,&input,"child");
-        c.execute("UPDATE ai_jobs_v2 SET worker_id='old' WHERE id='child'",[]).unwrap();
-        assert!(publish_for_parent_worker(&mut c,"child",&input,&result,(PromptId::TaskJourneyIncrement,3),("old","parent")).unwrap_err().contains("parent worker"));
-        assert!(task_projection(&c,"task").unwrap().is_none());
-        assert_eq!(c.query_row("SELECT count(*) FROM task_distillation_revisions",[],|r|r.get::<_,i64>(0)).unwrap(),1);
+        let (_root, db, mut input, mut result) = fixture();
+        let mut c = database::open(&db).unwrap();
+        input.projection_kind = "work_log".into();
+        result.work_log_view.sections.push(WorkLogSection {
+            kind: "outcome".into(),
+            claim_ids: vec!["claim".into()],
+        });
+        job(&c, &input, "parent");
+        c.execute(
+            "UPDATE ai_jobs_v2 SET worker_id='old' WHERE id='parent'",
+            [],
+        )
+        .unwrap();
+        publish_for_worker(
+            &mut c,
+            "parent",
+            &input,
+            &result,
+            PromptId::RunReportDistillation,
+            5,
+            "old",
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE ai_jobs_v2 SET worker_id='new' WHERE id='parent'",
+            [],
+        )
+        .unwrap();
+        assert!(publish_for_worker(
+            &mut c,
+            "parent",
+            &input,
+            &result,
+            PromptId::RunReportDistillation,
+            5,
+            "old"
+        )
+        .unwrap_err()
+        .contains("worker"));
+        input.projection_kind = "task_journey".into();
+        job(&c, &input, "child");
+        c.execute("UPDATE ai_jobs_v2 SET worker_id='old' WHERE id='child'", [])
+            .unwrap();
+        assert!(publish_for_parent_worker(
+            &mut c,
+            "child",
+            &input,
+            &result,
+            (PromptId::TaskJourneyIncrement, 3),
+            ("old", "parent")
+        )
+        .unwrap_err()
+        .contains("parent worker"));
+        assert!(task_projection(&c, "task").unwrap().is_none());
+        assert_eq!(
+            c.query_row(
+                "SELECT count(*) FROM task_distillation_revisions",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
     }
 
     fn fixture() -> (
@@ -1602,7 +2065,10 @@ mod tests {
     fn schema_head_includes_distillation_migration() {
         let (_root, db, _, _) = fixture();
         let c = database::open(&db).unwrap();
-        assert_eq!(migrations::schema_version(&c).unwrap(), migrations::CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            migrations::schema_version(&c).unwrap(),
+            migrations::CURRENT_SCHEMA_VERSION
+        );
         assert_eq!(c.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='task_distillation_revisions'", [], |row| row.get::<_,i64>(0)).unwrap(), 1);
     }
 }

@@ -161,6 +161,8 @@ npm run tauri:build
 npm run test:desktop
 ```
 
+To reproduce the macOS CI native test run, add `-- --test-threads=4` to the Cargo test command. It runs the same suite with a bounded number of test workers.
+
 See the [desktop E2E runbook](docs/testing/desktop-e2e-runbook.md) for repeatable full and focused runs, scenario discovery, and failure artifacts.
 
 Spec Kit artifacts live under [specs/](specs/).

@@ -149,6 +149,8 @@ npm run tauri:build
 npm run test:desktop
 ```
 
+macOS CI의 네이티브 테스트를 재현하려면 Cargo 테스트 명령 끝에 `-- --test-threads=4`를 추가하세요. 테스트 범위는 그대로 두고 동시에 실행할 테스트 수만 제한합니다.
+
 전체·개별 시나리오 재실행, 시나리오 목록, 실패 결과 확인은 [데스크톱 E2E 실행 안내](docs/testing/desktop-e2e-runbook.ko.md)를 참고하세요.
 
 Spec Kit 산출물은 [specs/](specs/)에 있습니다.
