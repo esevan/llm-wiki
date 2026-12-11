@@ -33,6 +33,7 @@ Start with [Product Spirit](../product-spirit.md), or use the
 
 ## Execute and retain knowledge
 
+- [Notepad](notepad.md) saves a quick note to the Vault with Enter.
 - [Report writing](report-writing.md) turns selected Task evidence into a separate, unsent Wiki draft.
 
 - [Completion and Knowledge](completion-writeback-archive.md) keeps the private work record while

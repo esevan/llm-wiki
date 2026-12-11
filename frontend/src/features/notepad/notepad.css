@@ -1,0 +1,11 @@
+.quick-notepad:not([hidden]) { width: min(100%, 54rem); margin-inline: auto; padding: var(--space-5); }
+.quick-notepad h1 { margin-block: 0 var(--space-4); }
+.quick-notepad textarea {
+  box-sizing: border-box; width: 100%; min-height: 10rem; resize: vertical;
+  padding: var(--space-4); border: var(--border-default);
+  border-radius: var(--radius-control); font: inherit; line-height: 1.55;
+  background: var(--color-bg-elevated); color: inherit;
+}
+.quick-notepad textarea:focus-visible { outline: 2px solid var(--color-accent-primary); outline-offset: 2px; }
+.quick-notepad p { margin: var(--space-2) 0; color: var(--color-text-secondary); }
+.quick-notepad p[role="alert"] { color: inherit; }

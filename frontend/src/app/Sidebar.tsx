@@ -12,6 +12,7 @@ const navigation = [
   { view: 'workbench', icon: '◫', label: 'nav.workbench' },
   { view: 'compass', icon: '⌁', label: 'nav.compass' },
   { view: 'search', icon: '▤', label: 'nav.search_vault' },
+  { view: 'notepad', icon: '✎', label: 'nav.notepad' },
   { view: 'reports', icon: '▧', label: 'nav.reports' },
   { view: 'ai-setup', icon: '⚙', label: 'nav.ai_setup' },
 ] as const;

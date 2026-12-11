@@ -7,6 +7,14 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 describe('Tauri domain command adapter', () => {
   beforeEach(() => vi.mocked(invoke).mockReset());
 
+  it('routes Notepad saves to the native workflow without a provider',async()=>{
+    vi.mocked(invoke).mockResolvedValue({status:200,body:{title:'Test note'}});
+    const note={operationId:'notepad-fixture',text:'Test note'};
+    const response=await new TauriApplicationClient().request({path:'/notepad/save',method:'POST',body:JSON.stringify(note)});
+    expect(await response.json()).toEqual({title:'Test note'});
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('workflow_command',{operation:{name:'notepad.save',input:note}});
+  });
+
   it('Given a board query, when invoked, then only the workflow command receives a typed operation', async () => {
     vi.mocked(invoke).mockResolvedValue({ status: 200, body: { captures: [] } });
     const response = await new TauriApplicationClient().request({ path: '/board' });

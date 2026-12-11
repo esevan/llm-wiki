@@ -56,6 +56,7 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   const withIds = (name: string, ids: Record<string, string>): NativeOperation => ({ name, input: { ...body, ...ids } });
   let ids: string[] | undefined;
 
+  if (method === 'POST' && path === '/notepad/save') return { name: 'notepad.save', input: body };
   if (method === 'POST') {
     const reports: Record<string, string> = {
       '/reports/task-candidates': 'report.taskCandidates',
