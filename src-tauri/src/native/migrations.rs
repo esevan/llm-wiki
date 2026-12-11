@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 32;
+pub const CURRENT_SCHEMA_VERSION: i64 = 33;
 
 type MigrationFunction = for<'connection> fn(&Transaction<'connection>) -> Result<(), String>;
 type LegacyLocalizationRow = (String, String, String, String, String, String, String);
@@ -177,7 +177,23 @@ const MIGRATIONS: &[Migration] = &[
         name: "index latest Capture distillation jobs",
         run: index_capture_distillation_jobs,
     },
+    Migration {
+        version: 33,
+        name: "index active Knowledge generation by Task",
+        run: index_active_knowledge_generation,
+    },
 ];
+
+fn index_active_knowledge_generation(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS active_knowledge_generation_task
+           ON ai_jobs_v2(entity_id)
+           WHERE entity_type='tasks' AND task_kind='knowledge_draft'
+             AND status IN ('queued','running','retryable')
+             AND execution_outcome='pending' AND application_disposition='pending';",
+    )
+    .map_err(|error| error.to_string())
+}
 
 fn index_capture_distillation_jobs(tx: &Transaction<'_>) -> Result<(), String> {
     tx.execute_batch(
