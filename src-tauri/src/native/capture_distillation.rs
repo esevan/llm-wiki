@@ -332,16 +332,7 @@ pub(crate) fn workbench_projections(
     let locale = if locale.starts_with("ko") { "ko" } else { "en" };
     let mut statement = connection
         .prepare(
-            "WITH latest_jobs AS (
-               SELECT *,row_number() OVER (
-                 PARTITION BY entity_id ORDER BY created_at DESC,rowid DESC) AS latest_rank
-               FROM ai_jobs_v2 WHERE task_kind='capture_distillation'
-             ), latest_proposals AS (
-               SELECT *,row_number() OVER (
-                 PARTITION BY capture_id ORDER BY created_at DESC,rowid DESC) AS latest_rank
-               FROM capture_distillation_proposals
-             )
-             SELECT h.capture_id,h.source_revision,h.current_revision,h.context_revision,
+            "SELECT h.capture_id,h.source_revision,h.current_revision,h.context_revision,
                 h.source_hash,h.initial_distillation_eligible,h.logical_operation_id,
                 s.authored_text,
                 COALESCE((SELECT json_group_array(json_object(
@@ -358,8 +349,16 @@ pub(crate) fn workbench_projections(
          JOIN capture_source_snapshots s ON s.capture_id=h.capture_id
            AND s.source_revision=h.source_revision
          LEFT JOIN capture_distillations d ON d.capture_id=h.capture_id
-         LEFT JOIN latest_jobs j ON j.entity_id=h.capture_id AND j.latest_rank=1
-         LEFT JOIN latest_proposals p ON p.capture_id=h.capture_id AND p.latest_rank=1",
+         LEFT JOIN ai_jobs_v2 j ON j.rowid=(
+           SELECT j1.rowid FROM ai_jobs_v2 j1
+           WHERE j1.entity_id=h.capture_id AND j1.task_kind='capture_distillation'
+           ORDER BY j1.created_at DESC,j1.rowid DESC LIMIT 1
+         )
+         LEFT JOIN capture_distillation_proposals p ON p.rowid=(
+           SELECT p1.rowid FROM capture_distillation_proposals p1
+           WHERE p1.capture_id=h.capture_id
+           ORDER BY p1.created_at DESC,p1.rowid DESC LIMIT 1
+         )",
         )
         .map_err(|error| error.to_string())?;
     let rows = statement.query_map([], |row| {
@@ -416,12 +415,18 @@ pub(crate) fn workbench_projections(
                 "state":row.get::<_,String>(30)?,"jobId":row.get::<_,String>(31)?,
             }))
         } else { None };
-        Ok((capture_id.clone(),json!({
+        let mut source = json!({"text":text});
+        source["images"] = images;
+        let mut value = json!({
             "captureId":capture_id,"sourceRevision":opaque_revision,"sourceNumber":source_number,
             "currentRevision":current_revision,"contextRevision":context_revision,
-            "eligible":row.get::<_,bool>(5)?,"source":{"text":text,"images":images},
-            "display":display,"distillation":distillation,"proposal":proposal,
-        })))
+            "eligible":row.get::<_,bool>(5)?,
+        });
+        value["source"] = source;
+        value["display"] = display;
+        value["distillation"] = distillation.unwrap_or(Value::Null);
+        value["proposal"] = proposal.unwrap_or(Value::Null);
+        Ok((capture_id,value))
     }).map_err(|error| error.to_string())?;
     rows.collect::<Result<HashMap<_, _>, _>>()
         .map_err(|error| error.to_string())
@@ -1080,7 +1085,17 @@ mod tests {
             )
             .unwrap();
 
+        connection
+            .execute(
+                "INSERT INTO ai_jobs_v2(id,task_kind,entity_id,status,created_at)
+                 SELECT 'newer-same-time',task_kind,entity_id,'queued',created_at
+                 FROM ai_jobs_v2 WHERE id=?",
+                [job_id],
+            )
+            .unwrap();
+
         let single = projection(&connection, "capture-1", "ko").unwrap().unwrap();
+        assert_eq!(single["distillation"]["jobId"], "newer-same-time");
         let batch = workbench_projections(&connection, "ko")
             .unwrap()
             .remove("capture-1")

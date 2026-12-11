@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 31;
+pub const CURRENT_SCHEMA_VERSION: i64 = 32;
 
 type MigrationFunction = for<'connection> fn(&Transaction<'connection>) -> Result<(), String>;
 type LegacyLocalizationRow = (String, String, String, String, String, String, String);
@@ -172,7 +172,21 @@ const MIGRATIONS: &[Migration] = &[
         name: "bind desktop report cleanup previews",
         run: add_desktop_report_cleanup,
     },
+    Migration {
+        version: 32,
+        name: "index latest Capture distillation jobs",
+        run: index_capture_distillation_jobs,
+    },
 ];
+
+fn index_capture_distillation_jobs(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS capture_distillation_job_owner
+           ON ai_jobs_v2(entity_id, created_at)
+           WHERE task_kind='capture_distillation';",
+    )
+    .map_err(|error| error.to_string())
+}
 
 fn add_desktop_report_cleanup(tx: &Transaction<'_>) -> Result<(), String> {
     tx.execute_batch(include_str!("report_edit_schema.sql"))
