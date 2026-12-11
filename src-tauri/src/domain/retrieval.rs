@@ -824,14 +824,26 @@ fn push_unit(
     conditions: Vec<String>,
     decision: Option<DecisionDescriptor>,
 ) {
-    let text = text.trim().chars().collect::<Vec<_>>();
+    let text = text.trim();
     if text.is_empty() {
         return;
     }
+    // Keep chunk widths in Unicode scalars without allocating or re-encoding
+    // the entire section. ASCII sections can take their byte offsets directly.
+    let starts: Vec<_> = if text.is_ascii() {
+        (0..text.len()).step_by(MAX_UNIT_CHARS).collect()
+    } else {
+        text.char_indices()
+            .step_by(MAX_UNIT_CHARS)
+            .map(|(index, _)| index)
+            .collect()
+    };
     let normalized_section = section.split_whitespace().collect::<Vec<_>>().join(" ");
-    let chunk_count = text.len().div_ceil(MAX_UNIT_CHARS);
-    for (chunk_index, chunk) in text.chunks(MAX_UNIT_CHARS).enumerate() {
-        let text = chunk.iter().collect::<String>();
+    let chunk_count = starts.len();
+    let conditions = clean_list(&conditions);
+    for (chunk_index, &start) in starts.iter().enumerate() {
+        let end = starts.get(chunk_index + 1).copied().unwrap_or(text.len());
+        let text = &text[start..end];
         let unit_id = sha256(
             format!(
                 "{document_id}\0{}\0{normalized_section}\0{chunk_index}",
@@ -858,9 +870,9 @@ fn push_unit(
             aspect,
             information_type,
             status,
-            text,
+            text: text.to_owned(),
             input_hash,
-            conditions: clean_list(&conditions),
+            conditions: conditions.clone(),
             decision: decision.clone(),
             warnings: Vec::new(),
         });

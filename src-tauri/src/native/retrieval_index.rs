@@ -59,10 +59,10 @@ pub(crate) fn persist_document(
         .map_err(|error| error.to_string())?;
     let ids = units
         .iter()
-        .map(|unit| unit.unit_id.clone())
+        .map(|unit| unit.unit_id.as_str())
         .collect::<HashSet<_>>();
     let prior = connection
-        .prepare("SELECT unit_id FROM vault_search_units WHERE path=?")
+        .prepare_cached("SELECT unit_id FROM vault_search_units WHERE path=?")
         .and_then(|mut statement| {
             statement
                 .query_map([path], |row| row.get::<_, String>(0))?
@@ -70,9 +70,10 @@ pub(crate) fn persist_document(
         })
         .map_err(|error| error.to_string())?;
     for id in prior {
-        if !ids.contains(&id) {
+        if !ids.contains(id.as_str()) {
             connection
-                .execute("DELETE FROM vault_search_units WHERE unit_id=?", [&id])
+                .prepare_cached("DELETE FROM vault_search_units WHERE unit_id=?")
+                .and_then(|mut statement| statement.execute([&id]))
                 .map_err(|error| error.to_string())?;
         }
     }

@@ -174,21 +174,19 @@ pub fn index(
     let mut connection = database::open(db_path)?;
     let transaction = database::immediate_transaction(&mut connection)?;
     for (path, document_title, body, source_hash, modified_at, units) in scanned {
-        let previous: Option<String> = transaction
-            .query_row(
-                "SELECT source_hash FROM vault_documents WHERE path=?",
-                [&path],
-                |row| row.get(0),
+        let already_indexed = transaction
+            .prepare_cached(
+                "SELECT EXISTS(
+                   SELECT 1 FROM vault_documents d
+                   WHERE d.path=?1 AND d.source_hash=?2
+                     AND EXISTS(SELECT 1 FROM vault_search_units u WHERE u.path=d.path)
+                 )",
             )
-            .ok();
-        let has_units: bool = transaction
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM vault_search_units WHERE path=?)",
-                [&path],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-        if previous.as_deref() != Some(&source_hash) || !has_units {
+            .and_then(|mut statement| {
+                statement.query_row([&path, &source_hash], |row| row.get::<_, bool>(0))
+            })
+            .map_err(|error| error.to_string())?;
+        if !already_indexed {
             changed += 1;
         }
         let (mut pending, reused) = retrieval_index::persist_document(
