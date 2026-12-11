@@ -122,6 +122,7 @@
   "language.original_fallback": "Showing original language",
   "language.save_version_only": "Save as this language version only",
   "error.refinement_preview": "Refinement preview is unavailable. Please try again.",
+  "nav.notepad": "Notepad",
   "nav.reports": "Reports",
   "queue.task.report_writing": "Report writing",
   "queue.target.report": "Wiki report",

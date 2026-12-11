@@ -20,10 +20,10 @@ afterEach(() => {
   window.llmWikiApplication = originalClient;
 });
 
-const routes = ['workbench', 'compass', 'search', 'reports', 'ai-setup'] as const;
+const routes = ['workbench', 'compass', 'search', 'notepad', 'reports', 'ai-setup'] as const;
 const labels = {
-  en: ['Workbench', 'Compass', 'Search vault', 'Reports', 'AI setup'],
-  ko: ['워크벤치', '나침반', 'Vault 검색', '보고서', 'AI 설정'],
+  en: ['Workbench', 'Compass', 'Search vault', 'Notepad', 'Reports', 'AI setup'],
+  ko: ['워크벤치', '나침반', 'Vault 검색', '메모장', '보고서', 'AI 설정'],
 };
 
 describe('Shared Sidebar navigation', () => {

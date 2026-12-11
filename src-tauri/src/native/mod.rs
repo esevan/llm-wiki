@@ -13,6 +13,7 @@ pub(crate) mod knowledge_revision_chat;
 pub(crate) mod lineage;
 pub(crate) mod localization;
 mod migrations;
+mod notepad;
 mod patches;
 mod projection;
 pub(crate) mod reference_aware_workbench;
@@ -417,6 +418,9 @@ impl NativeApplication {
         }
         let name = operation.name.clone();
         let input = operation.input.clone();
+        if name == "notepad.save" {
+            return notepad::save(self, input);
+        }
         if name == "report.cleanupPreview" {
             return reports::preview_cleanup(self, input).await;
         }

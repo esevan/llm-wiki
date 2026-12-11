@@ -122,6 +122,7 @@
   "language.original_fallback": "원문 언어로 표시 중",
   "language.save_version_only": "이 언어 버전으로만 저장",
   "error.refinement_preview": "정제 미리보기를 표시할 수 없습니다. 다시 시도해 주세요.",
+  "nav.notepad": "메모장",
   "nav.reports": "보고서",
   "queue.task.report_writing": "보고서 작성",
   "queue.target.report": "Wiki 보고서",

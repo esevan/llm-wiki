@@ -12,6 +12,7 @@ const existing = (id: string, family: `F${number}`, selector: string, source: st
 const reportSource = 'frontend/src/features/reports/ReportsView.tsx';
 
 const manifest: readonly ControlSpec[] = [
+  { ...task('notepad-input', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Enter saves the typed note to Knowledge and clears the input'), kind: 'textarea' },
   ...['week','month','custom','report','decision'].map(mode => existing(`report-toggle-${mode}`, 'F75', `[data-control="report-toggle-${mode}"]`, reportSource, 'report-toggle-', 'Sets the selected period or task intent')),
   { ...task('report-sources', 'F75', reportSource, 'Report sources updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'details' },
   { ...task('report-restore', 'F75', reportSource, 'Report restore updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'button' },
@@ -98,7 +99,7 @@ const manifest: readonly ControlSpec[] = [
   ...['refinement-tab-preview','refinement-tab-status','refinement-start-work','refinement-boundaries'].map(id => task(id,'F35','frontend/src/features/workbench/RefinementPanel.tsx','refinement status, work transition, or Task boundaries appear')),
   ...['task-hierarchy-details','task-parent-open','task-family-open'].map(id => task(id,'F24','frontend/src/features/workbench/TaskDetail.tsx','explicit Task hierarchy opens or navigates')),
   ...['task-subtasks-expand','workbench-focus-active'].map(id => task(id,'F3','frontend/src/features/workbench/WorkbenchView.tsx','Parent Task hierarchy opens in detail or active work receives focus')),
-  ...['workbench', 'search', 'compass', 'reports', 'ai-setup'].map(view => existing(`sidebar-view-${view}`, 'F1', `[data-control="sidebar-view-${view}"]`, 'frontend/src/app/Sidebar.tsx', 'sidebar-view-${view}', `${view} view is active`)),
+  ...['workbench', 'search', 'compass', 'notepad', 'reports', 'ai-setup'].map(view => existing(`sidebar-view-${view}`, 'F1', `[data-control="sidebar-view-${view}"]`, 'frontend/src/app/Sidebar.tsx', 'sidebar-view-${view}', `${view} view is active`)),
   task('locale-select', 'F2', 'frontend/src/app/Sidebar.tsx', 'document locale changes'),
   task('search-query', 'F36', 'frontend/src/features/search/SearchView.tsx', 'query value participates in search'),
   task('search-semantic', 'F36', 'frontend/src/features/search/SearchView.tsx', 'semantic request option changes'),

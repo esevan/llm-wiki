@@ -20,11 +20,23 @@ function required<T extends HTMLElement>(selector: string, label: string) {
 /** F01/F02: changes a real rendered view and locale, with DOM state as evidence. */
 export async function runShellNavigationScenario(harness: GlobalScenarioHarness) {
   harness.coverage.observe(document, 'global-shell');
-  for (const view of ['search', 'compass', 'ai-setup', 'workbench']) {
+  for (const view of ['search', 'compass', 'notepad', 'ai-setup', 'workbench']) {
     const button = required<HTMLButtonElement>(`[data-control="sidebar-view-${view}"]`, `${view} navigation`);
     harness.coverage.interact(`sidebar-view-${view}`, () => harness.click(button, `${view} navigation`));
     await harness.waitFor(() => document.getElementById(view)?.classList.contains('active') ?? false, `${view} active view`);
     harness.coverage.assertEffect(`sidebar-view-${view}`, () => document.getElementById(view)?.classList.contains('active') ?? false);
+    if (view === 'notepad') {
+      const field = required<HTMLTextAreaElement>('[data-control="notepad-input"]', 'notepad input');
+      harness.coverage.observe(required<HTMLElement>('#notepad', 'notepad view'), 'global-shell-notepad');
+      const title = 'Desktop test notepad';
+      harness.coverage.interact('notepad-input', () => {
+        harness.enter(field, title);
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      });
+      const saved = () => field.value === '' && (document.querySelector('#notepad [role="status"]')?.textContent?.includes(title) ?? false);
+      await harness.waitFor(saved, 'Notepad saved through Enter');
+      harness.coverage.assertEffect('notepad-input', saved);
+    }
   }
   const locale = required<HTMLSelectElement>('[data-control="locale-select"]', 'locale selector');
   harness.coverage.interact('locale-select', () => { locale.value = 'ko'; locale.dispatchEvent(new Event('change', { bubbles: true })); });
