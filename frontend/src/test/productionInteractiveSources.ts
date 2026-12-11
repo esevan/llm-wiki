@@ -4,6 +4,7 @@ import trackingCards from '../features/chat/WorkTrackingCards.tsx?raw';
 import compass from '../features/compass/CompassView.tsx?raw';
 import intro from '../features/first-run-intro/FirstRunIntro.tsx?raw';
 import overlays from '../features/overlays/OverlayLayer.tsx?raw';
+import notepad from '../features/notepad/NotepadView.tsx?raw';
 import reports from '../features/reports/ReportsView.tsx?raw';
 import search from '../features/search/SearchView.tsx?raw';
 import vaultMarkdown from '../features/search/VaultMarkdown.tsx?raw';
@@ -54,6 +55,7 @@ export const productionInteractiveSources = new Map<string, string>([
   ['frontend/src/features/compass/CompassView.tsx', compass],
   ['frontend/src/features/first-run-intro/FirstRunIntro.tsx', intro],
   ['frontend/src/features/overlays/OverlayLayer.tsx', overlays],
+  ['frontend/src/features/notepad/NotepadView.tsx', notepad],
   ['frontend/src/features/reports/ReportsView.tsx', reports],
   ['frontend/src/features/search/SearchView.tsx', search],
   ['frontend/src/features/search/VaultMarkdown.tsx', vaultMarkdown],

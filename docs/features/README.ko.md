@@ -32,6 +32,7 @@
 
 ## 실행하고 Knowledge로 남기기
 
+- [메모장](notepad.ko.md)에서 Enter 한 번으로 짧은 메모를 Vault에 저장합니다.
 - [보고서 작성](report-writing.ko.md)은 선택한 태스크 근거로 별도의 Wiki 보고서 초안을 만듭니다.
 
 - [완료와 Knowledge](completion-writeback-archive.ko.md)는 비공개 작업 기록을 보존하면서 완료 결과를

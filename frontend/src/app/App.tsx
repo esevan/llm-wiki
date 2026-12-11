@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { CompassView } from "../features/compass/CompassView";
 import { OverlayLayer } from "../features/overlays/OverlayLayer";
+import { NotepadView } from "../features/notepad/NotepadView";
 import { ReportsView } from "../features/reports/ReportsView";
 import { SearchView } from "../features/search/SearchView";
 import { SettingsView } from "../features/settings/SettingsView";
@@ -20,7 +21,7 @@ import { Sidebar } from "./Sidebar";
 import { taskClient } from "../services/taskClient";
 import type { TaskApplicationEvent } from "../types/taskWorkbench";
 
-export type ViewId = "workbench" | "search" | "compass" | "ai-setup" | "reports";
+export type ViewId = "workbench" | "search" | "compass" | "ai-setup" | "reports" | "notepad";
 
 export function App() {
   const [activeView, setActiveView] = useState<ViewId>("workbench");
@@ -119,6 +120,7 @@ export function App() {
           />
           <SearchView active={activeView === "search"} />
           {reportsVisited&&<ReportsView active={activeView === "reports"} requestedReportId={reportTarget} clearRequestedReport={clearReportTarget} />}
+          <NotepadView active={activeView === "notepad"} />
           <CompassView active={activeView === "compass"} />
           <SettingsView active={activeView === "ai-setup"} />
         </main>
