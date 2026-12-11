@@ -40,6 +40,13 @@ describe('React shell behavior', () => {
     expect(searchNavigation).toHaveClass('active');
   });
 
+  it('opens Notepad from the sidebar and focuses its one writing field', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Notepad' }));
+    expect(screen.getByRole('textbox', { name: 'Notepad' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Notepad' })).toHaveAttribute('aria-current', 'page');
+  });
+
   it('keeps one main navigation before the page content across all actual App routes', () => {
     render(<App />);
     const shell = document.querySelector('.app')!;

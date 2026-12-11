@@ -20,7 +20,7 @@ function required<T extends HTMLElement>(selector: string, label: string) {
 /** F01/F02: changes a real rendered view and locale, with DOM state as evidence. */
 export async function runShellNavigationScenario(harness: GlobalScenarioHarness) {
   harness.coverage.observe(document, 'global-shell');
-  for (const view of ['search', 'compass', 'ai-setup', 'workbench']) {
+  for (const view of ['search', 'compass', 'notepad', 'ai-setup', 'workbench']) {
     const button = required<HTMLButtonElement>(`[data-control="sidebar-view-${view}"]`, `${view} navigation`);
     harness.coverage.interact(`sidebar-view-${view}`, () => harness.click(button, `${view} navigation`));
     await harness.waitFor(() => document.getElementById(view)?.classList.contains('active') ?? false, `${view} active view`);
