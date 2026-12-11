@@ -1,7 +1,7 @@
 use llm_wiki_desktop::NativeApplication;
 use tempfile::tempdir;
 
-const CURRENT_SCHEMA_VERSION: i64 = 31;
+const CURRENT_SCHEMA_VERSION: i64 = 33;
 
 #[test]
 fn work_tracking_schema_is_complete_and_idempotent() {
@@ -76,7 +76,11 @@ fn report_schema_preserves_tasks_and_existing_drafts_on_upgrade() {
 
         let connection = rusqlite::Connection::open(&db).unwrap();
         connection
-            .execute("DROP TABLE desktop_report_cleanup_previews", [])
+            .execute_batch(
+                "DROP INDEX active_knowledge_generation_task;
+                 DROP INDEX capture_distillation_job_owner;
+                 DROP TABLE desktop_report_cleanup_previews;",
+            )
             .unwrap();
         if old_schema == 30 {
             connection
