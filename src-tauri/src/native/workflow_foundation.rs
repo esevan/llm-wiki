@@ -11,7 +11,8 @@ pub fn record_version_provenance(
     provenance: &VersionProvenance,
 ) -> Result<(), String> {
     validate_owner(&provenance.owner)?;
-    validate_source_attributions(&provenance.source_references).map_err(|error| error.to_string())?;
+    validate_source_attributions(&provenance.source_references)
+        .map_err(|error| error.to_string())?;
     if provenance.prompt_id.is_some() != provenance.prompt_version.is_some() {
         return Err("prompt_id and prompt_version must be recorded together".into());
     }
@@ -169,10 +170,18 @@ mod tests {
         .unwrap();
         record_document_references(&tx, &owner, &[reference]).unwrap();
         let document_level = SourceAttribution {
-            document_id: "whole-note".into(), document_version: "v1".into(),
-            section: None, excerpt: None, claim_id: None,
+            document_id: "whole-note".into(),
+            document_version: "v1".into(),
+            section: None,
+            excerpt: None,
+            claim_id: None,
         };
-        record_document_references(&tx, &owner, &[document_level.clone(),document_level.clone()]).unwrap();
+        record_document_references(
+            &tx,
+            &owner,
+            &[document_level.clone(), document_level.clone()],
+        )
+        .unwrap();
         record_document_references(&tx, &owner, &[document_level]).unwrap();
         tx.commit().unwrap();
         let stored: String = connection
@@ -183,8 +192,14 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap()[0]["claim_id"], "claim-1");
-        assert_eq!(migrations::schema_version(&connection).unwrap(), migrations::CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&stored).unwrap()[0]["claim_id"],
+            "claim-1"
+        );
+        assert_eq!(
+            migrations::schema_version(&connection).unwrap(),
+            migrations::CURRENT_SCHEMA_VERSION
+        );
         assert_eq!(connection.query_row(
             "SELECT count(*) FROM workflow_document_references WHERE document_id='whole-note'",[],
             |row|row.get::<_,i64>(0),
@@ -197,11 +212,13 @@ mod tests {
         let db = root.path().join("state.sqlite3");
         database::initialize(&db).unwrap();
         let mut connection = database::open(&db).unwrap();
-        connection.execute(
-            "INSERT INTO ai_jobs_v2(id,task_kind,status,source_revision,input_json)
+        connection
+            .execute(
+                "INSERT INTO ai_jobs_v2(id,task_kind,status,source_revision,input_json)
              VALUES('job','user_generation','completed','r1',?)",
-            [json!({}).to_string()],
-        ).unwrap();
+                [json!({}).to_string()],
+            )
+            .unwrap();
         let tx = connection.transaction().unwrap();
         assert_eq!(
             record_job_application_disposition(
@@ -210,13 +227,18 @@ mod tests {
                 "r1",
                 "r2",
                 ApplicationDisposition::Applied,
-            ).unwrap(),
+            )
+            .unwrap(),
             ApplicationDisposition::Superseded
         );
         tx.commit().unwrap();
-        let stored: String = connection.query_row(
-            "SELECT application_disposition FROM ai_jobs_v2 WHERE id='job'", [], |row| row.get(0)
-        ).unwrap();
+        let stored: String = connection
+            .query_row(
+                "SELECT application_disposition FROM ai_jobs_v2 WHERE id='job'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
         assert_eq!(stored, "superseded");
     }
 }

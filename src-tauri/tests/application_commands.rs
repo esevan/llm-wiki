@@ -169,10 +169,16 @@ fn completion_problem_resolution_and_knowledge_are_explicit_separate_decisions()
     assert_eq!(get(&h, &x).body["state"], "completed");
     let board = h.call("workflow", "workbench.get", json!({}));
     ok(&board);
-    let completed = board.body["categories"].as_array().unwrap().iter()
+    let completed = board.body["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
         .flat_map(|category| category["items"].as_array().unwrap())
-        .find(|item| item["id"] == x).unwrap();
-    assert!(completed["completedAt"].as_str().is_some_and(|at| !at.is_empty()));
+        .find(|item| item["id"] == x)
+        .unwrap();
+    assert!(completed["completedAt"]
+        .as_str()
+        .is_some_and(|at| !at.is_empty()));
 
     ok(&h.call("workflow","problem.resolution.create",json!({"operationId":"resolve","problemId":p.body["id"],"expectedProblemRevision":1,"rationale":"explicit"})));
 }
@@ -280,7 +286,10 @@ async fn refinement_workspace_restores_exact_draft_and_tab() {
         })
         .await;
     ok(&capture_session);
-    assert_eq!(capture_session.body["captureDistillation"]["captureId"],capture_id);
+    assert_eq!(
+        capture_session.body["captureDistillation"]["captureId"],
+        capture_id
+    );
     let jobs_after_open: i64 = rusqlite::Connection::open(h.root.path().join("state.sqlite3"))
         .unwrap()
         .query_row(
@@ -310,61 +319,114 @@ async fn explicit_knowledge_publish_and_external_edit_guard_work() {
     use std::io::BufRead;
     struct Provider(std::process::Child);
     impl Drop for Provider {
-        fn drop(&mut self) { let _ = self.0.kill(); let _ = self.0.wait(); }
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
-    let mut provider = Provider(std::process::Command::new("node")
-        .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fakes/openai_server.mjs"))
-        .args(["--port","0"]).stdout(std::process::Stdio::piped()).spawn().unwrap());
+    let mut provider = Provider(
+        std::process::Command::new("node")
+            .arg(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../tests/fakes/openai_server.mjs"),
+            )
+            .args(["--port", "0"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
     let mut port = String::new();
-    std::io::BufReader::new(provider.0.stdout.take().unwrap()).read_line(&mut port).unwrap();
+    std::io::BufReader::new(provider.0.stdout.take().unwrap())
+        .read_line(&mut port)
+        .unwrap();
     let port: u16 = port.trim().parse().unwrap();
     let h = Harness::new();
     ok(&h.call("settings","provider.save",json!({"base_url":format!("http://127.0.0.1:{port}/v1"),"model":"fixture","api_key":"fixture"})));
     let t = h.task("Knowledge");
     let x = id(&t);
-    ok(&h.call("workflow","task.transition",json!({"operationId":"start","taskId":x,"expectedTaskRevision":1,"to":"in_progress"})));
+    ok(&h.call(
+        "workflow",
+        "task.transition",
+        json!({"operationId":"start","taskId":x,"expectedTaskRevision":1,"to":"in_progress"}),
+    ));
     ok(&h.call("workflow","task.completion.create",json!({"operationId":"complete","taskId":x,"expectedTaskRevision":1,"evidence":"Recorded completion evidence"})));
-    let call = |name: &str,input| h.app.execute_workflow(NativeOperation{name:name.into(),input});
-    let draft = call("task-knowledge.draft",json!({"operationId":"draft","taskId":x,"expectedTaskRevision":1})).await;
+    let call = |name: &str, input| {
+        h.app.execute_workflow(NativeOperation {
+            name: name.into(),
+            input,
+        })
+    };
+    let draft = call(
+        "task-knowledge.draft",
+        json!({"operationId":"draft","taskId":x,"expectedTaskRevision":1}),
+    )
+    .await;
     ok(&draft);
-    let body = format!("{}\n\n## Reviewed organization\n",draft.body["bodyMarkdown"].as_str().unwrap());
+    let body = format!(
+        "{}\n\n## Reviewed organization\n",
+        draft.body["bodyMarkdown"].as_str().unwrap()
+    );
     let corrected = call("task-knowledge.correction",json!({"operationId":"correct","taskId":x,"draftRevision":draft.body["draftRevision"],"expectedContentHash":draft.body["contentHash"],"expectedSourceHash":draft.body["sourceHash"],"bodyMarkdown":body})).await;
     ok(&corrected);
-    assert_eq!(corrected.body["draftRevision"],2);
+    assert_eq!(corrected.body["draftRevision"], 2);
     let stale = call("task-knowledge.correction",json!({"operationId":"stale","taskId":x,"draftRevision":1,"expectedContentHash":draft.body["contentHash"],"expectedSourceHash":draft.body["sourceHash"],"bodyMarkdown":body})).await;
-    assert!(stale.status>=400,"{}",stale.body);
+    assert!(stale.status >= 400, "{}", stale.body);
     let proposal = call("task-knowledge.archive-prepare",json!({"operationId":"prepare","taskId":x,"knowledgeRevision":2,"expectedKnowledgeContentHash":corrected.body["contentHash"],"expectedGenerationSnapshotHash":corrected.body["sourceHash"],"selectedIdeaRevisionIds":[]})).await;
     ok(&proposal);
     let publish = call("task-knowledge.archive-publish",json!({"operationId":"publish","proposalId":proposal.body["proposalId"],"proposalVersion":proposal.body["proposalVersion"],"proposalHash":proposal.body["proposalHash"]})).await;
     ok(&publish);
-    tokio::time::timeout(std::time::Duration::from_secs(10),async {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
-            let state = call("task-knowledge.archive-status",json!({"operationId":"publish"})).await;
+            let state = call(
+                "task-knowledge.archive-status",
+                json!({"operationId":"publish"}),
+            )
+            .await;
             ok(&state);
-            if state.body["state"]=="complete" { break; }
-            assert_ne!(state.body["state"],"index_failed","{}",state.body);
+            if state.body["state"] == "complete" {
+                break;
+            }
+            assert_ne!(state.body["state"], "index_failed", "{}", state.body);
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-    }).await.expect("exact publication index receipt");
-    let projection = call("task-knowledge.get",json!({"taskId":x})).await;
+    })
+    .await
+    .expect("exact publication index receipt");
+    let projection = call("task-knowledge.get", json!({"taskId":x})).await;
     ok(&projection);
-    assert_eq!(projection.body["pointers"]["publishedRevision"],2);
-    let path = h.root.path().join("vault").join(proposal.body["target"]["path"].as_str().unwrap());
-    let artifact = proposal.body["artifacts"].as_array().unwrap().iter().find(|item| item["documentId"]==proposal.body["target"]["documentId"]).unwrap();
-    assert_eq!(std::fs::read_to_string(&path).unwrap(),artifact["bytes"].as_str().unwrap());
-    let regenerated = call("task-knowledge.regenerate",json!({"operationId":"regenerate","taskId":x,"expectedTaskRevision":1})).await;
+    assert_eq!(projection.body["pointers"]["publishedRevision"], 2);
+    let path = h
+        .root
+        .path()
+        .join("vault")
+        .join(proposal.body["target"]["path"].as_str().unwrap());
+    let artifact = proposal.body["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["documentId"] == proposal.body["target"]["documentId"])
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        artifact["bytes"].as_str().unwrap()
+    );
+    let regenerated = call(
+        "task-knowledge.regenerate",
+        json!({"operationId":"regenerate","taskId":x,"expectedTaskRevision":1}),
+    )
+    .await;
     ok(&regenerated);
-    assert_eq!(regenerated.body["draftRevision"],3);
-    let projection = call("task-knowledge.get",json!({"taskId":x})).await;
-    assert_eq!(projection.body["pointers"]["publishedRevision"],2);
+    assert_eq!(regenerated.body["draftRevision"], 3);
+    let projection = call("task-knowledge.get", json!({"taskId":x})).await;
+    assert_eq!(projection.body["pointers"]["publishedRevision"], 2);
     let withdrawal = call("task-knowledge.archive-organize",json!({"operationId":"prepare-withdraw","documentId":projection.body["pointers"]["publicationDocumentId"],"expectedRevision":projection.body["pointers"]["publicationContentHash"],"intent":"withdraw"})).await;
     ok(&withdrawal);
-    std::fs::write(&path,"external edit").unwrap();
+    std::fs::write(&path, "external edit").unwrap();
     let rejected = call("task-knowledge.archive-publish",json!({"operationId":"withdraw","proposalId":withdrawal.body["proposalId"],"proposalVersion":withdrawal.body["proposalVersion"],"proposalHash":withdrawal.body["proposalHash"]})).await;
-    assert!(rejected.status>=400,"{}",rejected.body);
-    assert_eq!(std::fs::read_to_string(path).unwrap(),"external edit");
-    let final_projection = call("task-knowledge.get",json!({"taskId":x})).await;
-    assert_eq!(final_projection.body["pointers"]["publishedRevision"],2);
+    assert!(rejected.status >= 400, "{}", rejected.body);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "external edit");
+    let final_projection = call("task-knowledge.get", json!({"taskId":x})).await;
+    assert_eq!(final_projection.body["pointers"]["publishedRevision"], 2);
 }
 
 #[test]
@@ -495,12 +557,28 @@ fn reference_fixture_capture_and_workbench_p95_stay_within_local_budgets() {
 #[tokio::test]
 async fn image_work_log_save_queues_bilingual_summary_once_even_when_replayed() {
     let h = Harness::new();
-    let created = h.call("workflow", "task.create", json!({"operationId":"image-task","title":"Screenshot","inputText":"Screenshot"}));
+    let created = h.call(
+        "workflow",
+        "task.create",
+        json!({"operationId":"image-task","title":"Screenshot","inputText":"Screenshot"}),
+    );
     ok(&created);
     let input = json!({"operationId":"save-image","taskId":created.body["id"],"expectedTaskRevision":1,"locale":"ko","attachment":{"name":"screen.png","mediaType":"image/png","data":"aGVsbG8="}});
-    let saved = h.app.execute_workflow(NativeOperation { name:"task.work-log.create".into(), input:input.clone() }).await;
+    let saved = h
+        .app
+        .execute_workflow(NativeOperation {
+            name: "task.work-log.create".into(),
+            input: input.clone(),
+        })
+        .await;
     ok(&saved);
-    let replay = h.app.execute_workflow(NativeOperation { name:"task.work-log.create".into(), input }).await;
+    let replay = h
+        .app
+        .execute_workflow(NativeOperation {
+            name: "task.work-log.create".into(),
+            input,
+        })
+        .await;
     ok(&replay);
     assert_eq!(saved.body["id"], replay.body["id"]);
     let connection = rusqlite::Connection::open(h.root.path().join("state.sqlite3")).unwrap();
@@ -516,35 +594,84 @@ fn vault_navigation_reads_live_notes_and_bounded_local_images_without_crossing_d
     let vault = h.root.path().join("vault");
     std::fs::create_dir_all(vault.join("Guides")).unwrap();
     std::fs::create_dir_all(vault.join("MOCs")).unwrap();
-    std::fs::write(vault.join("Guides/read.md"), "# Reader\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n![Pixel](../pixel.png)").unwrap();
-    std::fs::write(vault.join("MOCs/map.md"), "# Map\n\n[[Guides/read|Read this]]").unwrap();
+    std::fs::write(
+        vault.join("Guides/read.md"),
+        "# Reader\n\n```mermaid\nflowchart LR\nA-->B\n```\n\n![Pixel](../pixel.png)",
+    )
+    .unwrap();
+    std::fs::write(
+        vault.join("MOCs/map.md"),
+        "# Map\n\n[[Guides/read|Read this]]",
+    )
+    .unwrap();
     let png = b"\x89PNG\r\n\x1a\nfixture";
     std::fs::write(vault.join("pixel.png"), png).unwrap();
     let listing = h.call("vault", "vault.browse", json!({}));
     assert_eq!(listing.status, 200);
-    assert!(listing.body["notes"].as_array().unwrap().iter().any(|note| note["path"] == "MOCs/map.md" && note["isMoc"] == true));
-    let note = h.call("vault", "knowledge.read", json!({"path":"Guides/read.md", "locale":"en"}));
+    assert!(listing.body["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|note| note["path"] == "MOCs/map.md" && note["isMoc"] == true));
+    let note = h.call(
+        "vault",
+        "knowledge.read",
+        json!({"path":"Guides/read.md", "locale":"en"}),
+    );
     assert_eq!(note.status, 200);
-    assert!(note.body["markdown"].as_str().unwrap().contains("flowchart LR"));
-    assert_eq!(note.body["tasks"],json!([]));
-    let image = h.call("vault", "vault.image", json!({"path":"Guides/read.md", "source":"../pixel.png"}));
+    assert!(note.body["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("flowchart LR"));
+    assert_eq!(note.body["tasks"], json!([]));
+    let image = h.call(
+        "vault",
+        "vault.image",
+        json!({"path":"Guides/read.md", "source":"../pixel.png"}),
+    );
     assert_eq!(image.status, 200);
-    assert!(image.body["dataUrl"].as_str().unwrap().starts_with("data:image/png;base64,"));
-    assert_ne!(h.call("vault", "vault.image", json!({"path":"Guides/read.md", "source":"../../outside.png"})).status, 200);
+    assert!(image.body["dataUrl"]
+        .as_str()
+        .unwrap()
+        .starts_with("data:image/png;base64,"));
+    assert_ne!(
+        h.call(
+            "vault",
+            "vault.image",
+            json!({"path":"Guides/read.md", "source":"../../outside.png"})
+        )
+        .status,
+        200
+    );
     assert_ne!(h.call("settings", "vault.browse", json!({})).status, 200);
-    std::fs::write(vault.join("Guides/large.md"), "x".repeat(10 * 1024 * 1024 + 1)).unwrap();
-    assert_ne!(h.call("vault", "knowledge.read", json!({"path":"Guides/large.md"})).status, 200);
+    std::fs::write(
+        vault.join("Guides/large.md"),
+        "x".repeat(10 * 1024 * 1024 + 1),
+    )
+    .unwrap();
+    assert_ne!(
+        h.call("vault", "knowledge.read", json!({"path":"Guides/large.md"}))
+            .status,
+        200
+    );
 }
-
 
 #[test]
 fn vault_note_read_limit_accepts_below_and_exactly_ten_mib_and_rejects_over() {
     let h = Harness::new();
     let vault = h.root.path().join("vault");
     const LIMIT: usize = 10 * 1024 * 1024;
-    for (name, size) in [("below.md", LIMIT - 1), ("exact.md", LIMIT), ("over.md", LIMIT + 1)] {
+    for (name, size) in [
+        ("below.md", LIMIT - 1),
+        ("exact.md", LIMIT),
+        ("over.md", LIMIT + 1),
+    ] {
         std::fs::write(vault.join(name), "x".repeat(size)).unwrap();
-        let response = h.call("vault", "knowledge.read", json!({"path":name,"locale":"en"}));
+        let response = h.call(
+            "vault",
+            "knowledge.read",
+            json!({"path":name,"locale":"en"}),
+        );
         if size <= LIMIT {
             assert_eq!(response.status, 200, "{name}: {}", response.body);
             assert_eq!(response.body["markdown"].as_str().unwrap().len(), size);
@@ -553,13 +680,22 @@ fn vault_note_read_limit_accepts_below_and_exactly_ten_mib_and_rejects_over() {
             assert_ne!(response.status, 200);
             assert!(response.body["detail"].as_str().unwrap().contains("10 MiB"));
         }
-        assert_eq!(std::fs::metadata(vault.join(name)).unwrap().len(), size as u64);
+        assert_eq!(
+            std::fs::metadata(vault.join(name)).unwrap().len(),
+            size as u64
+        );
     }
     let listing = h.call("vault", "vault.browse", json!({}));
     assert_eq!(listing.status, 200);
     let notes = listing.body["notes"].as_array().unwrap();
     for name in ["below.md", "exact.md"] {
-        assert_eq!(notes.iter().find(|note| note["path"] == name).unwrap()["readable"], true);
+        assert_eq!(
+            notes.iter().find(|note| note["path"] == name).unwrap()["readable"],
+            true
+        );
     }
-    assert_eq!(notes.iter().find(|note| note["path"] == "over.md").unwrap()["readable"], false);
+    assert_eq!(
+        notes.iter().find(|note| note["path"] == "over.md").unwrap()["readable"],
+        false
+    );
 }

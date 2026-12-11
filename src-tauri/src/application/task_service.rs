@@ -98,8 +98,12 @@ impl TaskApplicationService {
         at: &str,
     ) -> Result<Value, String> {
         if name != "task.reopen" && !(name == "task.transition" && input["to"] == "reopen") {
-            if let Some(id) = input["taskId"].as_str() { ensure_task_mutable(tx, id)?; }
-            if let Some(id) = input["targetTaskId"].as_str() { ensure_task_mutable(tx, id)?; }
+            if let Some(id) = input["taskId"].as_str() {
+                ensure_task_mutable(tx, id)?;
+            }
+            if let Some(id) = input["targetTaskId"].as_str() {
+                ensure_task_mutable(tx, id)?;
+            }
         }
         match name {
             "task.create" => self.task_create_mutation_tx(tx, input, at),
@@ -243,7 +247,9 @@ impl TaskApplicationService {
         if fields[0].is_empty() {
             return Err("invalid_input: title is required".into());
         }
-        if fields[0] != prior_title { crate::domain::task::validate_title(&fields[0])?; }
+        if fields[0] != prior_title {
+            crate::domain::task::validate_title(&fields[0])?;
+        }
         tx.execute("INSERT INTO task_revisions(task_id,revision,title,detail,outcome,scope,non_goals,validation_criteria,content_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", params![id, revision + 1, fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], content_hash(&fields.iter().map(String::as_str).collect::<Vec<_>>()), at]).map_err(|e| e.to_string())?;
         tx.execute(
             "UPDATE tasks SET current_revision=? WHERE id=?",
@@ -258,7 +264,9 @@ impl TaskApplicationService {
 
     pub(crate) fn has_active_execution(c: &rusqlite::Connection, id: &str) -> Result<bool, String> {
         let active:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM task_work_session_runs WHERE task_id=? AND (status IN ('queued','running','awaiting_response') OR (status='needs_attention' AND dispatch_state IN ('uncertain','accepted','dispatch_recorded'))))", [id], |r| r.get(0)).map_err(|e|e.to_string())?;
-        if active { return Ok(true); }
+        if active {
+            return Ok(true);
+        }
         c.query_row("SELECT EXISTS(SELECT 1 FROM task_session_queue_items WHERE task_id=? AND state='pending')",[id],|r|r.get(0)).map_err(|e|e.to_string())
     }
 
@@ -281,7 +289,9 @@ impl TaskApplicationService {
         let state = validate_state_transition(&from, requested_state)?;
         if matches!(requested_state, "on_hold" | "backlog") {
             let active = Self::has_active_execution(tx, id)?;
-            if active { return Err("active_task_execution: finish or stop the active execution, confirm its end, and cancel pending requests before moving this Task".into()); }
+            if active {
+                return Err("active_task_execution: finish or stop the active execution, confirm its end, and cancel pending requests before moving this Task".into());
+            }
         }
         if state == "completed" {
             return self.complete_tx(tx, id, input, at);
@@ -296,7 +306,11 @@ impl TaskApplicationService {
             )?;
         }
         tx.execute("UPDATE tasks SET state=?,completed_at=CASE WHEN ?='in_progress' THEN NULL ELSE completed_at END,started_at=CASE WHEN ?='in_progress' AND started_at IS NULL THEN ? ELSE started_at END,reopened_at=CASE WHEN ?='in_progress' AND ?='completed' THEN ? ELSE reopened_at END WHERE id=?", params![state, state, state, at, state, from, at, id]).map_err(|e| e.to_string())?;
-        tx.execute("UPDATE tasks SET execution_backlog=? WHERE id=?", params![requested_state == "backlog",id]).map_err(|e|e.to_string())?;
+        tx.execute(
+            "UPDATE tasks SET execution_backlog=? WHERE id=?",
+            params![requested_state == "backlog", id],
+        )
+        .map_err(|e| e.to_string())?;
         self.record_task_activity(tx, id, "transition", input, at)?;
         Ok(json!({"id":id,"taskRevision":revision,"state":state}))
     }
@@ -510,8 +524,17 @@ impl TaskApplicationService {
             return Err("transition_invalid: task must be in_progress before completion".into());
         }
         let completion_stop:Option<String>=tx.query_row("SELECT operation_id FROM task_completion_stops WHERE task_id=? AND state='stopping'",[task],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
-        if completion_stop.as_deref().is_some_and(|id|input["completionStopId"].as_str()!=Some(id)){return Err("completion_pending: use the reviewed completion request or cancel it first".into());}
-        if Self::has_active_execution(tx, task)? { return Err("active_task_execution: finish or stop the active execution and cancel pending requests before completing this Task".into()); }
+        if completion_stop
+            .as_deref()
+            .is_some_and(|id| input["completionStopId"].as_str() != Some(id))
+        {
+            return Err(
+                "completion_pending: use the reviewed completion request or cancel it first".into(),
+            );
+        }
+        if Self::has_active_execution(tx, task)? {
+            return Err("active_task_execution: finish or stop the active execution and cancel pending requests before completing this Task".into());
+        }
         crate::native::task_hierarchy::ensure_children_completed(tx, task)?;
         let id = task_repository::new_id();
         tx.execute("INSERT INTO task_completions(id,task_id,task_revision,evidence,report,operation_id,created_at) VALUES(?,?,?,?,?,?,?)", params![id, task, revision, req(input, "evidence")?, input.get("report").and_then(Value::as_str).unwrap_or(""), req(input, "operationId")?, at]).map_err(|e| e.to_string())?;
@@ -753,9 +776,11 @@ impl TaskApplicationService {
         drop(statement);
         for entry in &mut entries {
             let entry_id = entry["id"].as_str().unwrap_or_default().to_owned();
-            if let Some(distillation)=crate::native::task_distillation::current(&c,"work_log",&entry_id)? {
-                entry["distillation"]=distillation;
-                entry["originalAvailable"]=json!(true);
+            if let Some(distillation) =
+                crate::native::task_distillation::current(&c, "work_log", &entry_id)?
+            {
+                entry["distillation"] = distillation;
+                entry["originalAvailable"] = json!(true);
             }
             let execution=c.query_row("SELECT id,session_id,status,provider,model,final_report,work_log_sync_state,error_message,instruction FROM task_work_session_runs WHERE work_log_entry_id=? AND task_id=?",params![entry_id,id],|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,row.get::<_,Option<String>>(5)?,row.get::<_,String>(6)?,row.get::<_,Option<String>>(7)?,row.get::<_,Option<String>>(8)?))).optional().map_err(|e|e.to_string())?;
             if let Some(run) = execution {
@@ -790,9 +815,16 @@ impl TaskApplicationService {
                     limitations.push(error.chars().take(1000).collect());
                 }
                 if entry.get("distillation").is_none() {
-                    let freshness=if matches!(run.2.as_str(),"succeeded"|"failed"|"cancelled"|"interrupted"|"needs_attention") {"pending"} else {"unavailable"};
-                    entry["distillation"]=json!({"freshness":freshness,"result":{"claims":[],"workLogView":{"sections":[]},"warnings":limitations},"projectionRevision":0});
-                    entry["originalAvailable"]=json!(report.is_some() || !evidence.is_empty());
+                    let freshness = if matches!(
+                        run.2.as_str(),
+                        "succeeded" | "failed" | "cancelled" | "interrupted" | "needs_attention"
+                    ) {
+                        "pending"
+                    } else {
+                        "unavailable"
+                    };
+                    entry["distillation"] = json!({"freshness":freshness,"result":{"claims":[],"workLogView":{"sections":[]},"warnings":limitations},"projectionRevision":0});
+                    entry["originalAvailable"] = json!(report.is_some() || !evidence.is_empty());
                 }
                 entry["execution"] = json!({"runId":run.0,"sessionId":run.1,"status":run.2,"provider":run.3,"model":run.4,"instruction":run.8,"reportExcerpt":report,"evidence":evidence,"artifacts":artifacts,"limitations":limitations,"syncState":run.6});
             }
@@ -969,7 +1001,9 @@ impl TaskApplicationService {
                 let run_id = entry["execution"]["runId"].as_str();
                 let distillation_job = c.query_row("SELECT id,status,error_message FROM ai_jobs_v2 WHERE (task_kind='run_report_distillation' AND entity_type='task_work_session_runs' AND entity_id=?1) OR (task_kind='work_log_distillation' AND entity_type='task_work_log_entries' AND entity_id=?2) ORDER BY rowid DESC LIMIT 1", params![run_id,entry_id], |r| Ok(json!({"id":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?,"error":r.get::<_,String>(2)?}))).optional().map_err(|e|e.to_string())?;
                 if let Some(o) = entry.as_object_mut() {
-                    if let Some(job) = distillation_job { o.insert("distillationJob".into(), job); }
+                    if let Some(job) = distillation_job {
+                        o.insert("distillationJob".into(), job);
+                    }
                     if let Some(a) = attachment {
                         o.insert("attachment".into(), a);
                     }
@@ -1007,7 +1041,7 @@ impl TaskApplicationService {
         let relationships=c.prepare("SELECT id,CASE WHEN source_task_id=? THEN target_task_id ELSE source_task_id END,kind,note FROM task_relationships WHERE (source_task_id=? OR (kind='related' AND target_task_id=?)) AND unlinked_at IS NULL").map_err(|e|e.to_string())?.query_map(params![id,id,id],|r|Ok(json!({"id":r.get::<_,String>(0)?,"targetTaskId":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"note":r.get::<_,String>(3)?}))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
         let transitions = c.prepare("SELECT from_state,to_state,action,reason,created_at FROM task_state_transitions WHERE task_id=? ORDER BY created_at,rowid").map_err(|e|e.to_string())?.query_map([id],|r|Ok(json!({"from":r.get::<_,String>(0)?,"to":r.get::<_,String>(1)?,"action":r.get::<_,String>(2)?,"reason":r.get::<_,String>(3)?,"createdAt":r.get::<_,String>(4)?}))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
         x["stateTransitions"] = json!(transitions);
-        x["hasActiveExecution"] = json!(Self::has_active_execution(&c,id)?);
+        x["hasActiveExecution"] = json!(Self::has_active_execution(&c, id)?);
         // A runnable pending queue can briefly have no active Run between turns.
         // This read-only hint is for display refresh, not Task transition guards.
         let refresh_pending:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM task_work_session_runs WHERE task_id=?1 AND status IN ('queued','running','awaiting_response')) OR EXISTS(SELECT 1 FROM task_session_queue_items i JOIN task_session_queue_control q ON q.session_id=i.session_id JOIN tasks t ON t.id=i.task_id WHERE i.task_id=?1 AND i.state='pending' AND q.mode IN ('active','stop_then_drain') AND t.state NOT IN ('completed','on_hold'))",[id],|row|row.get(0)).map_err(|e|e.to_string())?;
@@ -1063,18 +1097,34 @@ impl TaskApplicationService {
         let mut publication = crate::native::task_publication_status::project(&c)?;
         let mut translations = crate::native::localization::current_task_versions(&c)?;
         for item in &mut rows {
-            item["knowledgePublication"] = publication.remove(item["id"].as_str().unwrap_or_default()).unwrap_or(Value::Null);
-            item["hasActiveExecution"] = json!(executing_tasks.contains(item["id"].as_str().unwrap_or_default()));
+            item["knowledgePublication"] = publication
+                .remove(item["id"].as_str().unwrap_or_default())
+                .unwrap_or(Value::Null);
+            item["hasActiveExecution"] =
+                json!(executing_tasks.contains(item["id"].as_str().unwrap_or_default()));
             item["contentVersions"] = translations
                 .remove(item["id"].as_str().unwrap_or_default())
                 .unwrap_or_else(|| json!({}));
         }
         let locale = input.get("locale").and_then(Value::as_str).unwrap_or("en");
-        let mut distillations = crate::native::capture_distillation::workbench_projections(&c,locale)?;
+        let mut distillations =
+            crate::native::capture_distillation::workbench_projections(&c, locale)?;
         let mut captures=c.prepare("SELECT c.id,c.text,c.created_at,COALESCE(o.category,'General'),EXISTS(SELECT 1 FROM input_images i WHERE i.capture_id=c.id) FROM captures c LEFT JOIN workbench_category_overrides o ON o.entity_type='captures' AND o.entity_id=c.id WHERE c.source_mode='capture' AND c.id NOT IN (SELECT origin_capture_id FROM tasks WHERE origin_capture_id IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM deleted_entities d WHERE d.entity_type='captures' AND d.entity_id=c.id) ORDER BY c.last_user_activity_at DESC").map_err(|x|x.to_string())?;
-        let capture_rows = captures.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,bool>(4)?))).map_err(|x|x.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|x|x.to_string())?;
+        let capture_rows = captures
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, bool>(4)?,
+                ))
+            })
+            .map_err(|x| x.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|x| x.to_string())?;
         drop(captures);
-        for (id,text,activity,category,has_image) in capture_rows {
+        for (id, text, activity, category, has_image) in capture_rows {
             let mut item = json!({"kind":"capture","id":id,"text":text,"lastUserActivityAt":activity,"category":category,"hasImage":has_image});
             if let Some(summary) = distillations.remove(&id) {
                 item["captureDistillation"] = summary;
@@ -1300,46 +1350,131 @@ mod tests {
 
     #[test]
     fn task_hold_backlog_preserves_content_sessions_and_refinement() {
-        let root=tempdir().unwrap(); let db=root.path().join("hold.db");
-        crate::native::database::initialize(&db).unwrap(); let service=TaskApplicationService::new(&db);
-        let task=service.execute("task.create",&json!({"operationId":"create","inputText":"Exact capture","title":"Keep identity"})).unwrap(); let id=task["id"].as_str().unwrap();
-        let transition=|op:&str,to:&str| service.execute("task.transition",&json!({"operationId":op,"taskId":id,"expectedTaskRevision":1,"to":to}));
-        assert!(transition("bad","resume").is_err()); transition("start","in_progress").unwrap();
-        let c=crate::native::database::open(&db).unwrap();
-        c.execute("UPDATE tasks SET started_at='first-start' WHERE id=?",[id]).unwrap();
+        let root = tempdir().unwrap();
+        let db = root.path().join("hold.db");
+        crate::native::database::initialize(&db).unwrap();
+        let service = TaskApplicationService::new(&db);
+        let task=service.execute("task.create",&json!({"operationId":"create","inputText":"Exact capture","title":"Keep identity"})).unwrap();
+        let id = task["id"].as_str().unwrap();
+        let transition = |op: &str, to: &str| {
+            service.execute(
+                "task.transition",
+                &json!({"operationId":op,"taskId":id,"expectedTaskRevision":1,"to":to}),
+            )
+        };
+        assert!(transition("bad", "resume").is_err());
+        transition("start", "in_progress").unwrap();
+        let c = crate::native::database::open(&db).unwrap();
+        c.execute("UPDATE tasks SET started_at='first-start' WHERE id=?", [id])
+            .unwrap();
         c.execute("INSERT INTO refinement_sessions(id,task_id,state,current_draft_revision,last_user_activity_at,updated_at) VALUES('refine',?,'active',1,'before','before')",[id]).unwrap();
-        let session=service.execute("task.work-session.create",&json!({"operationId":"session","taskId":id,"title":"Keep conversation"})).unwrap();
-        transition("hold","on_hold").unwrap(); transition("hold","on_hold").unwrap();
-        assert_eq!(service.execute("task.get",&json!({"taskId":id})).unwrap()["state"],"on_hold");
-        transition("resume","resume").unwrap(); transition("backlog","backlog").unwrap();
-        assert_eq!(c.query_row("SELECT state||':'||started_at||':'||execution_backlog FROM tasks WHERE id=?",[id],|r|r.get::<_,String>(0)).unwrap(),"task:first-start:1");
-        let board=service.execute("workbench.get",&json!({})).unwrap(); assert_eq!(board["refiningShortcuts"],json!([]));
-        assert_eq!(board["categories"][0]["items"][0]["executionBacklog"],true);
-        assert_eq!(c.query_row("SELECT state FROM refinement_sessions WHERE id='refine'",[],|r|r.get::<_,String>(0)).unwrap(),"active");
-        assert_eq!(service.execute("task.work-session.list",&json!({"taskId":id})).unwrap()["sessions"][0]["id"],session["id"]);
-        transition("restart","in_progress").unwrap(); transition("hold-again","on_hold").unwrap(); transition("held-backlog","backlog").unwrap();
-        let detail=service.execute("task.get",&json!({"taskId":id})).unwrap(); assert_eq!(detail["title"],"Keep identity"); assert_eq!(detail["taskRevision"],1); assert_eq!(detail["stateTransitions"].as_array().unwrap().len(),7);
+        let session = service
+            .execute(
+                "task.work-session.create",
+                &json!({"operationId":"session","taskId":id,"title":"Keep conversation"}),
+            )
+            .unwrap();
+        transition("hold", "on_hold").unwrap();
+        transition("hold", "on_hold").unwrap();
+        assert_eq!(
+            service.execute("task.get", &json!({"taskId":id})).unwrap()["state"],
+            "on_hold"
+        );
+        transition("resume", "resume").unwrap();
+        transition("backlog", "backlog").unwrap();
+        assert_eq!(
+            c.query_row(
+                "SELECT state||':'||started_at||':'||execution_backlog FROM tasks WHERE id=?",
+                [id],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "task:first-start:1"
+        );
+        let board = service.execute("workbench.get", &json!({})).unwrap();
+        assert_eq!(board["refiningShortcuts"], json!([]));
+        assert_eq!(board["categories"][0]["items"][0]["executionBacklog"], true);
+        assert_eq!(
+            c.query_row(
+                "SELECT state FROM refinement_sessions WHERE id='refine'",
+                [],
+                |r| r.get::<_, String>(0)
+            )
+            .unwrap(),
+            "active"
+        );
+        assert_eq!(
+            service
+                .execute("task.work-session.list", &json!({"taskId":id}))
+                .unwrap()["sessions"][0]["id"],
+            session["id"]
+        );
+        transition("restart", "in_progress").unwrap();
+        transition("hold-again", "on_hold").unwrap();
+        transition("held-backlog", "backlog").unwrap();
+        let detail = service.execute("task.get", &json!({"taskId":id})).unwrap();
+        assert_eq!(detail["title"], "Keep identity");
+        assert_eq!(detail["taskRevision"], 1);
+        assert_eq!(detail["stateTransitions"].as_array().unwrap().len(), 7);
         assert!(service.execute("task.transition",&json!({"operationId":"stale","taskId":id,"expectedTaskRevision":99,"to":"in_progress"})).unwrap_err().contains("head_conflict"));
     }
 
     #[test]
     fn task_hold_and_backlog_reject_all_active_or_uncertain_executions_atomically() {
-        let root=tempdir().unwrap(); let db=root.path().join("guard.db"); crate::native::database::initialize(&db).unwrap(); let service=TaskApplicationService::new(&db);
-        let task=service.execute("task.create",&json!({"operationId":"create","inputText":"Guard","title":"Guard"})).unwrap(); let id=task["id"].as_str().unwrap();
+        let root = tempdir().unwrap();
+        let db = root.path().join("guard.db");
+        crate::native::database::initialize(&db).unwrap();
+        let service = TaskApplicationService::new(&db);
+        let task = service
+            .execute(
+                "task.create",
+                &json!({"operationId":"create","inputText":"Guard","title":"Guard"}),
+            )
+            .unwrap();
+        let id = task["id"].as_str().unwrap();
         service.execute("task.transition",&json!({"operationId":"start","taskId":id,"expectedTaskRevision":1,"to":"in_progress"})).unwrap();
-        let c=crate::native::database::open(&db).unwrap();
+        let c = crate::native::database::open(&db).unwrap();
         c.execute("INSERT INTO task_work_sessions(id,task_id,title,created_at,updated_at) VALUES('s',?,'Session','','')",[id]).unwrap();
         c.execute("INSERT INTO task_work_session_entries(id,session_id,author,kind,created_at) VALUES('e','s','user','note','')",[]).unwrap();
-        c.execute("INSERT INTO task_work_log_entries(id,task_id,created_at) VALUES('log',?,'')",[id]).unwrap();
+        c.execute(
+            "INSERT INTO task_work_log_entries(id,task_id,created_at) VALUES('log',?,'')",
+            [id],
+        )
+        .unwrap();
         c.execute("INSERT INTO task_work_session_runs(id,task_id,session_id,submission_key,payload_hash,instruction,user_entry_id,work_log_entry_id,model,workspace_path,context_hash,status,created_at,updated_at) VALUES('run',?,'s','key','hash','instruction','e','log','model','','hash','queued','','')",[id]).unwrap();
-        for status in ["queued","running","awaiting_response","needs_attention"] {
-            c.execute("UPDATE task_work_session_runs SET status=?,dispatch_state='uncertain'",[status]).unwrap();
-            for to in ["on_hold","backlog"] { assert!(service.execute("task.transition",&json!({"operationId":format!("{status}-{to}"),"taskId":id,"expectedTaskRevision":1,"to":to})).unwrap_err().contains("active_task_execution")); }
+        for status in ["queued", "running", "awaiting_response", "needs_attention"] {
+            c.execute(
+                "UPDATE task_work_session_runs SET status=?,dispatch_state='uncertain'",
+                [status],
+            )
+            .unwrap();
+            for to in ["on_hold", "backlog"] {
+                assert!(service.execute("task.transition",&json!({"operationId":format!("{status}-{to}"),"taskId":id,"expectedTaskRevision":1,"to":to})).unwrap_err().contains("active_task_execution"));
+            }
         }
-        assert_eq!(c.query_row("SELECT state FROM tasks WHERE id=?",[id],|r|r.get::<_,String>(0)).unwrap(),"in_progress");
-        assert_eq!(c.query_row("SELECT count(*) FROM task_state_transitions",[],|r|r.get::<_,i64>(0)).unwrap(),1);
-        assert_eq!(c.query_row("SELECT stop_requested FROM task_work_session_runs",[],|r|r.get::<_,i64>(0)).unwrap(),0);
-        c.execute("UPDATE task_work_session_runs SET status='cancelled'",[]).unwrap();
+        assert_eq!(
+            c.query_row("SELECT state FROM tasks WHERE id=?", [id], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "in_progress"
+        );
+        assert_eq!(
+            c.query_row("SELECT count(*) FROM task_state_transitions", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            c.query_row(
+                "SELECT stop_requested FROM task_work_session_runs",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        c.execute("UPDATE task_work_session_runs SET status='cancelled'", [])
+            .unwrap();
         service.execute("task.transition",&json!({"operationId":"hold-after-stop","taskId":id,"expectedTaskRevision":1,"to":"on_hold"})).unwrap();
     }
 
@@ -1371,7 +1506,12 @@ mod tests {
             .unwrap();
         assert_eq!(state, "open");
         assert!(service.execute("task.revision",&json!({"operationId":"frozen-revise","taskId":id,"expectedTaskRevision":1,"patch":{"title":"Shipped"}})).unwrap_err().contains("task_completed"));
-        service.execute("task.reopen",&json!({"operationId":"reopen","taskId":id,"expectedTaskRevision":1})).unwrap();
+        service
+            .execute(
+                "task.reopen",
+                &json!({"operationId":"reopen","taskId":id,"expectedTaskRevision":1}),
+            )
+            .unwrap();
         service.execute("task.revision",&json!({"operationId":"revise","taskId":id,"expectedTaskRevision":1,"patch":{"title":"Shipped"}})).unwrap();
         assert!(service.execute("task.revision",&json!({"operationId":"stale","taskId":id,"expectedTaskRevision":1,"patch":{"title":"Again"}})).unwrap_err().contains("head_conflict"));
     }
@@ -1913,9 +2053,19 @@ mod tests {
         let db = root.path().join("frozen.db");
         crate::native::database::initialize(&db).unwrap();
         let service = TaskApplicationService::new(&db);
-        let task = service.execute("task.create", &json!({"operationId":"create","inputText":"Original","title":"Frozen"})).unwrap();
+        let task = service
+            .execute(
+                "task.create",
+                &json!({"operationId":"create","inputText":"Original","title":"Frozen"}),
+            )
+            .unwrap();
         let id = task["id"].as_str().unwrap();
-        let session = service.execute("task.work-session.create", &json!({"operationId":"session","taskId":id,"title":"History"})).unwrap();
+        let session = service
+            .execute(
+                "task.work-session.create",
+                &json!({"operationId":"session","taskId":id,"title":"History"}),
+            )
+            .unwrap();
         let sid = session["id"].as_str().unwrap();
         service.execute("task.work-session.entry.create", &json!({"operationId":"old-note","taskId":id,"sessionId":sid,"body":"Original note"})).unwrap();
         let log = service.execute("task.work-log.create", &json!({"operationId":"log","taskId":id,"expectedTaskRevision":1,"body":"Original evidence"})).unwrap();
@@ -1923,36 +2073,84 @@ mod tests {
         service.execute("task.transition", &json!({"operationId":"start","taskId":id,"expectedTaskRevision":1,"to":"in_progress"})).unwrap();
         service.execute("task.completion.create", &json!({"operationId":"complete","taskId":id,"expectedTaskRevision":1,"evidence":"Done"})).unwrap();
         let before = service.execute("task.get", &json!({"taskId":id})).unwrap();
-        let old_session = service.execute("task.work-session.get", &json!({"taskId":id,"sessionId":sid})).unwrap();
+        let old_session = service
+            .execute(
+                "task.work-session.get",
+                &json!({"taskId":id,"sessionId":sid}),
+            )
+            .unwrap();
         for (name, extra) in [
             ("task.revision", json!({"patch":{"title":"Overwritten"}})),
             ("task.work-log.create", json!({"body":"Rewrite work"})),
             ("task.checklist.create", json!({"body":"New criterion"})),
-            ("task.checklist.update", json!({"itemId":check["id"],"checked":true,"body":"Changed"})),
+            (
+                "task.checklist.update",
+                json!({"itemId":check["id"],"checked":true,"body":"Changed"}),
+            ),
             ("task.decision.create", json!({"body":"Changed decision"})),
-            ("task.readiness.decision", json!({"key":"scope","reason":"Changed"})),
-            ("task.work-session.update", json!({"sessionId":sid,"title":"Changed history"})),
-            ("task.work-session.entry.create", json!({"sessionId":sid,"author":"assistant","kind":"execution_result","body":"Late result"})),
-            ("work-log.comment.create", json!({"entryId":log["id"],"body":"Changed evidence"})),
+            (
+                "task.readiness.decision",
+                json!({"key":"scope","reason":"Changed"}),
+            ),
+            (
+                "task.work-session.update",
+                json!({"sessionId":sid,"title":"Changed history"}),
+            ),
+            (
+                "task.work-session.entry.create",
+                json!({"sessionId":sid,"author":"assistant","kind":"execution_result","body":"Late result"}),
+            ),
+            (
+                "work-log.comment.create",
+                json!({"entryId":log["id"],"body":"Changed evidence"}),
+            ),
         ] {
             let mut input = extra;
             input["taskId"] = json!(id);
             input["operationId"] = json!(format!("blocked-{name}"));
             input["expectedTaskRevision"] = json!(1);
-            assert!(service.execute(name, &input).unwrap_err().contains("task_completed"), "{name}");
+            assert!(
+                service
+                    .execute(name, &input)
+                    .unwrap_err()
+                    .contains("task_completed"),
+                "{name}"
+            );
         }
         assert!(service.execute("work-log.comment.create", &json!({"operationId":"comment-without-task","entryId":log["id"],"body":"Late history edit"})).unwrap_err().contains("task_completed"));
         let note = json!({"operationId":"post-note","taskId":id,"sessionId":sid,"author":"user","kind":"note","body":"Additional observation"});
-        let added = service.execute("task.work-session.entry.create", &note).unwrap();
-        assert_eq!(added, service.execute("task.work-session.entry.create", &note).unwrap());
-        let after_session = service.execute("task.work-session.get", &json!({"taskId":id,"sessionId":sid})).unwrap();
+        let added = service
+            .execute("task.work-session.entry.create", &note)
+            .unwrap();
+        assert_eq!(
+            added,
+            service
+                .execute("task.work-session.entry.create", &note)
+                .unwrap()
+        );
+        let after_session = service
+            .execute(
+                "task.work-session.get",
+                &json!({"taskId":id,"sessionId":sid}),
+            )
+            .unwrap();
         assert_eq!(after_session["entries"][0], old_session["entries"][0]);
         assert_eq!(after_session["entries"].as_array().unwrap().len(), 2);
-        assert_eq!(service.execute("task.get", &json!({"taskId":id})).unwrap(), before);
+        assert_eq!(
+            service.execute("task.get", &json!({"taskId":id})).unwrap(),
+            before
+        );
         // A completed Task without a prior session can also collect new notes.
-        let notes = service.execute("task.work-session.create", &json!({"operationId":"post-session","taskId":id,"title":"Post-completion notes"})).unwrap();
+        let notes = service
+            .execute(
+                "task.work-session.create",
+                &json!({"operationId":"post-session","taskId":id,"title":"Post-completion notes"}),
+            )
+            .unwrap();
         service.execute("task.work-session.entry.create", &json!({"operationId":"new-note","taskId":id,"sessionId":notes["id"],"body":"New note"})).unwrap();
-        assert_eq!(service.execute("task.get", &json!({"taskId":id})).unwrap(), before);
+        assert_eq!(
+            service.execute("task.get", &json!({"taskId":id})).unwrap(),
+            before
+        );
     }
-
 }

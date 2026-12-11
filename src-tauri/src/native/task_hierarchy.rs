@@ -133,7 +133,9 @@ pub(crate) fn child_completed(
     let summary = sections.join("\n\n");
     let mut parent_completion = None;
     if all_done && parent_snapshot["state"] != "completed" {
-        if crate::application::task_service::TaskApplicationService::has_active_execution(tx, &parent_id)? {
+        if crate::application::task_service::TaskApplicationService::has_active_execution(
+            tx, &parent_id,
+        )? {
             return Err("active_task_execution: finish the parent execution before completing its final Subtask".into());
         }
         let id = new_id();
