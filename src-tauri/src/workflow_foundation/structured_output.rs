@@ -268,7 +268,9 @@ pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
                 ("referenceIds", strings()),
             ])),
         )]),
-        PromptId::KnowledgeRevisionChat => derive::<crate::native::knowledge_revision_chat::Reply>(),
+        PromptId::KnowledgeRevisionChat => {
+            derive::<crate::native::knowledge_revision_chat::Reply>()
+        }
         PromptId::KnowledgeDraft => {
             derive::<crate::native::knowledge_distillation::GenerationResult>()
         }
@@ -466,7 +468,12 @@ pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
         }
     }
     let targets = ids(context, "semanticTargetRevisions");
-    if matches!(id, PromptId::WorkLogDistillation | PromptId::RunReportDistillation | PromptId::TaskJourneyIncrement) {
+    if matches!(
+        id,
+        PromptId::WorkLogDistillation
+            | PromptId::RunReportDistillation
+            | PromptId::TaskJourneyIncrement
+    ) {
         value["$defs"]["TopicState"]["properties"]["topicKey"]["description"] = json!("Return changed topics only. Existing topic keys are reserved by distillationInput.existingTopicStates. Change an existing key only when its non-null current node and all replacement endpoints are inside affectedSemanticIds; otherwise omit it unchanged. New topic keys must not collide with reserved keys.");
         let target_ids = &mut value["$defs"]["NodeChange"]["properties"]["targetIds"];
         if targets.is_empty() {
@@ -663,7 +670,10 @@ pub(crate) fn parse_completion(
     // strict provider contract remains unchanged; the domain preparation gate
     // rejects unknown classifications before advertising or applying a draft.
     if id == PromptId::KnowledgeRevisionChat {
-        if let Some(disposition) = schema.pointer_mut("/$defs/Idea/properties/disposition").and_then(Value::as_object_mut) {
+        if let Some(disposition) = schema
+            .pointer_mut("/$defs/Idea/properties/disposition")
+            .and_then(Value::as_object_mut)
+        {
             disposition.remove("enum");
         }
     }
@@ -879,15 +889,24 @@ mod tests {
     }
 
     fn knowledge_reply(id: PromptId, candidate: Value) -> Value {
-        if id == PromptId::KnowledgeDraft { candidate }
-        else { json!({"message":"A grounded experience essay","missingEvidence":[],"candidate":candidate}) }
+        if id == PromptId::KnowledgeDraft {
+            candidate
+        } else {
+            json!({"message":"A grounded experience essay","missingEvidence":[],"candidate":candidate})
+        }
     }
 
     #[test]
     fn knowledge_provider_pipeline_preserves_prose_with_malformed_optional_claims() {
         for id in [PromptId::KnowledgeDraft, PromptId::KnowledgeRevisionChat] {
             for field in ["claimBindings", "assumptionBindings", "finalOutcomes"] {
-                for malformed in [Value::Null, json!("bad metadata"), json!({}), json!([{"claimId":"incomplete"}]), json!([42])] {
+                for malformed in [
+                    Value::Null,
+                    json!("bad metadata"),
+                    json!({}),
+                    json!([{"claimId":"incomplete"}]),
+                    json!([42]),
+                ] {
                     let mut candidate = knowledge_candidate();
                     candidate["article"][field] = malformed.clone();
                     let payload = completion(knowledge_reply(id, candidate));
@@ -896,15 +915,30 @@ mod tests {
                     let mut parsed = parse_completion(id, &json!({}), &payload).unwrap();
                     super::super::normalize_prompt_output(id, &mut parsed);
                     super::super::validate_prompt_output(id, &parsed).unwrap();
-                    let article = if id == PromptId::KnowledgeDraft { &parsed } else { &parsed["candidate"] };
-                    assert_eq!(article["article"]["bodyMarkdown"], knowledge_candidate()["article"]["bodyMarkdown"]);
+                    let article = if id == PromptId::KnowledgeDraft {
+                        &parsed
+                    } else {
+                        &parsed["candidate"]
+                    };
+                    assert_eq!(
+                        article["article"]["bodyMarkdown"],
+                        knowledge_candidate()["article"]["bodyMarkdown"]
+                    );
                     assert_eq!(article["article"][field], json!([]));
                     assert_eq!(article["qualityFindings"].as_array().unwrap().len(), 1);
                     assert_eq!(article["qualityFindings"][0]["severity"], "warning");
-                    for rejected in malformed.as_array().cloned().unwrap_or_else(|| vec![malformed.clone()]) {
-                        assert!(article["qualityFindings"][0]["message"].as_str().unwrap().contains(&rejected.to_string()));
+                    for rejected in malformed
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_else(|| vec![malformed.clone()])
+                    {
+                        assert!(article["qualityFindings"][0]["message"]
+                            .as_str()
+                            .unwrap()
+                            .contains(&rejected.to_string()));
                     }
-                    let again = parse_completion(id, &json!({}), &completion(parsed.clone())).unwrap();
+                    let again =
+                        parse_completion(id, &json!({}), &completion(parsed.clone())).unwrap();
                     assert_eq!(again, parsed);
                 }
             }
@@ -917,16 +951,30 @@ mod tests {
             for field in ["bodyMarkdown", "qualityFindings"] {
                 let mut candidate = knowledge_candidate();
                 candidate["article"]["claimBindings"] = Value::Null;
-                if field == "bodyMarkdown" { candidate["article"][field] = json!(42); }
-                else {
-                    candidate[field] = json!({"severity":"blocking","message":"Must not disappear"});
+                if field == "bodyMarkdown" {
+                    candidate["article"][field] = json!(42);
+                } else {
+                    candidate[field] =
+                        json!({"severity":"blocking","message":"Must not disappear"});
                     let original = candidate.clone();
-                    super::super::output_defaults::normalize_knowledge_metadata(PromptId::KnowledgeDraft, &mut candidate);
+                    super::super::output_defaults::normalize_knowledge_metadata(
+                        PromptId::KnowledgeDraft,
+                        &mut candidate,
+                    );
                     assert_eq!(candidate, original);
                     candidate["article"]["claimBindings"] = json!([]);
                 }
-                let error = parse_completion(id, &json!({}), &completion(knowledge_reply(id, candidate))).unwrap_err();
-                assert!(error.contains(if id == PromptId::KnowledgeRevisionChat { ".candidate" } else { field }), "{error}");
+                let error =
+                    parse_completion(id, &json!({}), &completion(knowledge_reply(id, candidate)))
+                        .unwrap_err();
+                assert!(
+                    error.contains(if id == PromptId::KnowledgeRevisionChat {
+                        ".candidate"
+                    } else {
+                        field
+                    }),
+                    "{error}"
+                );
             }
         }
     }
@@ -942,18 +990,35 @@ mod tests {
                 } else {
                     candidate["qualityFindings"] = json!([{"kind":"unsupported_addition","severity":"blocking","locator":"article","message":"Unsupported outcome","sourceRefs":[]}]);
                 }
-                let mut parsed = parse_completion(id, &json!({}), &completion(knowledge_reply(id, candidate))).unwrap();
+                let mut parsed =
+                    parse_completion(id, &json!({}), &completion(knowledge_reply(id, candidate)))
+                        .unwrap();
                 super::super::normalize_prompt_output(id, &mut parsed);
                 super::super::validate_prompt_output(id, &parsed).unwrap();
-                let article = if id == PromptId::KnowledgeDraft { &parsed } else { &parsed["candidate"] };
+                let article = if id == PromptId::KnowledgeDraft {
+                    &parsed
+                } else {
+                    &parsed["candidate"]
+                };
                 let result = serde_json::from_value(article.clone()).unwrap();
                 let snapshot = json!({"sourceManifest":[],"journey":{"topicStates":[]}});
-                let prepared = crate::native::knowledge_distillation::prepared(snapshot,result,"fixture","").unwrap();
+                let prepared = crate::native::knowledge_distillation::prepared(
+                    snapshot, result, "fixture", "",
+                )
+                .unwrap();
                 assert_ne!(prepared["qualityState"], "valid", "{mode}: {prepared}");
                 if mode == "verified" {
-                    assert_eq!(prepared["generationResult"]["article"]["claimBindings"][0]["epistemicState"], "verified");
+                    assert_eq!(
+                        prepared["generationResult"]["article"]["claimBindings"][0]
+                            ["epistemicState"],
+                        "verified"
+                    );
                 } else {
-                    assert!(prepared["generationResult"]["qualityFindings"].as_array().unwrap().iter().any(|finding| finding["severity"]=="blocking"));
+                    assert!(prepared["generationResult"]["qualityFindings"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|finding| finding["severity"] == "blocking"));
                 }
             }
         }

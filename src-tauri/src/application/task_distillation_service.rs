@@ -381,7 +381,12 @@ fn exact_quote_is_bound(citation: &SourceCitation, source: &ExactSource) -> bool
 /// Topic ownership includes both current and replacement endpoints. A topic
 /// without a current node has no node-scoped mutation authority.
 pub fn topic_in_scope(topic: &TopicState, affected: &[String]) -> bool {
-    topic.current_node_id.is_some() && topic.current_node_id.iter().chain(topic.replacement_node_id.iter()).all(|id| affected.contains(id))
+    topic.current_node_id.is_some()
+        && topic
+            .current_node_id
+            .iter()
+            .chain(topic.replacement_node_id.iter())
+            .all(|id| affected.contains(id))
 }
 
 pub fn validate_result(
@@ -714,15 +719,42 @@ pub fn validate_result(
     }
     let mut topic_keys = BTreeSet::new();
     for topic in &result.topic_states {
-        if !topic_keys.insert(&topic.topic_key) { return Err("duplicate topic state key".into()); }
-        let scoped = !input.existing_topic_states.is_empty() || !input.affected_semantic_ids.is_empty() || input.repair_reason.as_deref().is_some_and(|reason| reason.starts_with("targeted source change:"));
+        if !topic_keys.insert(&topic.topic_key) {
+            return Err("duplicate topic state key".into());
+        }
+        let scoped = !input.existing_topic_states.is_empty()
+            || !input.affected_semantic_ids.is_empty()
+            || input
+                .repair_reason
+                .as_deref()
+                .is_some_and(|reason| reason.starts_with("targeted source change:"));
         // Exact captured read-only topics are context, not mutations. Mutable
         // topics still need fresh citations; native publication rechecks rows.
-        if scoped && !topic_in_scope(topic, &input.affected_semantic_ids) && input.existing_topic_states.contains(topic) { continue; }
-        if scoped && input.existing_topic_states.iter().find(|prior| prior.topic_key == topic.topic_key).is_some_and(|prior| !topic_in_scope(prior, &input.affected_semantic_ids)) {
+        if scoped
+            && !topic_in_scope(topic, &input.affected_semantic_ids)
+            && input.existing_topic_states.contains(topic)
+        {
+            continue;
+        }
+        if scoped
+            && input
+                .existing_topic_states
+                .iter()
+                .find(|prior| prior.topic_key == topic.topic_key)
+                .is_some_and(|prior| !topic_in_scope(prior, &input.affected_semantic_ids))
+        {
             return Err("topic change reaches outside the affected semantic subgraph".into());
         }
-        if scoped && topic.current_node_id.iter().chain(topic.replacement_node_id.iter()).any(|id| !candidate_ids.contains(id.as_str()) && !input.affected_semantic_ids.contains(id)) {
+        if scoped
+            && topic
+                .current_node_id
+                .iter()
+                .chain(topic.replacement_node_id.iter())
+                .any(|id| {
+                    !candidate_ids.contains(id.as_str())
+                        && !input.affected_semantic_ids.contains(id)
+                })
+        {
             return Err("topic change reaches outside the affected semantic subgraph".into());
         }
         check_citations(&topic.sources, &format!("topic {}", topic.topic_key))?;
@@ -906,23 +938,38 @@ pub fn validate_result(
             .iter()
             .flat_map(|section| &section.claim_ids)
             .collect::<BTreeSet<_>>();
-        if visible_ids.iter().any(|id| !claims.contains_key(id.as_str())) {
+        if visible_ids
+            .iter()
+            .any(|id| !claims.contains_key(id.as_str()))
+        {
             return Err("execution summary references an unknown claim".into());
         }
         let is_visible = |source: &ExactSource| {
             visible_ids.iter().any(|id| {
                 claims.get(id.as_str()).is_some_and(|claim| {
-                    claim.sources.iter().chain(&claim.contradicted_by).any(|citation| {
-                        citation_source(&manifest, citation).is_some_and(|bound| bound == source)
-                    })
+                    claim
+                        .sources
+                        .iter()
+                        .chain(&claim.contradicted_by)
+                        .any(|citation| {
+                            citation_source(&manifest, citation)
+                                .is_some_and(|bound| bound == source)
+                        })
                 })
             })
         };
-        if input.primary_source.as_ref().is_some_and(|primary| !is_visible(primary)) {
+        if input
+            .primary_source
+            .as_ref()
+            .is_some_and(|primary| !is_visible(primary))
+        {
             return Err("execution summary requires a visible primary-report-backed claim".into());
         }
         for source in input.sources.iter().filter(|source| {
-            matches!(source.evidence_state.as_str(), "failed_check" | "failed_approach")
+            matches!(
+                source.evidence_state.as_str(),
+                "failed_check" | "failed_approach"
+            )
         }) {
             if !is_visible(source) {
                 return Err("execution summary must display known failed evidence".into());
@@ -1063,44 +1110,108 @@ pub fn canonicalize_semantic_ids(
 /// Canonical completion is recorded authority, independent of model synthesis.
 /// Attach only the exact latest completion; never infer verification or new evidence.
 pub fn attach_recorded_completion(input: &DistillationInput, result: &mut DistillationResult) {
-    let Some(id) = input.required_completion_id.as_ref() else { return; };
-    let Some(source) = input.sources.iter().find(|source| source.source_type == "task_completion" && source.evidence_state == "explicit_completion" && source.id == *id) else { return; };
-    let citation = SourceCitation { source_type: source.source_type.clone(), id: source.id.clone(), revision: source.revision.clone(), locator: source.locator.clone(), quote: source.excerpt.clone() };
-    let has_snapshot = result.completion_snapshots.iter().any(|snapshot| snapshot.completion_id == *id);
-    let needs_binding = |snapshot: &CompletionSnapshot| {
-        snapshot.completion_id == *id && snapshot.completion_revision == source.revision
-            && (snapshot.claim_ids.is_empty() || snapshot.claim_ids.iter().any(|claim_id| {
-                result.claims.iter().find(|claim| claim.id == *claim_id).is_none_or(|claim| {
-                    !claim.sources.iter().any(|bound| bound.source_type == "task_completion"
-                        && bound.id == *id
-                        && bound.revision == source.revision && bound.quote == claim.statement)
-                })
-            }))
+    let Some(id) = input.required_completion_id.as_ref() else {
+        return;
     };
-    let repairs = result.completion_snapshots.iter().enumerate()
-        .filter_map(|(index, snapshot)| needs_binding(snapshot).then_some(index)).collect::<Vec<_>>();
+    let Some(source) = input.sources.iter().find(|source| {
+        source.source_type == "task_completion"
+            && source.evidence_state == "explicit_completion"
+            && source.id == *id
+    }) else {
+        return;
+    };
+    let citation = SourceCitation {
+        source_type: source.source_type.clone(),
+        id: source.id.clone(),
+        revision: source.revision.clone(),
+        locator: source.locator.clone(),
+        quote: source.excerpt.clone(),
+    };
+    let has_snapshot = result
+        .completion_snapshots
+        .iter()
+        .any(|snapshot| snapshot.completion_id == *id);
+    let needs_binding = |snapshot: &CompletionSnapshot| {
+        snapshot.completion_id == *id
+            && snapshot.completion_revision == source.revision
+            && (snapshot.claim_ids.is_empty()
+                || snapshot.claim_ids.iter().any(|claim_id| {
+                    result
+                        .claims
+                        .iter()
+                        .find(|claim| claim.id == *claim_id)
+                        .is_none_or(|claim| {
+                            !claim.sources.iter().any(|bound| {
+                                bound.source_type == "task_completion"
+                                    && bound.id == *id
+                                    && bound.revision == source.revision
+                                    && bound.quote == claim.statement
+                            })
+                        })
+                }))
+    };
+    let repairs = result
+        .completion_snapshots
+        .iter()
+        .enumerate()
+        .filter_map(|(index, snapshot)| needs_binding(snapshot).then_some(index))
+        .collect::<Vec<_>>();
     // A different revision is not repaired into current authority. All original
     // claims and non-binding snapshot fields still pass through strict validation.
-    if has_snapshot && repairs.is_empty() { return; }
-    let existing_claim = result.claims.iter().find(|claim|
-        claim.statement == source.excerpt && claim.sources.contains(&citation)).map(|claim| claim.id.clone());
-    let claim = existing_claim.clone().unwrap_or_else(|| stable_semantic_id(&input.owner.task_id,"completion",id,&source.revision));
+    if has_snapshot && repairs.is_empty() {
+        return;
+    }
+    let existing_claim = result
+        .claims
+        .iter()
+        .find(|claim| claim.statement == source.excerpt && claim.sources.contains(&citation))
+        .map(|claim| claim.id.clone());
+    let claim = existing_claim.clone().unwrap_or_else(|| {
+        stable_semantic_id(&input.owner.task_id, "completion", id, &source.revision)
+    });
     if existing_claim.is_none() {
-    result.claims.push(DistilledClaim { id: claim.clone(), kind: "completion".into(), statement: source.excerpt.clone(), actor: "user".into(), epistemic_state: "performed".into(), status: "current".into(), topic_key: None, sources: vec![citation.clone()], contradicted_by: vec![] });
+        result.claims.push(DistilledClaim {
+            id: claim.clone(),
+            kind: "completion".into(),
+            statement: source.excerpt.clone(),
+            actor: "user".into(),
+            epistemic_state: "performed".into(),
+            status: "current".into(),
+            topic_key: None,
+            sources: vec![citation.clone()],
+            contradicted_by: vec![],
+        });
     }
     if has_snapshot {
         for index in repairs {
             let snapshot = &mut result.completion_snapshots[index];
             snapshot.claim_ids = vec![claim.clone()];
-            if snapshot.sources.is_empty() { snapshot.sources = vec![citation.clone()]; }
+            if snapshot.sources.is_empty() {
+                snapshot.sources = vec![citation.clone()];
+            }
         }
         return;
     }
     result.completion_snapshots.push(CompletionSnapshot {
-        id: stable_semantic_id(&input.owner.task_id,"completion_snapshot",id,&source.revision),
-        completion_id: id.clone(), completion_revision: source.revision.clone(),
-        status: "current".into(), claim_ids: vec![claim], unresolved: vec![], verification_state: "recorded".into(),
-        sources: vec![SourceCitation { source_type: source.source_type.clone(), id: source.id.clone(), revision: source.revision.clone(), locator: source.locator.clone(), quote: source.excerpt.clone() }],
+        id: stable_semantic_id(
+            &input.owner.task_id,
+            "completion_snapshot",
+            id,
+            &source.revision,
+        ),
+        completion_id: id.clone(),
+        completion_revision: source.revision.clone(),
+        status: "current".into(),
+        claim_ids: vec![claim],
+        unresolved: vec![],
+        verification_state: "recorded".into(),
+        sources: vec![SourceCitation {
+            source_type: source.source_type.clone(),
+            id: source.id.clone(),
+            revision: source.revision.clone(),
+            locator: source.locator.clone(),
+            quote: source.excerpt.clone(),
+        }],
     });
 }
 
@@ -1235,13 +1346,28 @@ mod tests {
 
     #[test]
     fn execution_summary_requires_visible_primary_report_and_known_claims() {
-        let input = build_run_input(owner(), Some("Prepared an email draft; delivery is unconfirmed"), None, [], 0, "en").unwrap();
+        let input = build_run_input(
+            owner(),
+            Some("Prepared an email draft; delivery is unconfirmed"),
+            None,
+            [],
+            0,
+            "en",
+        )
+        .unwrap();
         let mut result = factual_fallback(&input, "succeeded");
         assert!(validate_result(&input, &result).is_ok());
         result.work_log_view.sections.clear();
-        assert!(validate_result(&input, &result).unwrap_err().contains("visible primary-report"));
-        result.work_log_view.sections.push(WorkLogSection { kind: "outcome".into(), claim_ids: vec!["absent".into()] });
-        assert!(validate_result(&input, &result).unwrap_err().contains("unknown claim"));
+        assert!(validate_result(&input, &result)
+            .unwrap_err()
+            .contains("visible primary-report"));
+        result.work_log_view.sections.push(WorkLogSection {
+            kind: "outcome".into(),
+            claim_ids: vec!["absent".into()],
+        });
+        assert!(validate_result(&input, &result)
+            .unwrap_err()
+            .contains("unknown claim"));
     }
 
     #[test]
@@ -1249,11 +1375,24 @@ mod tests {
         let mut failure = evidence("contradicts");
         failure.evidence_state = "failed_check".into();
         failure.excerpt = "Delivery failed".into();
-        let input = build_run_input(owner(), Some("Prepared an email draft"), None, [failure], 0, "en").unwrap();
+        let input = build_run_input(
+            owner(),
+            Some("Prepared an email draft"),
+            None,
+            [failure],
+            0,
+            "en",
+        )
+        .unwrap();
         let mut result = factual_fallback(&input, "failed");
         assert!(validate_result(&input, &result).is_ok());
-        result.work_log_view.sections.retain(|section| section.kind != "unresolved");
-        assert!(validate_result(&input, &result).unwrap_err().contains("display known failed"));
+        result
+            .work_log_view
+            .sections
+            .retain(|section| section.kind != "unresolved");
+        assert!(validate_result(&input, &result)
+            .unwrap_err()
+            .contains("display known failed"));
     }
 
     #[test]
@@ -1456,7 +1595,10 @@ mod tests {
             .contains("contradict"));
         result.claims[0].status = "contradicted".into();
         result.claims[0].contradicted_by = vec![contradiction];
-        result.work_log_view.sections.push(WorkLogSection { kind: "outcome".into(), claim_ids: vec!["c".into()] });
+        result.work_log_view.sections.push(WorkLogSection {
+            kind: "outcome".into(),
+            claim_ids: vec!["c".into()],
+        });
         validate_result(&input, &result).unwrap();
     }
 
@@ -1517,12 +1659,20 @@ mod tests {
     }
 
     fn recorded_completion_input() -> DistillationInput {
-        let mut input = build_run_input(owner(), None, Some("no final report"), [], 0, "en").unwrap();
+        let mut input =
+            build_run_input(owner(), None, Some("no final report"), [], 0, "en").unwrap();
         let excerpt = "Evidence: saved result\nReport: user completed the task";
         input.sources.push(ExactSource {
-            source_type: "task_completion".into(), id: "completion".into(), revision: "3".into(),
-            locator: "evidence".into(), content_hash: content_hash(excerpt), role: "task_context".into(),
-            evidence_state: "explicit_completion".into(), omission: None, subject: None, excerpt: excerpt.into(),
+            source_type: "task_completion".into(),
+            id: "completion".into(),
+            revision: "3".into(),
+            locator: "evidence".into(),
+            content_hash: content_hash(excerpt),
+            role: "task_context".into(),
+            evidence_state: "explicit_completion".into(),
+            omission: None,
+            subject: None,
+            excerpt: excerpt.into(),
         });
         input.required_completion_id = Some("completion".into());
         input.source_set_hash = source_set_hash(input.primary_source.as_ref(), &input.sources);
@@ -1537,20 +1687,41 @@ mod tests {
             let snapshot = &mut result.completion_snapshots[0];
             match case {
                 "empty" => snapshot.claim_ids.clear(),
-                "missing" => { snapshot.claim_ids = vec!["absent".into()]; result.claims.clear(); }
-                "paraphrased" => { result.claims[0].kind = "result".into(); result.claims[0].statement = "AI paraphrase".into(); }
-                "no_sources" => { snapshot.claim_ids.clear(); snapshot.sources.clear(); }
+                "missing" => {
+                    snapshot.claim_ids = vec!["absent".into()];
+                    result.claims.clear();
+                }
+                "paraphrased" => {
+                    result.claims[0].kind = "result".into();
+                    result.claims[0].statement = "AI paraphrase".into();
+                }
+                "no_sources" => {
+                    snapshot.claim_ids.clear();
+                    snapshot.sources.clear();
+                }
                 _ => unreachable!(),
             }
             assert!(validate_result(&input, &result).is_err(), "{case}");
             attach_recorded_completion(&input, &mut result);
             canonicalize_semantic_ids(&input, &mut result).unwrap();
             validate_result(&input, &result).unwrap();
-            assert_eq!(result.completion_snapshots[0].verification_state, "recorded");
-            let bound = result.claims.iter().find(|claim| result.completion_snapshots[0].claim_ids.contains(&claim.id)).unwrap();
+            assert_eq!(
+                result.completion_snapshots[0].verification_state,
+                "recorded"
+            );
+            let bound = result
+                .claims
+                .iter()
+                .find(|claim| result.completion_snapshots[0].claim_ids.contains(&claim.id))
+                .unwrap();
             assert_eq!(bound.statement, input.sources[0].excerpt);
             assert_eq!(bound.epistemic_state, "performed");
-            if case == "paraphrased" { assert!(result.claims.iter().any(|claim| claim.statement == "AI paraphrase")); }
+            if case == "paraphrased" {
+                assert!(result
+                    .claims
+                    .iter()
+                    .any(|claim| claim.statement == "AI paraphrase"));
+            }
             let before = serde_json::to_value(&result).unwrap();
             attach_recorded_completion(&input, &mut result);
             canonicalize_semantic_ids(&input, &mut result).unwrap();
@@ -1565,14 +1736,25 @@ mod tests {
         validate_result(&input, &valid).unwrap();
         let mut unchanged = valid.clone();
         attach_recorded_completion(&input, &mut unchanged);
-        assert_eq!(serde_json::to_value(&unchanged).unwrap(), serde_json::to_value(&valid).unwrap());
-        for case in ["revision", "verification", "verified_claim", "source", "stale_manifest"] {
+        assert_eq!(
+            serde_json::to_value(&unchanged).unwrap(),
+            serde_json::to_value(&valid).unwrap()
+        );
+        for case in [
+            "revision",
+            "verification",
+            "verified_claim",
+            "source",
+            "stale_manifest",
+        ] {
             let mut result = valid.clone();
             let mut manifest = input.clone();
             result.completion_snapshots[0].claim_ids.clear();
             match case {
                 "revision" => result.completion_snapshots[0].completion_revision = "2".into(),
-                "verification" => result.completion_snapshots[0].verification_state = "verified".into(),
+                "verification" => {
+                    result.completion_snapshots[0].verification_state = "verified".into()
+                }
                 "verified_claim" => result.claims[0].epistemic_state = "verified".into(),
                 "source" => result.claims[0].sources[0].id = "fabricated".into(),
                 "stale_manifest" => manifest.sources[0].excerpt = "changed".into(),

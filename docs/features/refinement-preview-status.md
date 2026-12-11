@@ -25,6 +25,8 @@ reopening the panel during the current app session, and failed sends retain the 
 Saving an image-only Capture automatically starts AI analysis of its text, tables, and key content, then prepares an initial refinement preview. Open Refine to review the result; no extra message is required. Older image-only Captures start this analysis on their first refinement open if no conversation exists. Reopening does not repeat the analysis. Uncertain details should be identified instead of guessed, and applying the proposal remains a user decision.
 
 
+After a proposal is applied, Workbench keeps the updated board even if an earlier background read finishes later. Refreshing the board does not interrupt the first automatic preview for a new Capture.
+
 ## Work in the refinement panel
 
 When a loading work draft appears above proposed results, a 24px section gap separates the draft card from the results heading.

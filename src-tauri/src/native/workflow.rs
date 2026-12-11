@@ -996,7 +996,7 @@ pub fn update_item(
         ));
     }
     if entity_type == "captures" {
-        crate::native::capture_distillation::advance_source_tx(&transaction,entity_id,title)?;
+        crate::native::capture_distillation::advance_source_tx(&transaction, entity_id, title)?;
     }
     let connection = &transaction;
     let changed = match entity_type {
