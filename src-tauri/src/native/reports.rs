@@ -924,6 +924,63 @@ fn ensure_directory(root: &Path) -> Result<PathBuf, String> {
     Ok(root)
 }
 
+fn saved_path(root: &Path, id: &str, title: &str, markdown: &str) -> Result<String, String> {
+    let legacy = location(id);
+    // Recover a pre-upgrade write or surface a conflict at its original path.
+    if root.join(&legacy).symlink_metadata().is_ok() {
+        return Ok(legacy);
+    }
+    let dir = root.join("Reports/Drafts");
+    match std::fs::create_dir(&dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err("save_failed".into()),
+    }
+    if !dir
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink())
+    {
+        return Err("external_conflict".into());
+    }
+    let fallback = if markdown.lines().any(|line| line == "locale: ko") {
+        "보고서"
+    } else {
+        "Report"
+    };
+    let stem = super::document_filename::stem(title, fallback);
+    let dated =
+        super::document_filename::dated_stem(title, fallback, chrono::Local::now().date_naive());
+    let relative = |name: &std::ffi::OsStr| -> Result<String, String> {
+        Ok(format!(
+            "Reports/Drafts/{}",
+            name.to_str().ok_or("save_failed")?
+        ))
+    };
+    // A process may have installed the Markdown before the save journal committed.
+    // Recover only the exact ID-bearing body, even if a lower suffix is now free.
+    for entry in std::fs::read_dir(&dir).map_err(|_| "save_failed")? {
+        let entry = entry.map_err(|_| "save_failed")?;
+        let name = entry.file_name();
+        let Some(base) = name.to_str().and_then(|s| s.strip_suffix(".md")) else {
+            continue;
+        };
+        if !super::document_filename::has_title(base, &stem) {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_file())
+            && entry
+                .metadata()
+                .is_ok_and(|meta| meta.len() == markdown.len() as u64)
+            && super::vault_navigation::bounded_read(&entry.path(), markdown.len() as u64)
+                .is_ok_and(|bytes| bytes == markdown.as_bytes())
+        {
+            return relative(&name);
+        }
+    }
+    let target = super::document_filename::available(&dir, &dated).map_err(|_| "save_failed")?;
+    relative(target.file_name().ok_or("save_failed")?)
+}
+
 fn save(
     db: &Path,
     root: &Path,
@@ -934,9 +991,9 @@ fn save(
     let key = vault_key(root)?;
     let mut connection = database::open(db)?;
     let tx = database::immediate_transaction(&mut connection)?;
-    let (stage,md,job_status,owner):(String,Option<String>,String,String)=tx.query_row(
-        "SELECT r.stage,r.markdown,j.status,j.worker_id FROM desktop_reports r JOIN ai_jobs_v2 j ON j.id=r.id WHERE r.id=? AND r.vault_key=?",
-        params![id,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+    let (stage,md,job_status,owner,title):(String,Option<String>,String,String,String)=tx.query_row(
+        "SELECT r.stage,r.markdown,j.status,j.worker_id,r.title FROM desktop_reports r JOIN ai_jobs_v2 j ON j.id=r.id WHERE r.id=? AND r.vault_key=?",
+        params![id,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
     ).optional().map_err(err)?.ok_or("report_not_found")?;
     if stage == "saved" {
         return Ok(());
@@ -948,23 +1005,26 @@ fn save(
         return Err("save_not_ready".into());
     }
     let md = md.ok_or("save_not_ready")?;
-    let path = location(id);
     let result = ensure_directory(root).and_then(|resolved| {
+        let path = saved_path(&resolved, id, &title, &md)?;
         let adapter =
             crate::adapters::vault::MarkdownVaultAdapter::new(db, &resolved, semantic.clone());
-        adapter.publish(&path, None, &md).map_err(|e| {
-            if e.code == "publish_conflict" {
-                "external_conflict".into()
-            } else {
-                "save_failed".into()
-            }
-        })
+        adapter
+            .publish(&path, None, &md)
+            .map(|hash| (hash, path))
+            .map_err(|e| {
+                if e.code == "publish_conflict" {
+                    "external_conflict".into()
+                } else {
+                    "save_failed".into()
+                }
+            })
     });
     match result {
-        Ok(hash) => {
+        Ok((hash, path)) => {
             tx.execute(
-                "UPDATE desktop_reports SET stage='saved',file_hash=? WHERE id=?",
-                params![hash, id],
+                "UPDATE desktop_reports SET stage='saved',file_hash=?,relative_path=? WHERE id=?",
+                params![hash, path, id],
             )
             .map_err(err)?;
             tx.execute("UPDATE ai_jobs_v2 SET status='completed',progress_completed=progress_total,execution_outcome='succeeded',
@@ -995,25 +1055,36 @@ type StatusRow = (
     String,
     String,
     Option<String>,
+    Option<String>,
 );
 
 fn status(connection: &Connection, root: &Path, id: &str) -> Result<Value, String> {
     let key = vault_key(root)?;
-    let (stage,title,audience,request,candidate,file_hash,markdown,job_status,created,job_error,phase): StatusRow = connection.query_row(
-        "SELECT r.stage,r.title,r.audience,r.request_json,r.candidate_json,r.file_hash,r.markdown,j.status,r.created_at,j.error_message,json_extract(j.input_json,'$.reportPhase')
+    let (stage,title,audience,request,candidate,file_hash,markdown,job_status,created,job_error,phase,relative_path): StatusRow = connection.query_row(
+        "SELECT r.stage,r.title,r.audience,r.request_json,r.candidate_json,r.file_hash,r.markdown,j.status,r.created_at,j.error_message,json_extract(j.input_json,'$.reportPhase'),r.relative_path
          FROM desktop_reports r JOIN ai_jobs_v2 j ON j.id=r.id WHERE r.id=? AND r.vault_key=?",
-        params![id,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?))
+        params![id,key],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?))
     ).optional().map_err(err)?.ok_or("report_not_found")?;
     let candidate: Option<Candidate> = candidate
         .map(|raw| serde_json::from_str(&raw).map_err(err))
         .transpose()?;
-    let path = location(id);
+    let path = relative_path.unwrap_or_else(|| location(id));
     let mut exact = false;
-    if stage == "saved" {
+    if stage == "saved"
+        && path
+            .strip_prefix("Reports/Drafts/")
+            .or_else(|| path.strip_prefix("Reports/"))
+            .is_some_and(|name| !name.contains(['/', '\\']) && name.ends_with(".md"))
+    {
         let resolved = root.canonicalize().map_err(|_| "vault_unavailable")?;
         let dir = resolved.join("Reports");
         let file = resolved.join(&path);
-        if std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        let regular_parent = file
+            .parent()
+            .is_some_and(|parent| parent.canonicalize().is_ok_and(|actual| actual == parent));
+        if regular_parent
+            && std::fs::symlink_metadata(&dir)
+                .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
             && std::fs::symlink_metadata(&file)
                 .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink() && m.len() <= 500_000)
         {
@@ -1953,6 +2024,57 @@ mod tests {
         std::fs::write(app.vault.join(location(id)), md).unwrap();
     }
 
+    #[test]
+    fn titled_reports_disambiguate_and_keep_their_persisted_path() {
+        let (_root, app) = fixture();
+        let first = Uuid::new_v4().to_string();
+        let second = Uuid::new_v4().to_string();
+        let connection = database::open(&app.db_path).unwrap();
+        for id in [&first, &second] {
+            prepare(&app, id);
+            std::fs::remove_file(app.vault.join(location(id))).unwrap();
+            connection.execute(
+                "UPDATE desktop_reports SET title='주간: 보고서', markdown=replace(markdown, ?, ?) WHERE id=?",
+                params![report::MARKER,format!("{}\nreport_id: {id}", report::MARKER),id],
+            ).unwrap();
+            save(
+                &app.db_path,
+                &app.vault,
+                &app.semantic,
+                id,
+                Some("previous-worker"),
+            )
+            .unwrap();
+        }
+        let date = chrono::Local::now().format("%y%m%d");
+        let first_path = format!("Reports/Drafts/{date} 주간 보고서.md");
+        let second_path = format!("Reports/Drafts/{date} 주간 보고서 (2).md");
+        let reopened = database::open(&app.db_path).unwrap();
+        assert_eq!(
+            status(&reopened, &app.vault, &first).unwrap()["relativePath"],
+            first_path
+        );
+        let second_status = status(&reopened, &app.vault, &second).unwrap();
+        assert_eq!(second_status["relativePath"], second_path);
+        let second_body = second_status["markdown"].as_str().unwrap();
+        assert!(second_body.contains(&format!("report_id: {second}")));
+        std::fs::remove_file(app.vault.join(&first_path)).unwrap();
+        assert_eq!(
+            saved_path(&app.vault, &second, "주간: 보고서", second_body).unwrap(),
+            second_path
+        );
+        std::fs::write(
+            app.vault.join(&second_path),
+            "External edit without frontmatter",
+        )
+        .unwrap();
+        assert_eq!(
+            status(&reopened, &app.vault, &second).unwrap()["stage"],
+            "external_conflict"
+        );
+        assert!(report::private_report(&second_path, ""));
+    }
+
     async fn wait_for(app: &NativeApplication, id: &str, phase: &str) -> Value {
         tokio::time::timeout(std::time::Duration::from_secs(12), async {
             loop {
@@ -2618,8 +2740,20 @@ mod tests {
         } else {
             assert!(md.contains("Next, the task-level details."));
         }
+        let relative = saved["relativePath"].as_str().unwrap();
+        let stem = super::super::document_filename::dated_stem(
+            saved["title"].as_str().unwrap(),
+            "Report",
+            chrono::Local::now().date_naive(),
+        );
+        assert_eq!(relative, format!("Reports/Drafts/{stem}.md"));
+        assert!(md.contains(&format!("report_id: {id}")));
         let moved = app.vault.join("Moved.md");
-        std::fs::copy(app.vault.join(location(&id)), &moved).unwrap();
+        std::fs::copy(
+            app.vault.join(saved["relativePath"].as_str().unwrap()),
+            &moved,
+        )
+        .unwrap();
         std::fs::write(
             app.vault.join("Ordinary.md"),
             "# Ordinary\n\nnormalmarker251",

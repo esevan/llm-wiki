@@ -8,11 +8,14 @@ pub(crate) fn private_report(path: &str, body: &str) -> bool {
     let path = path.replace('\\', "/");
     let managed = path.split_once('/').is_some_and(|(dir, name)| {
         dir.eq_ignore_ascii_case("Reports")
-            && name
-                .strip_prefix("report-")
-                .and_then(|s| s.strip_suffix(".md"))
-                .and_then(|s| uuid::Uuid::parse_str(s).ok())
-                .is_some()
+            && (name
+                .split_once('/')
+                .is_some_and(|(folder, _)| folder.eq_ignore_ascii_case("Drafts"))
+                || name
+                    .strip_prefix("report-")
+                    .and_then(|s| s.strip_suffix(".md"))
+                    .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                    .is_some())
     });
     if managed {
         return true;
@@ -904,6 +907,10 @@ mod tests {
         ));
         assert!(private_report(
             "Reports/report-00000000-0000-0000-0000-000000000000.md",
+            "changed externally"
+        ));
+        assert!(private_report(
+            "Reports/Drafts/Quarterly note.md",
             "changed externally"
         ));
         assert!(!private_report(

@@ -6,7 +6,7 @@ Open **Notepad** in the sidebar, type, and press **Enter** to organize with AI a
 
 New and existing notes use the same title, body, and **Save** controls. **Enter** or **Cmd/Ctrl+S** saves either; **Shift+Enter** inserts a new line. Leave the title blank on a new note to have AI title it. Existing notes save manual edits in place without AI.
 
-Notes are saved as Markdown under `Knowledge/Notes/`. Find them in **Vault search → Folders → Knowledge → Notes**; text search includes them after the normal index refresh. No Task is created. Vault sharing and sync rules still apply.
+Notes are saved as Markdown under `Knowledge/Notes/`. New files use the local save date (YYMMDD) and title, such as `261214 Meeting notes.md`. Duplicate titles receive a numbered suffix. Editing a title does not rename a saved file, and older notes keep their original filenames. Find them in **Vault search → Folders → Knowledge → Notes**; text search includes them after the normal index refresh. No Task is created. Vault sharing and sync rules still apply.
 
 Paste a screenshot where you want it in the text. Each paste inserts a numbered marker at the cursor (or replaces the selected text); the previews below the field show which image goes with each marker. You can paste up to eight screenshots (PNG, JPEG, GIF or WebP, 10 MB per image and 20 MB total). Delete a marker to leave that screenshot out. Use **Save without AI** to keep text and image positions as written. The original images are stored beside the Markdown in `Knowledge/Notes/assets/`, so sync or copy that folder along with the note.
 

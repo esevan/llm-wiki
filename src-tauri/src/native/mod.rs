@@ -2,6 +2,7 @@ pub(crate) mod capture_distillation;
 mod completion;
 pub(crate) mod conversation_context;
 pub(crate) mod database;
+mod document_filename;
 pub(crate) mod foreground_jobs;
 mod job_results;
 pub mod jobs;

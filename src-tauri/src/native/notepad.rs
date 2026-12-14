@@ -1,4 +1,6 @@
-use super::{task_assistance, vault, vault_navigation, NativeApplication, NativeResponse};
+use super::{
+    document_filename, task_assistance, vault, vault_navigation, NativeApplication, NativeResponse,
+};
 use crate::{
     adapters::vault::{create_file_atomically, MarkdownVaultAdapter},
     ports::vault_repository::VaultRepository,
@@ -10,6 +12,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
 };
 
@@ -312,31 +315,105 @@ fn failure(status: u16, detail: &str) -> NativeResponse {
     }
 }
 
-fn note_path(id: uuid::Uuid) -> String {
-    format!("Knowledge/Notes/{id}.md")
+fn memo_path(path: &Path) -> Option<String> {
+    Some(format!("Knowledge/Notes/{}", path.file_name()?.to_str()?))
 }
 
-// Never grant the editor a general Vault file-write capability.
-fn memo_file(root: &Path, id: uuid::Uuid) -> Result<(PathBuf, String), ()> {
-    let root = root.canonicalize().map_err(|_| ())?;
-    let path = root.join(note_path(id));
-    if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file())
-        || path.canonicalize().map_err(|_| ())? != path
-    {
-        return Err(());
-    }
-    let raw =
-        String::from_utf8(vault_navigation::bounded_read(&path, MAX_MEMO_FILE).map_err(|_| ())?)
-            .map_err(|_| ())?;
-    Ok((path, raw))
-}
-
-fn memo_parts(raw: &str) -> Option<(&str, &str, serde_yaml::Mapping)> {
+fn memo_header(raw: &str) -> Option<(&str, &str, &str)> {
     let (rest, newline) = raw
         .strip_prefix("---\n")
         .map(|r| (r, "\n"))
         .or_else(|| raw.strip_prefix("---\r\n").map(|r| (r, "\r\n")))?;
     let (header, body) = rest.split_once(&format!("{newline}---{newline}"))?;
+    Some((header, body, newline))
+}
+
+fn memo_id(path: &Path, metadata: &serde_yaml::Mapping) -> Option<uuid::Uuid> {
+    if let Some(id) = metadata.get("llm_wiki_memo_id") {
+        return id.as_str()?.parse().ok();
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let id: uuid::Uuid = stem.parse().ok()?;
+    (stem == id.to_string()).then_some(id)
+}
+
+fn read_memo(path: &Path) -> Result<String, ()> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file())
+        || path.canonicalize().map_err(|_| ())? != path
+    {
+        return Err(());
+    }
+    String::from_utf8(vault_navigation::bounded_read(path, MAX_MEMO_FILE).map_err(|_| ())?)
+        .map_err(|_| ())
+}
+
+fn memo_entries(dir: &Path) -> Result<impl Iterator<Item = std::fs::DirEntry>, ()> {
+    if dir.canonicalize().map_err(|_| ())? != dir {
+        return Err(());
+    }
+    Ok(std::fs::read_dir(dir)
+        .map_err(|_| ())?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "md")
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+        }))
+}
+
+fn read_memo_id(path: &Path) -> Option<uuid::Uuid> {
+    // Only read frontmatter while looking up a memo, not every memo body.
+    if !path
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+        || path.canonicalize().ok().as_deref() != Some(path)
+    {
+        return None;
+    }
+    let mut reader = BufReader::new(std::fs::File::open(path).ok()?.take(MAX_MEMO_FILE));
+    let mut line = String::new();
+    reader.read_line(&mut line).ok()?;
+    if line.trim_end_matches(['\r', '\n']) != "---" {
+        return None;
+    }
+    let mut header = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            break;
+        }
+        header.push_str(&line);
+    }
+    memo_id(path, &serde_yaml::from_str(&header).ok()?)
+}
+
+// Never grant the editor a general Vault file-write capability.
+fn memo_file(root: &Path, id: uuid::Uuid) -> Result<Option<(PathBuf, String)>, ()> {
+    let root = root.canonicalize().map_err(|_| ())?;
+    let mut paths = memo_entries(&root.join("Knowledge/Notes"))?
+        .map(|entry| entry.path())
+        .filter(|path| read_memo_id(path) == Some(id));
+    let Some(path) = paths.next() else {
+        return Ok(None);
+    };
+    if paths.next().is_some() {
+        return Err(());
+    }
+    let raw = read_memo(&path)?;
+    let (_, _, metadata) = memo_parts(&raw).ok_or(())?;
+    if memo_id(&path, &metadata) != Some(id) {
+        return Err(());
+    }
+    Ok(Some((path, raw)))
+}
+
+fn memo_parts(raw: &str) -> Option<(&str, &str, serde_yaml::Mapping)> {
+    let (header, body, newline) = memo_header(raw)?;
     let metadata: serde_yaml::Mapping = serde_yaml::from_str(header).ok()?;
     if metadata.get("title")?.as_str()?.trim().is_empty()
         || metadata
@@ -370,35 +447,33 @@ pub(super) fn list(app: &NativeApplication, input: &Value) -> NativeResponse {
             body: json!({"notes":[]}),
         };
     }
-    if !directory
-        .canonicalize()
-        .is_ok_and(|actual| actual == directory)
-    {
-        return failure(404, "notes_unavailable");
-    }
-    let Ok(entries) = std::fs::read_dir(directory) else {
+    let Ok(entries) = memo_entries(&directory) else {
         return failure(404, "notes_unavailable");
     };
     let mut entries: Vec<_> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let path = entry.path();
-            if path.extension()?.to_str()? != "md" || !entry.file_type().ok()?.is_file() {
-                return None;
-            }
-            let id: uuid::Uuid = path.file_stem()?.to_str()?.parse().ok()?;
-            if path.file_stem()?.to_str()? != id.to_string() {
-                return None;
-            }
-            Some((entry.metadata().ok()?.modified().ok()?, id))
-        })
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
     entries.sort_unstable_by(|a, b| b.cmp(a));
+    let mut counts = BTreeMap::new();
+    let entries: Vec<_> = entries
+        .into_iter()
+        .filter_map(|(_, path)| {
+            let id = read_memo_id(&path)?;
+            *counts.entry(id).or_insert(0usize) += 1;
+            Some((path, id))
+        })
+        .collect();
     let notes = entries
         .into_iter()
-        .filter_map(|(_, id)| {
-            let (path, raw) = memo_file(&root, id).ok()?;
-            let (_, body, _) = memo_parts(&raw)?;
+        .filter_map(|(path, id)| {
+            if counts.get(&id) != Some(&1) {
+                return None;
+            }
+            let raw = read_memo(&path).ok()?;
+            let (_, body, metadata) = memo_parts(&raw)?;
+            if memo_id(&path, &metadata) != Some(id) {
+                return None;
+            }
             let title = vault::document_title(&path, &raw);
             if !terms.is_empty() {
                 let searchable = format!("{title}\n{body}").to_lowercase();
@@ -420,7 +495,12 @@ pub(super) fn open(app: &NativeApplication, input: &Value) -> NativeResponse {
     if let Some((id, (path, raw))) = input["id"]
         .as_str()
         .and_then(|id| id.parse::<uuid::Uuid>().ok())
-        .and_then(|id| memo_file(&app.vault, id).ok().map(|file| (id, file)))
+        .and_then(|id| {
+            memo_file(&app.vault, id)
+                .ok()
+                .flatten()
+                .map(|file| (id, file))
+        })
     {
         if let Some((_, body, _)) = memo_parts(&raw) {
             return NativeResponse {
@@ -458,7 +538,10 @@ fn save_edit(
     let Ok(_guard) = EDIT_LOCK.lock() else {
         return failure(409, "note_save_failed");
     };
-    let Ok((path, original)) = memo_file(&app.vault, edit.id) else {
+    let Ok(Some((path, original))) = memo_file(&app.vault, edit.id) else {
+        return edit_conflict(None);
+    };
+    let Some(relative) = memo_path(&path) else {
         return edit_conflict(None);
     };
     let Some((header, _, mut metadata)) = memo_parts(&original) else {
@@ -492,17 +575,17 @@ fn save_edit(
         }
         // Recheck after attachment I/O so a changed or moved original is not overwritten.
         match memo_file(&app.vault, edit.id) {
-            Ok((current, raw)) if current == path && raw == original => (),
-            Ok((_, raw)) => return edit_conflict(Some(&raw)),
-            Err(()) => return edit_conflict(None),
+            Ok(Some((current, raw))) if current == path && raw == original => (),
+            Ok(Some((_, raw))) => return edit_conflict(Some(&raw)),
+            _ => return edit_conflict(None),
         }
-        if vault::atomic_write(&app.vault, &note_path(edit.id), &markdown).is_err() {
+        if vault::atomic_write(&app.vault, &relative, &markdown).is_err() {
             return failure(409, "note_save_failed");
         }
     }
     NativeResponse {
         status: 200,
-        body: json!({"title":title,"path":note_path(edit.id),"text":body,"hash":digest(markdown.as_bytes())}),
+        body: json!({"title":title,"path":relative,"text":body,"hash":digest(markdown.as_bytes())}),
     }
 }
 
@@ -587,19 +670,44 @@ pub(super) async fn save(app: &NativeApplication, input: Value) -> NativeRespons
     }
     let title = requested_title.unwrap_or(&title);
     let safe_title = serde_json::to_string(title).expect("a string is serializable");
-    let markdown = format!("---\ntitle: {safe_title}\n---\n\n{body}");
-    let path = note_path(input.operation_id);
+    let markdown = format!(
+        "---\ntitle: {safe_title}\nllm_wiki_memo_id: {}\n---\n\n{body}",
+        input.operation_id
+    );
     let saved = note_directory(&app.vault, !assets.is_empty()).and_then(|root| {
+        let _guard = EDIT_LOCK.lock().map_err(|_| ())?;
+        if let Some((path, original)) = memo_file(&root, input.operation_id)? {
+            // Keep idempotent retries from creating another file under a new title.
+            return if original == markdown {
+                memo_path(&path).ok_or(())
+            } else {
+                Err(())
+            };
+        }
+        let filename = document_filename::dated_stem(
+            title,
+            if input.locale.starts_with("ko") {
+                "메모"
+            } else {
+                "Memo"
+            },
+            chrono::Local::now().date_naive(),
+        );
+        let path = document_filename::available(&root.join("Knowledge/Notes"), &filename)
+            .map_err(|_| ())?;
+        let relative = memo_path(&path).ok_or(())?;
         let adapter = MarkdownVaultAdapter::new(&app.db_path, &root, app.semantic.clone());
         for asset in assets.values() {
             write_asset(&root.join("Knowledge/Notes"), asset)?;
         }
-        adapter.publish(&path, None, &markdown).map_err(|_| ())?;
-        Ok(())
+        adapter
+            .publish(&relative, None, &markdown)
+            .map_err(|_| ())?;
+        Ok(relative)
     });
-    if saved.is_err() {
+    let Ok(path) = saved else {
         return failure(409, "note_save_failed");
-    }
+    };
     NativeResponse {
         status: 200,
         body: json!({"title":title,"path":path}),
@@ -610,6 +718,13 @@ pub(super) async fn save(app: &NativeApplication, input: Value) -> NativeRespons
 mod tests {
     use super::super::{vault, vault_navigation, NativeOperation};
     use super::*;
+
+    fn dated_path(title: &str) -> String {
+        format!(
+            "Knowledge/Notes/{} {title}.md",
+            chrono::Local::now().format("%y%m%d")
+        )
+    }
 
     fn application() -> (tempfile::TempDir, NativeApplication) {
         let root = tempfile::tempdir().unwrap();
@@ -659,6 +774,46 @@ mod tests {
             .unwrap()
             .iter()
             .any(|note| note["path"] == path));
+    }
+
+    #[tokio::test]
+    async fn named_memos_keep_their_identity_and_never_overwrite_a_duplicate_title() {
+        let (_root, app) = application();
+        let id = uuid::Uuid::new_v4();
+        let legacy = uuid::Uuid::new_v4();
+        let first = save(
+            &app,
+            json!({"operationId":id,"title":"회의: 내용","text":"First"}),
+        )
+        .await;
+        let second = save(
+            &app,
+            json!({"operationId":uuid::Uuid::new_v4(),"title":"회의: 내용","text":"Second"}),
+        )
+        .await;
+        assert_eq!(first.body["path"], dated_path("회의 내용"));
+        assert_eq!(second.body["path"], dated_path("회의 내용 (2)"));
+        let file = app.vault.join(first.body["path"].as_str().unwrap());
+        assert!(std::fs::read_to_string(&file)
+            .unwrap()
+            .contains(&format!("llm_wiki_memo_id: {id}")));
+        let legacy_name = app.vault.join(format!("Knowledge/Notes/{legacy}.md"));
+        std::fs::write(&legacy_name, "---\ntitle: Legacy\n---\n\nOld content").unwrap();
+        assert_eq!(
+            open(&app, &json!({"id":legacy})).body["text"],
+            "Old content"
+        );
+        let current = open(&app, &json!({"id":id})).body;
+        let changes = save(
+            &app,
+            json!({"operationId":uuid::Uuid::new_v4(),"text":"Edited","edit":{
+                "id":id,"title":"Renamed title","expectedHash":current["hash"]
+            }}),
+        )
+        .await;
+        assert_eq!(changes.body["path"], first.body["path"]);
+        assert_eq!(open(&app, &json!({"id":id})).body["title"], "Renamed title");
+        assert!(legacy_name.exists());
     }
 
     fn screenshot(id: u32, data: &str) -> Value {
@@ -775,7 +930,7 @@ mod tests {
         assert_eq!(list(&app, &json!({})).body["notes"], json!([]));
         let first = uuid::Uuid::new_v4();
         let second = uuid::Uuid::new_v4();
-        let path = note_path(first);
+        let path = dated_path("회의 메모");
         assert_eq!(save(&app,json!({"operationId":first,"text":"회의 메모\n검색 키워드 [[screenshot:1]]","attachments":[screenshot(1,PNG)]})).await.status,200);
         assert_eq!(
             save(&app, json!({"operationId":second,"text":"Another memo"}))
@@ -851,9 +1006,11 @@ mod tests {
         let edit = json!({"operationId":uuid::Uuid::new_v4(),"text":"My new text","edit":{
             "id":id,"title":"My new title","expectedHash":old["hash"]
         }});
-        let path = app.vault.join(note_path(id));
-        let external = "---\r\ntitle: Original\r\n---\r\n\r\nChanged in Obsidian";
-        std::fs::write(&path, external).unwrap();
+        let path = app.vault.join(dated_path("Original"));
+        let external = format!(
+            "---\r\ntitle: Original\r\nllm_wiki_memo_id: {id}\r\n---\r\n\r\nChanged in Obsidian"
+        );
+        std::fs::write(&path, &external).unwrap();
         let result = save(&app, edit.clone()).await;
         assert_eq!(result.body["detail"], "note_changed");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), external);
@@ -876,17 +1033,17 @@ mod tests {
                 .status,
             200
         );
-        let path = app.vault.join(note_path(id));
+        let path = app.vault.join(dated_path("Original"));
         let original = open(&app, &json!({"id":id})).body;
         let mut edit = json!({"operationId":uuid::Uuid::new_v4(),"text":"My edits",
             "edit":{"id":id,"title":"Original","expectedHash":original["hash"]}});
-        let v1 = "---\ntitle: Original\n---\n\nExternal edit one";
-        let v2 = "---\ntitle: Original\n---\n\nExternal edit two";
-        std::fs::write(&path, v1).unwrap();
+        let v1 = format!("---\ntitle: Original\nllm_wiki_memo_id: {id}\n---\n\nExternal edit one");
+        let v2 = format!("---\ntitle: Original\nllm_wiki_memo_id: {id}\n---\n\nExternal edit two");
+        std::fs::write(&path, &v1).unwrap();
         let conflict = save(&app, edit.clone()).await;
         assert_eq!(conflict.body["currentHash"], digest(v1.as_bytes()));
         edit["edit"]["expectedHash"] = conflict.body["currentHash"].clone();
-        std::fs::write(&path, v2).unwrap();
+        std::fs::write(&path, &v2).unwrap();
         let conflict_again = save(&app, edit.clone()).await;
         assert_eq!(conflict_again.status, 409);
         assert_eq!(conflict_again.body["currentHash"], digest(v2.as_bytes()));

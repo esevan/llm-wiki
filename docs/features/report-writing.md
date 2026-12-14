@@ -6,7 +6,7 @@ The Reports tab shows queue, generation, and save status in Recent reports witho
 
 [한국어](report-writing.ko.md) · [Feature specification](../../specs/022-report-writing/spec.md)
 
-Open **Reports** in the desktop sidebar. Choose a recipient, output language, tone, period, and the tasks to include. Each selected task can report progress or request a decision, with optional emphasis. **Generate and save to Wiki** writes one unsent Markdown draft under `Reports/`.
+Open **Reports** in the desktop sidebar. Choose a recipient, output language, tone, period, and the tasks to include. Each selected task can report progress or request a decision, with optional emphasis. **Generate and save to Wiki** writes one unsent Markdown draft under `Reports/`. New drafts use the local save date (YYMMDD) and generated title as their filename in `Reports/Drafts/`. Duplicate titles receive a numbered suffix, and existing reports keep their original paths.
 
 The app drafts and verifies one task at a time using only that task’s selected records. It then composes additional sections from verified claims and chooses optional connecting phrases from a fixed set. The last pass does not rewrite facts or change section order. Recent reports shows each phase. If one task could not be processed, the verified sections can still be saved with editor-only review notes.
 

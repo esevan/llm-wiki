@@ -85,6 +85,7 @@ async function runScenario(scenario, artifactRoot) {
     writeFile(path.join(vault, `startup-${String(index + 1).padStart(2, "0")}.md`), `# Startup indexing ${index + 1}\n\nDeterministic packaged search coverage document ${index + 1}.\n`, "utf8"),
   ));
   const reportBlocker = path.join(vault, "Reports");
+  const reportDrafts = path.join(reportBlocker, "Drafts");
   if (scenario.name === "report-writing") await writeFile(reportBlocker, "Intentional save failure fixture", "utf8");
   let application;
   let provider;
@@ -126,8 +127,16 @@ async function runScenario(scenario, artifactRoot) {
             if (!steps.includes("Synthetic external-edit boundary ready.")) return;
             const { id } = JSON.parse(environment.LLM_WIKI_E2E_RESTORE_CAPTURE);
             if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) throw new Error("Invalid isolated report fixture ID");
-            externalReportPath = path.join(reportBlocker, `report-${id}.md`);
-            if (!(await readFile(externalReportPath, "utf8")).includes("Verified 12 migrations.")) throw new Error("The original English report changed before external-edit injection");
+            const matches = [];
+            for (const name of (await readdir(reportDrafts)).filter(name => name.endsWith(".md"))) {
+              const file = path.join(reportDrafts, name);
+              const body = await readFile(file, "utf8");
+              if (body.split("\n").includes(`report_id: ${id}`)) matches.push({ file, body });
+            }
+            if (matches.length !== 1 || !matches[0].body.includes("Verified 12 migrations.")) {
+              throw new Error("The original English report changed before external-edit injection");
+            }
+            externalReportPath = matches[0].file;
             await writeFile(externalReportPath, externalReport, "utf8");
           } : undefined,
         }),
@@ -147,9 +156,9 @@ async function runScenario(scenario, artifactRoot) {
     }
     if (payload?.status !== "passed") throw new Error(`Desktop scenario failed: ${resultSummary(payload)}`);
     if (scenario.name === "report-writing") {
-      const paths = (await readdir(reportBlocker)).filter(name => name.endsWith(".md"));
+      const paths = (await readdir(reportDrafts)).filter(name => name.endsWith(".md"));
       if (paths.length !== 4) throw new Error(`Expected exactly two originals and two revised copies, got ${paths.length}`);
-      const files = await Promise.all(paths.map(name => readFile(path.join(reportBlocker, name), "utf8")));
+      const files = await Promise.all(paths.map(name => readFile(path.join(reportDrafts, name), "utf8")));
       if (!externalReportPath || await readFile(externalReportPath, "utf8") !== externalReport) throw new Error("Recovery overwrote the isolated external edit");
       if (files.some(text => !text.includes("llm_wiki_kind: report") || /99 rollbacks|unsupported_content_omitted|롤백 99건/.test(text.split("\n").slice(1).filter(line => !line.startsWith("report_id:")).join("\n"))) ||
           !files.some(text => text.includes("Verified 12 migrations.")) || !files.some(text => text.includes("마이그레이션 12건을 검증했습니다.")) || !files.some(text => text.includes("Reviewed verified results"))) {
