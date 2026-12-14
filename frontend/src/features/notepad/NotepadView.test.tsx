@@ -132,7 +132,7 @@ describe('Notepad',()=>{
     const latest={...first,text:'External',hash:'next'};
     let openCount=0;
     const request=vi.fn(async ({path}:{path:string})=>{
-      if(path==='/notepad/save')return response({detail:'note_changed'},409);
+      if(path==='/notepad/save')return response({detail:'note_changed',currentHash:'a'.repeat(64)},409);
       if(path.startsWith('/notepad/note?'))return response(++openCount===1?first:latest);
       return response({notes:[first]});
     });
@@ -142,10 +142,41 @@ describe('Notepad',()=>{
     const draft=await screen.findByRole('textbox',{name:'Edit note'});
     fireEvent.change(draft,{target:{value:'My edit'}});
     fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
-    expect(await screen.findByRole('alert')).toHaveTextContent('changed outside LLM Wiki');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The saved note changed');
     expect(draft).toHaveValue('My edit');
     fireEvent.click(screen.getByRole('button',{name:'Reload saved version'}));
     await waitFor(()=>expect(screen.getByRole('textbox',{name:'Edit note'})).toHaveValue('External'));
+  });
+
+  it('overwrites only after confirmation and requires another click if the original changes again',async()=>{
+    const first={id:'memo-1',title:'My note',text:'Original',hash:'0'.repeat(64)};
+    const expected:string[]=[];
+    const request=vi.fn(async ({path,body}:{path:string;body?:string})=>{
+      if(path==='/notepad/save'){
+        const pending=JSON.parse(body!);
+        expected.push(pending.edit.expectedHash);
+        if(expected.length<3)return response({detail:'note_changed',currentHash:String(expected.length).repeat(64)},409);
+        return response({title:first.title,text:pending.text,hash:'3'.repeat(64)});
+      }
+      if(path.startsWith('/notepad/note?'))return response(first);
+      return response({notes:[first]});
+    });
+    window.llmWikiApplication={request};
+    render(<NotepadView active/>);
+    fireEvent.click(await screen.findByRole('button',{name:'My note'}));
+    const draft=await screen.findByRole('textbox',{name:'Edit note'});
+    fireEvent.change(draft,{target:{value:'Keep these edits'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
+    const firstConfirm=await screen.findByRole('button',{name:'Overwrite with my edits'});
+    expect(expected).toEqual(['0'.repeat(64)]);
+    fireEvent.click(firstConfirm);
+    const secondConfirm=await screen.findByRole('button',{name:'Overwrite with my edits'});
+    expect(expected).toEqual(['0'.repeat(64),'1'.repeat(64)]);
+    expect(draft).toHaveValue('Keep these edits');
+    fireEvent.click(secondConfirm);
+    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Saved to Knowledge'));
+    expect(expected).toEqual(['0'.repeat(64),'1'.repeat(64),'2'.repeat(64)]);
+    expect(screen.queryByRole('button',{name:'Overwrite with my edits'})).not.toBeInTheDocument();
   });
 
 });

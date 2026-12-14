@@ -436,6 +436,13 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn edit_conflict(current: Option<&str>) -> NativeResponse {
+    NativeResponse {
+        status: 409,
+        body: json!({"detail":"note_changed","currentHash":current.filter(|raw| memo_parts(raw).is_some()).map(|raw| digest(raw.as_bytes()))}),
+    }
+}
+
 fn save_edit(
     app: &NativeApplication,
     edit: &EditInput,
@@ -450,10 +457,10 @@ fn save_edit(
         return failure(409, "note_save_failed");
     };
     let Ok((path, original)) = memo_file(&app.vault, edit.id) else {
-        return failure(409, "note_changed");
+        return edit_conflict(None);
     };
     let Some((header, _, mut metadata)) = memo_parts(&original) else {
-        return failure(409, "note_changed");
+        return edit_conflict(None);
     };
     let markdown = if metadata.get("title").and_then(serde_yaml::Value::as_str) == Some(title) {
         format!("{header}{body}")
@@ -469,7 +476,7 @@ fn save_edit(
     }
     if original != markdown {
         if digest(original.as_bytes()) != edit.expected_hash {
-            return failure(409, "note_changed");
+            return edit_conflict(Some(&original));
         }
         if !assets.is_empty() {
             let Ok(root) = note_directory(&app.vault, true) else {
@@ -482,10 +489,10 @@ fn save_edit(
             }
         }
         // Recheck after attachment I/O so a changed or moved original is not overwritten.
-        if !memo_file(&app.vault, edit.id)
-            .is_ok_and(|(current, raw)| current == path && raw == original)
-        {
-            return failure(409, "note_changed");
+        match memo_file(&app.vault, edit.id) {
+            Ok((current, raw)) if current == path && raw == original => (),
+            Ok((_, raw)) => return edit_conflict(Some(&raw)),
+            Err(()) => return edit_conflict(None),
         }
         if vault::atomic_write(&app.vault, &note_path(edit.id), &markdown).is_err() {
             return failure(409, "note_save_failed");
@@ -844,6 +851,36 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(save(&app, edit).await.body["detail"], "note_changed");
         assert!(!path.exists());
+    }
+
+    #[tokio::test]
+    async fn memo_confirmed_overwrite_applies_only_to_the_version_that_triggered_the_prompt() {
+        let (_root, app) = application();
+        let id = uuid::Uuid::new_v4();
+        assert_eq!(
+            save(&app, json!({"operationId":id,"text":"Original"}))
+                .await
+                .status,
+            200
+        );
+        let path = app.vault.join(note_path(id));
+        let original = open(&app, &json!({"id":id})).body;
+        let mut edit = json!({"operationId":uuid::Uuid::new_v4(),"text":"My edits",
+            "edit":{"id":id,"title":"Original","expectedHash":original["hash"]}});
+        let v1 = "---\ntitle: Original\n---\n\nExternal edit one";
+        let v2 = "---\ntitle: Original\n---\n\nExternal edit two";
+        std::fs::write(&path, v1).unwrap();
+        let conflict = save(&app, edit.clone()).await;
+        assert_eq!(conflict.body["currentHash"], digest(v1.as_bytes()));
+        edit["edit"]["expectedHash"] = conflict.body["currentHash"].clone();
+        std::fs::write(&path, v2).unwrap();
+        let conflict_again = save(&app, edit.clone()).await;
+        assert_eq!(conflict_again.status, 409);
+        assert_eq!(conflict_again.body["currentHash"], digest(v2.as_bytes()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), v2);
+        edit["edit"]["expectedHash"] = conflict_again.body["currentHash"].clone();
+        assert_eq!(save(&app, edit).await.status, 200);
+        assert_eq!(open(&app, &json!({"id":id})).body["text"], "My edits");
     }
 
     #[cfg(unix)]

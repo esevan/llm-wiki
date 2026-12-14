@@ -107,6 +107,19 @@ export async function runShellNavigationScenario(harness: GlobalScenarioHarness,
       harness.click(memoSaved,'attempt to save over the changed memo');
       await harness.waitFor(()=>!!document.querySelector('[data-control="notepad-reload"]'),'stale edit protection');
       if(!editBody.value.endsWith('Unsaved edit'))throw new Error('Conflict lost the unsaved draft');
+      const overwrite=required<HTMLButtonElement>('[data-control="notepad-overwrite"]','confirm memo overwrite');
+      harness.coverage.observe(document,'global-shell','memo confirm overwrite');
+      if(!(await readMemo()).text.endsWith('Concurrent update'))throw new Error('Original changed before confirmation');
+      harness.coverage.interact('notepad-overwrite',()=>harness.click(overwrite,'overwrite with the retained memo edits'));
+      let overwritten=await readMemo();
+      await harness.waitForAsync(async()=>{overwritten=await readMemo();return overwritten.text.endsWith('Unsaved edit');},'confirmed overwrite persisted');
+      harness.coverage.assertEffect('notepad-overwrite',()=>overwritten.id===memoId&&overwritten.text.endsWith('Unsaved edit'));
+      await harness.waitFor(()=>!document.querySelector('[data-control="notepad-overwrite"]')&&editBody.value===overwritten.text,'overwrite finished in editor');
+      await harness.request('/notepad/save','POST',{operationId:crypto.randomUUID(),text:overwritten.text+'\n\nConcurrent update',
+        edit:{id:memoId,expectedHash:overwritten.hash,title:overwritten.title}});
+      harness.enter(editBody,overwritten.text+'\n\nSecond unsaved edit');
+      harness.click(memoSaved,'show conflict again for reload');
+      await harness.waitFor(()=>!!document.querySelector('[data-control="notepad-reload"]'),'second conflict offers reload');
       const reload=required<HTMLButtonElement>('[data-control="notepad-reload"]','reload latest saved memo');
       harness.coverage.observe(document,'global-shell','memo conflict');
       harness.coverage.interact('notepad-reload',()=>harness.click(reload,'reload the newer memo'));

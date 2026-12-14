@@ -20,6 +20,7 @@ const manifest: readonly ControlSpec[] = [
   { ...existing('notepad-edit-body', 'F1', '[data-control="notepad-edit-body"]', 'frontend/src/features/notepad/NotepadView.tsx', "'notepad-edit-body'", 'Changes the selected memo body'), kind: 'textarea' },
   { ...task('notepad-edit-title', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Changes the selected memo title'), kind: 'input' },
   task('notepad-edit-save', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Updates the selected memo in place', 'Requires modified text or title'),
+  task('notepad-overwrite', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Explicitly overwrites the exact conflicting memo version with the retained draft'),
   task('notepad-reload', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Reloads the current Vault version after a conflict'),
   ...['week','month','custom','report','decision'].map(mode => existing(`report-toggle-${mode}`, 'F75', `[data-control="report-toggle-${mode}"]`, reportSource, 'report-toggle-', 'Sets the selected period or task intent')),
   { ...task('report-sources', 'F75', reportSource, 'Report sources updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'details' },

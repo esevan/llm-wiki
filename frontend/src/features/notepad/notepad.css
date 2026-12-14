@@ -33,10 +33,12 @@
 .quick-notepad-images { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0; }
 .quick-notepad-images figure { margin: 0; max-width: 8rem; }
 .quick-notepad-images img { display: block; width: 8rem; height: 5rem; object-fit: contain; border-radius: var(--radius-control); }
-.quick-notepad-action, .quick-notepad-editor [data-control="notepad-reload"] { align-self: flex-start; margin-block-start: var(--space-2); }
+.quick-notepad-action { align-self: flex-start; margin-block-start: var(--space-2); }
 @container (max-width: 38rem) {
   .quick-notepad-layout { grid-template-columns: 1fr; gap: var(--space-3); }
   .quick-notepad-library { border-inline-end: 0; border-bottom: var(--border-default); padding-inline-end: 0; padding-block-end: var(--space-2); }
   .quick-notepad-library ul { max-height: 8rem; }
 }
 main:has(> .quick-notepad.active) { max-width: none; min-width: 0; padding: 0; }
+
+.quick-notepad-conflict-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
