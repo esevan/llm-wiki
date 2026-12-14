@@ -56,6 +56,8 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   const withIds = (name: string, ids: Record<string, string>): NativeOperation => ({ name, input: { ...body, ...ids } });
   let ids: string[] | undefined;
 
+  if (method === 'GET' && path === '/notepad/notes') return { name: 'notepad.list', input: { query: url.searchParams.get('q') ?? '' } };
+  if (method === 'GET' && path === '/notepad/note') return { name: 'notepad.open', input: { id: url.searchParams.get('id') ?? '' } };
   if (method === 'POST' && path === '/notepad/save') return { name: 'notepad.save', input: body };
   if (method === 'POST') {
     const reports: Record<string, string> = {

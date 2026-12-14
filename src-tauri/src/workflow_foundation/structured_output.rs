@@ -268,6 +268,23 @@ pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
                 ("referenceIds", strings()),
             ])),
         )]),
+        PromptId::NotepadOrganization => object(&[
+            ("title", text()),
+            (
+                "blocks",
+                list(object(&[
+                    ("heading", text()),
+                    ("text", text()),
+                    (
+                        "images",
+                        list(object(&[
+                            ("id", json!({"type":"integer"})),
+                            ("alt", text()),
+                        ])),
+                    ),
+                ])),
+            ),
+        ]),
         PromptId::KnowledgeRevisionChat => {
             derive::<crate::native::knowledge_revision_chat::Reply>()
         }

@@ -12,7 +12,15 @@ const existing = (id: string, family: `F${number}`, selector: string, source: st
 const reportSource = 'frontend/src/features/reports/ReportsView.tsx';
 
 const manifest: readonly ControlSpec[] = [
-  { ...task('notepad-input', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Enter saves the typed note to Knowledge and clears the input'), kind: 'textarea' },
+  { ...existing('notepad-input', 'F1', '[data-control="notepad-input"]', 'frontend/src/features/notepad/NotepadView.tsx', "'notepad-input'", 'Enter saves the typed note to Knowledge and clears the input'), kind: 'textarea' },
+  task('notepad-organize', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Organizes and saves the current memo with all pasted screenshots', 'Requires a memo and all screenshots loaded'),
+  { ...task('notepad-search', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Filters saved memos by title or body'), kind: 'input' },
+  task('notepad-open', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Opens the selected memo in a tab'),
+  task('notepad-tab', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Switches between the composer and opened memos'),
+  { ...existing('notepad-edit-body', 'F1', '[data-control="notepad-edit-body"]', 'frontend/src/features/notepad/NotepadView.tsx', "'notepad-edit-body'", 'Changes the selected memo body'), kind: 'textarea' },
+  { ...task('notepad-edit-title', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Changes the selected memo title'), kind: 'input' },
+  task('notepad-edit-save', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Updates the selected memo in place', 'Requires modified text or title'),
+  task('notepad-reload', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Reloads the current Vault version after a conflict'),
   ...['week','month','custom','report','decision'].map(mode => existing(`report-toggle-${mode}`, 'F75', `[data-control="report-toggle-${mode}"]`, reportSource, 'report-toggle-', 'Sets the selected period or task intent')),
   { ...task('report-sources', 'F75', reportSource, 'Report sources updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'details' },
   { ...task('report-restore', 'F75', reportSource, 'Report restore updates the current draft or review', 'Requires suitable input or no report request in progress'), kind: 'button' },

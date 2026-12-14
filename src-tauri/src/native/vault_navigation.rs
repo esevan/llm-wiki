@@ -11,9 +11,9 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
+pub(super) const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
 
-fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+pub(super) fn bounded_read(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
     let file = fs::File::open(path).map_err(|_| "Vault file is unavailable")?;
     if file
         .metadata()
@@ -152,7 +152,13 @@ pub fn image(vault: &Path, document: &str, source: &str) -> Result<Value, String
     let relative = parent.join(source);
     let path = contained_file(vault, &relative.to_string_lossy())?;
     let bytes = bounded_read(&path, IMAGE_LIMIT)?;
-    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    let mime =
+        raster_media_type(&bytes).ok_or("Supported Vault images: PNG, JPEG, GIF and WebP")?;
+    Ok(json!({"dataUrl":format!("data:{mime};base64,{}",STANDARD.encode(bytes))}))
+}
+
+pub(super) fn raster_media_type(bytes: &[u8]) -> Option<&'static str> {
+    Some(if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         "image/png"
     } else if bytes.starts_with(b"\xff\xd8\xff") {
         "image/jpeg"
@@ -161,9 +167,8 @@ pub fn image(vault: &Path, document: &str, source: &str) -> Result<Value, String
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         "image/webp"
     } else {
-        return Err("Supported Vault images: PNG, JPEG, GIF and WebP".into());
-    };
-    Ok(json!({"dataUrl":format!("data:{mime};base64,{}",STANDARD.encode(bytes))}))
+        return None;
+    })
 }
 
 #[cfg(test)]

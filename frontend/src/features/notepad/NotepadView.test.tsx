@@ -4,7 +4,9 @@ import type {ApplicationResponse} from '../../types/application';
 import {NotepadView} from './NotepadView';
 
 const original=window.llmWikiApplication;
-const reply=(ok:boolean,title?:string)=>({ok,status:ok?200:409,json:async()=>({title}),text:async()=>'',body:null}) as ApplicationResponse;
+const response=(data:object,status=200)=>({ok:status<400,status,json:async()=>data,text:async()=>'',body:null}) as ApplicationResponse;
+const reply=(ok:boolean,title?:string)=>response({title},ok?200:409);
+const saveBridge=(save:ReturnType<typeof vi.fn>)=>{window.llmWikiApplication={request:args=>args.path==='/notepad/save'?save(args):Promise.resolve(response({notes:[]}))};};
 afterEach(()=>{
   cleanup();
   window.llmWikiApplication=original;
@@ -15,7 +17,7 @@ describe('Notepad',()=>{
   it('focuses immediately, ignores Korean composition and Shift+Enter, and saves exactly once',async()=>{
     document.documentElement.lang='ko';
     const request=vi.fn().mockResolvedValue(reply(true,'새 메모'));
-    window.llmWikiApplication={request};
+    saveBridge(request);
     render(<NotepadView active/>);
     const input=screen.getByRole('textbox',{name:'메모장'});
     expect(input).toHaveFocus();
@@ -37,7 +39,7 @@ describe('Notepad',()=>{
 
   it('retains a draft after an error and after switching tabs, and repeats the same operation on Enter',async()=>{
     const request=vi.fn().mockResolvedValueOnce(reply(false)).mockResolvedValue(reply(true));
-    window.llmWikiApplication={request};
+    saveBridge(request);
     const {rerender}=render(<NotepadView active/>);
     const input=screen.getByRole('textbox',{name:'Notepad'});
     fireEvent.change(input,{target:{value:'Keep exact text.'}});
@@ -50,4 +52,100 @@ describe('Notepad',()=>{
     expect(request.mock.calls[0][0].body).toBe(request.mock.calls[1][0].body);
     expect(input).toHaveValue('');
   });
+  it('pastes multiple screenshots at their selections and sends stable image identities with the note',async()=>{
+    const request=vi.fn().mockResolvedValue(reply(true,'Title'));
+    saveBridge(request);
+    render(<NotepadView active/>);
+    const input=screen.getByRole<HTMLTextAreaElement>('textbox',{name:'Notepad'});
+    const a=new File(['image-a'],'a.png',{type:'image/png'});
+    const b=new File(['image-b'],'b.png',{type:'image/png'});
+    fireEvent.change(input,{target:{value:'Before middle after'}});
+    input.setSelectionRange(14,14);
+    fireEvent.paste(input,{clipboardData:{items:[],files:[a,b]}});
+    expect(input).toHaveValue('Before middle [[screenshot:1]] [[screenshot:2]]after');
+    expect(input.selectionStart).toBe('Before middle [[screenshot:1]] [[screenshot:2]]'.length);
+    input.setSelectionRange(7,13);
+    fireEvent.paste(input,{clipboardData:{items:[{type:'image/png',getAsFile:()=>a}]}});
+    await screen.findByRole('img',{name:'[[screenshot:3]]'});
+    fireEvent.keyDown(input,{key:'Enter'});
+    expect(JSON.parse(request.mock.calls[0][0].body)).toMatchObject({
+      text:'Before [[screenshot:3]] [[screenshot:1]] [[screenshot:2]]after',
+      attachments:[{id:1,name:'a.png',data:btoa('image-a')},{id:2,name:'b.png',data:btoa('image-b')},{id:3,name:'a.png',data:btoa('image-a')}],
+    });
+    await waitFor(()=>expect(input).toHaveValue(''));
+  });
+
+  it('sends screenshots to AI only on explicit organization and preserves them after failure',async()=>{
+    const request=vi.fn().mockResolvedValueOnce(reply(false)).mockResolvedValue(reply(true));
+    saveBridge(request);
+    render(<NotepadView active/>);
+    const input=screen.getByRole('textbox',{name:'Notepad'});
+    const png=new File(['image'],'image.png',{type:'image/png'});
+    fireEvent.paste(input,{clipboardData:{items:[],files:[png]}});
+    await screen.findByRole('img',{name:'[[screenshot:1]]'});
+    expect(request).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button',{name:'Organize with AI & save'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your text and screenshots are still here');
+    expect(JSON.parse(request.mock.calls[0][0].body)).toMatchObject({organize:true,locale:'en',attachments:[{id:1}]});
+    expect(input).toHaveValue('[[screenshot:1]]');
+    expect(screen.getByRole('img',{name:'[[screenshot:1]]'})).toBeInTheDocument();
+    fireEvent.keyDown(input,{key:'Enter'});
+    expect(JSON.parse(request.mock.calls[1][0].body)).not.toHaveProperty('organize');
+    await waitFor(()=>expect(input).toHaveValue(''));
+  });
+
+  it('searches only through the memo route and keeps independent edits across top tabs',async()=>{
+    const snapshot={id:'memo-1',title:'My note',text:'Original body ![screenshot](assets/picture.png)',hash:'hash-one'};
+    const another={id:'memo-2',title:'Other memo',text:'Other body',hash:'hash-two'};
+    const request=vi.fn(async ({path,body}:{path:string;body?:string})=>{
+      if(path==='/notepad/save')return response({title:'Changed',text:JSON.parse(body!).text,hash:'hash-next'});
+      if(path.startsWith('/notepad/note?'))return response(path.endsWith('memo-1')?snapshot:another);
+      const filter=new URL(path,'https://app.test').searchParams.get('q');
+      return response({notes:filter?[snapshot]:[snapshot,another]});
+    });
+    window.llmWikiApplication={request};
+    render(<NotepadView active/>);
+    const composer=screen.getByRole('textbox',{name:'Notepad'});
+    fireEvent.change(composer,{target:{value:'Unsent idea'}});
+    expect(await screen.findByRole('button',{name:'Other memo'})).toBeVisible();
+    const search=screen.getByRole('searchbox',{name:'Search notes'});
+    fireEvent.change(search,{target:{value:'original body'}});
+    await waitFor(()=>expect(screen.queryByRole('button',{name:'Other memo'})).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button',{name:'My note'}));
+    const edit=await screen.findByRole('textbox',{name:'Edit note'});
+    expect(edit).toHaveValue(snapshot.text);
+    fireEvent.change(edit,{target:{value:snapshot.text+'\nA revision'}});
+    fireEvent.change(screen.getByRole('textbox',{name:'Note title'}),{target:{value:'Changed'}});
+    fireEvent.click(screen.getByRole('tab',{name:'New note'}));
+    expect(composer).toHaveValue('Unsent idea');
+    fireEvent.click(screen.getByRole('tab',{name:'My note'}));
+    expect(edit).toHaveValue(snapshot.text+'\nA revision');
+    fireEvent.keyDown(edit,{key:'s',metaKey:true});
+    const changed=await screen.findByRole('tab',{name:'Changed'});
+    expect(changed).toHaveAttribute('aria-selected','true');
+    const args=request.mock.calls.find(([args])=>args.path==='/notepad/save')![0];
+    expect(JSON.parse(args.body!)).toMatchObject({text:snapshot.text+'\nA revision',edit:{id:'memo-1',expectedHash:'hash-one',title:'Changed'}});
+  });
+
+  it('keeps edits when an external change wins and reloads only when asked',async()=>{
+    const first={id:'memo-1',title:'My note',text:'Original',hash:'first'};
+    const latest={...first,text:'External',hash:'next'};
+    let openCount=0;
+    const request=vi.fn(async ({path}:{path:string})=>{
+      if(path==='/notepad/save')return response({detail:'note_changed'},409);
+      if(path.startsWith('/notepad/note?'))return response(++openCount===1?first:latest);
+      return response({notes:[first]});
+    });
+    window.llmWikiApplication={request};
+    render(<NotepadView active/>);
+    fireEvent.click(await screen.findByRole('button',{name:'My note'}));
+    const draft=await screen.findByRole('textbox',{name:'Edit note'});
+    fireEvent.change(draft,{target:{value:'My edit'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed outside LLM Wiki');
+    expect(draft).toHaveValue('My edit');
+    fireEvent.click(screen.getByRole('button',{name:'Reload saved version'}));
+    await waitFor(()=>expect(screen.getByRole('textbox',{name:'Edit note'})).toHaveValue('External'));
+  });
+
 });

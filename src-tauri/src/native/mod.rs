@@ -416,11 +416,14 @@ impl NativeApplication {
         {
             return response;
         }
+        match operation.name.as_str() {
+            "notepad.save" => return notepad::save(self, operation.input).await,
+            "notepad.list" => return notepad::list(self, &operation.input),
+            "notepad.open" => return notepad::open(self, &operation.input),
+            _ => (),
+        }
         let name = operation.name.clone();
         let input = operation.input.clone();
-        if name == "notepad.save" {
-            return notepad::save(self, input);
-        }
         if name == "report.cleanupPreview" {
             return reports::preview_cleanup(self, input).await;
         }

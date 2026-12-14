@@ -34,6 +34,7 @@ pub enum PromptId {
     KnowledgeDraft,
     KnowledgeArchiveProposal,
     KnowledgeRevisionChat,
+    NotepadOrganization,
     CaptureDistillation,
     WorkLogDistillation,
     RunReportDistillation,
@@ -68,6 +69,7 @@ impl PromptId {
             Self::KnowledgeDraft => "knowledge_draft",
             Self::KnowledgeArchiveProposal => "knowledge_archive_proposal",
             Self::KnowledgeRevisionChat => "knowledge_revision_chat",
+            Self::NotepadOrganization => "notepad_organization",
             Self::CaptureDistillation => "capture_distillation",
             Self::WorkLogDistillation => "work_log_distillation",
             Self::RunReportDistillation => "run_report_distillation",
@@ -124,7 +126,7 @@ impl FromStr for PromptId {
     }
 }
 
-const ALL_PROMPT_IDS: [PromptId; 29] = [
+const ALL_PROMPT_IDS: [PromptId; 30] = [
     PromptId::ProblemEnrichment,
     PromptId::WorkflowDraftCapture,
     PromptId::WorkflowDraftProblem,
@@ -146,6 +148,7 @@ const ALL_PROMPT_IDS: [PromptId; 29] = [
     PromptId::KnowledgeDraft,
     PromptId::KnowledgeArchiveProposal,
     PromptId::KnowledgeRevisionChat,
+    PromptId::NotepadOrganization,
     PromptId::CaptureDistillation,
     PromptId::WorkLogDistillation,
     PromptId::RunReportDistillation,
@@ -489,6 +492,7 @@ pub fn validate_prompt_output(id: PromptId, output: &Value) -> Result<(), Contra
         });
     }
     let valid = match id {
+        PromptId::NotepadOrganization => output["title"].is_string() && output["blocks"].is_array(),
         PromptId::KnowledgeRevisionChat => {
             serde_json::from_value::<crate::native::knowledge_revision_chat::Reply>(output.clone())
                 .is_ok()

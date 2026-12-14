@@ -22,6 +22,11 @@ function deterministicResult(prompt, promptId) {
   let context = {};
   try { context = JSON.parse(prompt.slice(prompt.indexOf(separator) + separator.length).split("\nFor expectedTargetRevisions,")[0].split("\nImage from ")[0]); } catch { /* Legacy fixtures have their own parser below. */ }
   const instructions = prompt.split(separator)[0];
+  if (promptId === "notepad_organization") {
+    return {title:"Organized desktop memo",blocks:(context.attachments ?? []).map((image, index) => (
+      {heading:index===0?"Setup":"Result",text:index===0?"Setup shown below":"Result shown below",images:[{id:image.id,alt:image.name}]}
+    ))};
+  }
   const noSearch = { needed: false, reason: "This fixture uses only the supplied canonical records.", queries: [], aspects: [], filters: {}, requery: null };
   if (instructions.includes("Return JSON only {message:string,usedFindingIds:string[]}")) return { message: "I will use the recorded context to prepare the preview.", usedFindingIds: [] };
   if (instructions.includes("exactly retrieval and preliminaryAssumptions")) return { retrieval: noSearch, preliminaryAssumptions: [] };

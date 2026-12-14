@@ -1527,7 +1527,7 @@ export function installDesktopScenario() {
           const captureId = await prepareReportWriting(scenarioHarness, e2eProviderUrl);
           await report({ status: "relaunch", steps, error: null, capture: captureId, coverage: coverage.report() });
         },
-        "global-shell": () => runShellNavigationScenario(scenarioHarness),
+        "global-shell": () => runShellNavigationScenario(scenarioHarness, e2eProviderUrl),
         "global-search": async () => {
           await activateView("search");
           await invoke("desktop_e2e_arm_one_shot_failure", { operation: "knowledge.read" });

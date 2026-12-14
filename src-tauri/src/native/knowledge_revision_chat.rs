@@ -515,7 +515,7 @@ pub(crate) fn decide(db: &Path, input: &Value, apply: bool) -> Result<Value, Str
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::settings;
     use super::*;
     fn fixture(blocked: bool) -> (tempfile::TempDir, std::path::PathBuf, Value, Value) {
@@ -554,7 +554,10 @@ mod tests {
         let input = json!({"taskId":"task","baseRevision":1,"expectedContentHash":saved["contentHash"],"operationId":"chat-1","message":"Replace the rejected citation and keep the article","locale":"en"});
         (root, db, snapshot, json!({"input":input,"good":good}))
     }
-    async fn provider(settings_path: &Path, response: Value) -> tokio::task::JoinHandle<String> {
+    pub(in crate::native) async fn provider(
+        settings_path: &Path,
+        response: Value,
+    ) -> tokio::task::JoinHandle<String> {
         controlled_provider(settings_path, response, None).await
     }
     async fn controlled_provider(

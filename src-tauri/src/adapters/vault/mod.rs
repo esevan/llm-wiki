@@ -381,23 +381,7 @@ impl VaultRepository for MarkdownVaultAdapter {
         }
         std::fs::create_dir_all(parent)
             .map_err(|_| app_error("storage_unavailable", "Knowledge directory is unavailable"))?;
-        let temporary = parent.join(format!(".publish-{}.tmp", uuid::Uuid::new_v4()));
-        let result = (|| -> std::io::Result<()> {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&temporary)?;
-            file.write_all(markdown.as_bytes())?;
-            file.sync_all()?;
-            // Atomic no-clobber publication: an external file appearing during
-            // the write wins. The approved durable job can retry after a crash.
-            std::fs::hard_link(&temporary, &target)?;
-            #[cfg(unix)]
-            std::fs::File::open(parent)?.sync_all()?;
-            Ok(())
-        })();
-        let _ = std::fs::remove_file(&temporary);
+        let result = create_file_atomically(&target, markdown.as_bytes());
         result.map_err(|error| {
             app_error(
                 if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -410,4 +394,32 @@ impl VaultRepository for MarkdownVaultAdapter {
         })?;
         Ok(format!("{:x}", Sha256::digest(markdown.as_bytes())))
     }
+}
+
+/// Install complete bytes without replacing an existing Vault file.
+pub(crate) fn create_file_atomically(
+    target: &std::path::Path,
+    bytes: &[u8],
+) -> std::io::Result<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let temporary = parent.join(format!(".publish-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        // Atomic no-clobber publication: an external file appearing during
+        // the write wins. The approved durable job can retry after a crash.
+        std::fs::hard_link(&temporary, target)?;
+        #[cfg(unix)]
+        std::fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&temporary);
+    result
 }

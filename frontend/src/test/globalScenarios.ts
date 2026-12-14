@@ -18,7 +18,7 @@ function required<T extends HTMLElement>(selector: string, label: string) {
 }
 
 /** F01/F02: changes a real rendered view and locale, with DOM state as evidence. */
-export async function runShellNavigationScenario(harness: GlobalScenarioHarness) {
+export async function runShellNavigationScenario(harness: GlobalScenarioHarness, providerUrl: string) {
   harness.coverage.observe(document, 'global-shell');
   for (const view of ['search', 'compass', 'notepad', 'ai-setup', 'workbench']) {
     const button = required<HTMLButtonElement>(`[data-control="sidebar-view-${view}"]`, `${view} navigation`);
@@ -28,6 +28,16 @@ export async function runShellNavigationScenario(harness: GlobalScenarioHarness)
     if (view === 'notepad') {
       const field = required<HTMLTextAreaElement>('[data-control="notepad-input"]', 'notepad input');
       harness.coverage.observe(required<HTMLElement>('#notepad', 'notepad view'), 'global-shell-notepad');
+      const page=required<HTMLElement>('#notepad','responsive memo workspace');
+      const rail=required<HTMLElement>('.quick-notepad-library','memo search panel');
+      const workspace=required<HTMLElement>('.quick-notepad-workspace','memo tabs and editor');
+      const columnLayout=()=>rail.getBoundingClientRect().right<workspace.getBoundingClientRect().left;
+      const stackedLayout=()=>rail.getBoundingClientRect().bottom<workspace.getBoundingClientRect().top;
+      page.style.inlineSize='58rem';
+      await harness.waitFor(columnLayout,'wide window shows search beside the editor');
+      page.style.inlineSize='33rem';
+      await harness.waitFor(stackedLayout,'narrow window stacks search above the editor');
+      page.style.removeProperty('inline-size');
       const title = 'Desktop test notepad';
       harness.coverage.interact('notepad-input', () => {
         harness.enter(field, title);
@@ -36,6 +46,75 @@ export async function runShellNavigationScenario(harness: GlobalScenarioHarness)
       const saved = () => field.value === '' && (document.querySelector('#notepad [role="status"]')?.textContent?.includes(title) ?? false);
       await harness.waitFor(saved, 'Notepad saved through Enter');
       harness.coverage.assertEffect('notepad-input', saved);
+      await harness.request('/provider/config', 'PUT', {base_url:providerUrl, model:'deterministic', api_key:'desktop-e2e-key'});
+      const note = 'Setup\nResult';
+      harness.enter(field, note);
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8ioAAAAASUVORK5CYII=';
+      const data = new DataTransfer();
+      for (const name of ['setup.png','result.png']) {
+        data.items.add(new File([Uint8Array.from(atob(png), c => c.charCodeAt(0))], name, {type:'image/png'}));
+      }
+      field.setSelectionRange(6,6);
+      field.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+      await harness.waitFor(()=>document.querySelectorAll('#notepad .quick-notepad-images img').length===2,'both screenshots previewed');
+      if (field.value !== 'Setup\n[[screenshot:1]] [[screenshot:2]]Result') throw new Error('Screenshot markers did not appear at the caret');
+      const organize=required<HTMLButtonElement>('[data-control="notepad-organize"]','organize memo');
+      harness.coverage.observe(required<HTMLElement>('#notepad','notepad view'),'global-shell-notepad-organize');
+      harness.coverage.interact('notepad-organize',()=>harness.click(organize,'Organize with AI & save'));
+      const organized=()=>field.value==='' && (document.querySelector('#notepad [role="status"]')?.textContent?.includes('Organized desktop memo') ?? false);
+      await harness.waitFor(organized,'organized screenshot memo saved');
+      const vault=await harness.request<{notes:{title:string;path:string}[]}>('/vault/browse');
+      harness.coverage.assertEffect('notepad-organize',()=>organized() && vault.notes.some(note=>note.title==='Organized desktop memo' && note.path.startsWith('Knowledge/Notes/')));
+      const search=required<HTMLInputElement>('[data-control="notepad-search"]','memo search');
+      harness.coverage.interact('notepad-search',()=>harness.enter(search,'Setup shown below'));
+      await harness.waitFor(()=>document.querySelectorAll('#notepad [data-control="notepad-open"]').length===1
+        && document.querySelector('#notepad [data-control="notepad-open"]')?.textContent==='Organized desktop memo','body-only memo search');
+      harness.coverage.assertEffect('notepad-search',()=>search.value==='Setup shown below');
+      const open=required<HTMLButtonElement>('[data-control="notepad-open"]','memo result');
+      const memoId=open.dataset.entityId!;
+      harness.coverage.observe(document,'global-shell','memo search results');
+      harness.coverage.interact('notepad-open',()=>harness.click(open,'open the matching memo'));
+      await harness.waitFor(()=>!!document.querySelector('#notepad [data-control="notepad-edit-body"]'),'memo editor opened');
+      const editBody=required<HTMLTextAreaElement>('[data-control="notepad-edit-body"]','memo text');
+      const editTitle=required<HTMLInputElement>('[data-control="notepad-edit-title"]','memo title');
+      const memoSaved=required<HTMLButtonElement>('[data-control="notepad-edit-save"]','save memo changes');
+      const original=editBody.value;
+      harness.coverage.assertEffect('notepad-open',()=>original.includes('![setup\\.png](assets/') && editTitle.value==='Organized desktop memo');
+      harness.coverage.observe(document,'global-shell','memo editor');
+      harness.coverage.interact('notepad-edit-title',()=>harness.enter(editTitle,'Edited desktop memo'));
+      harness.coverage.interact('notepad-edit-body',()=>harness.enter(editBody,original+'\n\nStored through tabs'));
+      harness.coverage.interact('notepad-edit-save',()=>harness.click(memoSaved,'save the edited memo'));
+      type Snapshot={id:string;title:string;text:string;hash:string};
+      const readMemo=()=>harness.request<Snapshot>(`/notepad/note?id=${encodeURIComponent(memoId)}`);
+      let edited=await readMemo();
+      await harness.waitForAsync(async()=>{edited=await readMemo();return edited.title==='Edited desktop memo'&&edited.text.endsWith('Stored through tabs');},'persisted title and memo body');
+      harness.coverage.assertEffect('notepad-edit-title',()=>edited.title==='Edited desktop memo');
+      harness.coverage.assertEffect('notepad-edit-body',()=>edited.text.endsWith('Stored through tabs'));
+      harness.coverage.assertEffect('notepad-edit-save',()=>edited.id===memoId&&edited.text.includes(original));
+      await harness.waitFor(()=>document.querySelector(`#notepad-tab-${memoId}`)?.textContent==='Edited desktop memo','tab title follows save');
+      const newTab=required<HTMLButtonElement>('#notepad-tab-new','new memo tab');
+      harness.coverage.interact('notepad-tab',()=>harness.click(newTab,'return to new memo'));
+      await harness.waitFor(()=>newTab.getAttribute('aria-selected')==='true','new memo tab selected');
+      harness.coverage.assertEffect('notepad-tab',()=>newTab.getAttribute('aria-selected')==='true');
+      const editedTab=required<HTMLElement>(`#notepad-tab-${memoId}`,'edited memo tab');
+      harness.click(editedTab,'reopen edited memo tab');
+      await harness.waitFor(()=>editedTab.getAttribute('aria-selected')==='true','edited memo tab selected');
+
+      // Arrange a competing writer; all edits under test still go through the rendered controls.
+      await harness.request('/notepad/save','POST',{operationId:crypto.randomUUID(),text:edited.text+'\n\nConcurrent update',
+        edit:{id:memoId,expectedHash:edited.hash,title:edited.title}});
+      harness.enter(editBody,edited.text+'\n\nUnsaved edit');
+      harness.click(memoSaved,'attempt to save over the changed memo');
+      await harness.waitFor(()=>!!document.querySelector('[data-control="notepad-reload"]'),'stale edit protection');
+      if(!editBody.value.endsWith('Unsaved edit'))throw new Error('Conflict lost the unsaved draft');
+      const reload=required<HTMLButtonElement>('[data-control="notepad-reload"]','reload latest saved memo');
+      harness.coverage.observe(document,'global-shell','memo conflict');
+      harness.coverage.interact('notepad-reload',()=>harness.click(reload,'reload the newer memo'));
+      const latest=()=>required<HTMLTextAreaElement>('[data-control="notepad-edit-body"]','latest memo text').value.endsWith('Concurrent update');
+      await harness.waitFor(latest,'fresh memo shown');
+      harness.coverage.assertEffect('notepad-reload',latest);
+
+
     }
   }
   const locale = required<HTMLSelectElement>('[data-control="locale-select"]', 'locale selector');
