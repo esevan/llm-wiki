@@ -32,9 +32,21 @@ describe('Notepad',()=>{
     fireEvent.keyDown(input,{key:'Enter',repeat:true});
     expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/notepad/save',method:'POST'}));
-    expect(JSON.parse(request.mock.calls[0][0].body)).toEqual({operationId:expect.any(String),text:'새 메모\n내용  '});
+    expect(JSON.parse(request.mock.calls[0][0].body)).toEqual({operationId:expect.any(String),text:'새 메모\n내용  ',organize:true,locale:'ko'});
     await waitFor(()=>expect(input).toHaveValue(''));
     expect(screen.getByRole('status')).toHaveTextContent('Knowledge에 저장했어요. · 새 메모');
+  });
+
+  it('uses the shared title field and save action for a new note',async()=>{
+    const request=vi.fn().mockResolvedValue(reply(true,'My title'));
+    saveBridge(request);
+    render(<NotepadView active/>);
+    const title=screen.getByRole('textbox',{name:'Note title'});
+    fireEvent.change(title,{target:{value:'My title'}});
+    fireEvent.change(screen.getByRole('textbox',{name:'Notepad'}),{target:{value:'My body'}});
+    fireEvent.click(screen.getByRole('button',{name:'Save'}));
+    expect(JSON.parse(request.mock.calls[0][0].body)).toMatchObject({title:'My title',text:'My body',organize:true});
+    await waitFor(()=>expect(title).toHaveValue(''));
   });
 
   it('retains a draft after an error and after switching tabs, and repeats the same operation on Enter',async()=>{
@@ -44,7 +56,7 @@ describe('Notepad',()=>{
     const input=screen.getByRole('textbox',{name:'Notepad'});
     fireEvent.change(input,{target:{value:'Keep exact text.'}});
     fireEvent.keyDown(input,{key:'Enter'});
-    expect(await screen.findByRole('alert')).toHaveTextContent('Your note is still here.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Your text and screenshots are still here.');
     rerender(<NotepadView active={false}/>);
     rerender(<NotepadView active/>);
     expect(input).toHaveValue('Keep exact text.');
@@ -75,7 +87,7 @@ describe('Notepad',()=>{
     await waitFor(()=>expect(input).toHaveValue(''));
   });
 
-  it('sends screenshots to AI only on explicit organization and preserves them after failure',async()=>{
+  it('uses AI on Enter and offers a raw save without resending to AI after failure',async()=>{
     const request=vi.fn().mockResolvedValueOnce(reply(false)).mockResolvedValue(reply(true));
     saveBridge(request);
     render(<NotepadView active/>);
@@ -84,12 +96,12 @@ describe('Notepad',()=>{
     fireEvent.paste(input,{clipboardData:{items:[],files:[png]}});
     await screen.findByRole('img',{name:'[[screenshot:1]]'});
     expect(request).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button',{name:'Organize with AI & save'}));
+    fireEvent.keyDown(input,{key:'Enter'});
     expect(await screen.findByRole('alert')).toHaveTextContent('Your text and screenshots are still here');
     expect(JSON.parse(request.mock.calls[0][0].body)).toMatchObject({organize:true,locale:'en',attachments:[{id:1}]});
     expect(input).toHaveValue('[[screenshot:1]]');
     expect(screen.getByRole('img',{name:'[[screenshot:1]]'})).toBeInTheDocument();
-    fireEvent.keyDown(input,{key:'Enter'});
+    fireEvent.click(screen.getByRole('button',{name:'Save without AI'}));
     expect(JSON.parse(request.mock.calls[1][0].body)).not.toHaveProperty('organize');
     await waitFor(()=>expect(input).toHaveValue(''));
   });
@@ -120,7 +132,7 @@ describe('Notepad',()=>{
     expect(composer).toHaveValue('Unsent idea');
     fireEvent.click(screen.getByRole('tab',{name:'My note'}));
     expect(edit).toHaveValue(snapshot.text+'\nA revision');
-    fireEvent.keyDown(edit,{key:'s',metaKey:true});
+    fireEvent.keyDown(edit,{key:'Enter'});
     const changed=await screen.findByRole('tab',{name:'Changed'});
     expect(changed).toHaveAttribute('aria-selected','true');
     const args=request.mock.calls.find(([args])=>args.path==='/notepad/save')![0];
@@ -141,7 +153,7 @@ describe('Notepad',()=>{
     fireEvent.click(await screen.findByRole('button',{name:'My note'}));
     const draft=await screen.findByRole('textbox',{name:'Edit note'});
     fireEvent.change(draft,{target:{value:'My edit'}});
-    fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
+    fireEvent.click(screen.getByRole('button',{name:'Save'}));
     expect(await screen.findByRole('alert')).toHaveTextContent('The saved note changed');
     expect(draft).toHaveValue('My edit');
     fireEvent.click(screen.getByRole('button',{name:'Reload saved version'}));
@@ -166,7 +178,7 @@ describe('Notepad',()=>{
     fireEvent.click(await screen.findByRole('button',{name:'My note'}));
     const draft=await screen.findByRole('textbox',{name:'Edit note'});
     fireEvent.change(draft,{target:{value:'Keep these edits'}});
-    fireEvent.click(screen.getByRole('button',{name:'Save changes'}));
+    fireEvent.click(screen.getByRole('button',{name:'Save'}));
     const firstConfirm=await screen.findByRole('button',{name:'Overwrite with my edits'});
     expect(expected).toEqual(['0'.repeat(64)]);
     fireEvent.click(firstConfirm);

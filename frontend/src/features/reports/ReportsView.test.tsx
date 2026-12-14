@@ -54,6 +54,7 @@ describe('ReportsView',()=>{
     vi.mocked(reportClient.generate).mockResolvedValueOnce(queued);
     vi.mocked(reportClient.status).mockResolvedValue(queued);
     list.mockResolvedValueOnce({reports:[queued]})
+      .mockResolvedValueOnce({reports:[{...saved,stage:'queued',jobStatus:'running',generationPhase:'compression'}]})
       .mockResolvedValueOnce({reports:[{...saved,stage:'queued',jobStatus:'running',generationPhase:'tasks'}]})
       .mockResolvedValueOnce({reports:[{...saved,stage:'queued',jobStatus:'running',generationPhase:'extras'}]})
       .mockResolvedValueOnce({reports:[{...saved,stage:'queued',jobStatus:'running',generationPhase:'polish'}]})
@@ -64,6 +65,7 @@ describe('ReportsView',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Generate and save to Wiki'}));
     expect(reportClient.generate).toHaveBeenCalledTimes(1);
     await history.findByRole('button',{name:/Weekly report.*Queued for generation/});
+    await history.findByRole('button',{name:/Weekly report.*Compressing long source records/});
     await history.findByRole('button',{name:/Weekly report.*Writing and verifying tasks/});
     await history.findByRole('button',{name:/Weekly report.*Writing additional sections/});
     await history.findByRole('button',{name:/Weekly report.*Connecting the verified sections/});

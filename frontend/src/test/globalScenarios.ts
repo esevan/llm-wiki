@@ -39,13 +39,13 @@ export async function runShellNavigationScenario(harness: GlobalScenarioHarness,
       await harness.waitFor(stackedLayout,'narrow window stacks search above the editor');
       page.style.removeProperty('inline-size');
       const title = 'Desktop test notepad';
-      harness.coverage.interact('notepad-input', () => {
-        harness.enter(field, title);
-        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      harness.enter(field, title);
+      harness.coverage.interact('notepad-save-raw', () => {
+        harness.click(required<HTMLButtonElement>('[data-control="notepad-save-raw"]', 'raw save'), 'Save without AI');
       });
       const saved = () => field.value === '' && (document.querySelector('#notepad [role="status"]')?.textContent?.includes(title) ?? false);
-      await harness.waitFor(saved, 'Notepad saved through Enter');
-      harness.coverage.assertEffect('notepad-input', saved);
+      await harness.waitFor(saved, 'Notepad saved without AI');
+      harness.coverage.assertEffect('notepad-save-raw', saved);
       await harness.request('/provider/config', 'PUT', {base_url:providerUrl, model:'deterministic', api_key:'desktop-e2e-key'});
       const note = 'Setup\nResult';
       harness.enter(field, note);
@@ -58,13 +58,12 @@ export async function runShellNavigationScenario(harness: GlobalScenarioHarness,
       field.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
       await harness.waitFor(()=>document.querySelectorAll('#notepad .quick-notepad-images img').length===2,'both screenshots previewed');
       if (field.value !== 'Setup\n[[screenshot:1]] [[screenshot:2]]Result') throw new Error('Screenshot markers did not appear at the caret');
-      const organize=required<HTMLButtonElement>('[data-control="notepad-organize"]','organize memo');
       harness.coverage.observe(required<HTMLElement>('#notepad','notepad view'),'global-shell-notepad-organize');
-      harness.coverage.interact('notepad-organize',()=>harness.click(organize,'Organize with AI & save'));
+      harness.coverage.interact('notepad-input',()=>field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})));
       const organized=()=>field.value==='' && (document.querySelector('#notepad [role="status"]')?.textContent?.includes('Organized desktop memo') ?? false);
       await harness.waitFor(organized,'organized screenshot memo saved');
       const vault=await harness.request<{notes:{title:string;path:string}[]}>('/vault/browse');
-      harness.coverage.assertEffect('notepad-organize',()=>organized() && vault.notes.some(note=>note.title==='Organized desktop memo' && note.path.startsWith('Knowledge/Notes/')));
+      harness.coverage.assertEffect('notepad-input',()=>organized() && vault.notes.some(note=>note.title==='Organized desktop memo' && note.path.startsWith('Knowledge/Notes/')));
       const search=required<HTMLInputElement>('[data-control="notepad-search"]','memo search');
       harness.coverage.interact('notepad-search',()=>harness.enter(search,'Setup shown below'));
       await harness.waitFor(()=>document.querySelectorAll('#notepad [data-control="notepad-open"]').length===1
@@ -76,8 +75,8 @@ export async function runShellNavigationScenario(harness: GlobalScenarioHarness,
       harness.coverage.interact('notepad-open',()=>harness.click(open,'open the matching memo'));
       await harness.waitFor(()=>!!document.querySelector('#notepad [data-control="notepad-edit-body"]'),'memo editor opened');
       const editBody=required<HTMLTextAreaElement>('[data-control="notepad-edit-body"]','memo text');
-      const editTitle=required<HTMLInputElement>('[data-control="notepad-edit-title"]','memo title');
-      const memoSaved=required<HTMLButtonElement>('[data-control="notepad-edit-save"]','save memo changes');
+      const editTitle=required<HTMLInputElement>('#notepad [role="tabpanel"]:not([hidden]) [data-control="notepad-edit-title"]','memo title');
+      const memoSaved=required<HTMLButtonElement>('#notepad [role="tabpanel"]:not([hidden]) [data-control="notepad-edit-save"]','save memo changes');
       const original=editBody.value;
       harness.coverage.assertEffect('notepad-open',()=>original.includes('![setup\\.png](assets/') && editTitle.value==='Organized desktop memo');
       harness.coverage.observe(document,'global-shell','memo editor');

@@ -169,6 +169,19 @@ pub(crate) struct Source {
     pub event_date: Option<chrono::NaiveDate>,
     pub in_period: bool,
     pub text: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub historical_outcome: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<TaskActivity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compression_budget: Option<usize>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TaskActivity {
+    pub last_before_period: Option<chrono::NaiveDate>,
+    pub recorded_change_in_period: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -180,6 +193,7 @@ pub(crate) enum SourceKind {
     CompletionReport,
     RunFinalReport,
     PublishedKnowledge,
+    TaskActivity,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -354,7 +368,10 @@ pub(crate) fn acceptable_heading(heading: &str, source_title: &str, locale: &str
 fn supported(claim: &InputClaim, source: &Source, task_id: &str, intent: Intent) -> bool {
     let quote = claim.quote.trim();
     let text = claim.text.trim();
-    source.kind != SourceKind::RunFinalReport
+    !matches!(
+        source.kind,
+        SourceKind::RunFinalReport | SourceKind::TaskActivity
+    ) && !quote.contains("[separate source excerpt]")
         && !quote.is_empty()
         && quote.chars().count() >= 4
         && quote.len() <= 2048
@@ -370,7 +387,7 @@ fn supported(claim: &InputClaim, source: &Source, task_id: &str, intent: Intent)
             .all(|digit| digits(quote).contains(digit))
         && match claim.kind {
             ClaimKind::Fact => {
-                source.in_period
+                (source.in_period || (source.historical_outcome && source.event_date.is_some()))
                     && matches!(
                         source.kind,
                         SourceKind::WorkLog
@@ -381,12 +398,25 @@ fn supported(claim: &InputClaim, source: &Source, task_id: &str, intent: Intent)
             ClaimKind::Plan => source.kind == SourceKind::Specification,
             ClaimKind::Background => true,
             ClaimKind::DecisionRequest => {
-                intent == Intent::Decision && source.kind != SourceKind::PublishedKnowledge
+                intent == Intent::Decision
+                    && source.kind != SourceKind::PublishedKnowledge
+                    && !source.historical_outcome
             }
         }
 }
 
-fn line(claim: &InputClaim, locale: &str) -> String {
+fn line(claim: &InputClaim, source: &Source, locale: &str) -> String {
+    if let (true, Some(day)) = (source.historical_outcome, source.event_date) {
+        let label = if locale == "ko" {
+            "기간 밖 기록"
+        } else {
+            "Outside reporting period"
+        };
+        return format!(
+            "- {label} ({day}): {}",
+            markdown_literal(&single_line(&claim.text))
+        );
+    }
     let prefix = match (claim.kind, locale) {
         (ClaimKind::Plan, "ko") => "계획: ",
         (ClaimKind::Plan, _) => "Plan: ",
@@ -469,7 +499,7 @@ pub(crate) fn candidate(
                         rejected = true;
                         continue;
                     };
-                    let rendered = line(claim, &request.locale);
+                    let rendered = line(claim, source, &request.locale);
                     if lines.contains(&rendered) {
                         continue;
                     }
@@ -495,6 +525,20 @@ pub(crate) fn candidate(
                     } else {
                         "unsupported_content_omitted".into()
                     },
+                });
+            }
+            if let Some(activity) = sources
+                .iter()
+                .filter(|source| source.task_id == *task_id)
+                .find_map(|source| source.activity.as_ref())
+                .filter(|activity| !activity.recorded_change_in_period)
+            {
+                let end = request.end_date;
+                lines.push(match (request.locale.as_str(), activity.last_before_period) {
+                    ("ko", Some(last)) => format!("- 마지막 기록: {last}. 이후 {end}까지 기록된 변경 없음."),
+                    ("ko", None) => format!("- 보고 기간({}~{end})에 기록된 변경 없음.", request.start_date),
+                    (_, Some(last)) => format!("- Last recorded activity: {last}. No subsequent changes recorded through {end}."),
+                    (_, None) => format!("- No changes recorded during the reporting period ({} to {end}).", request.start_date),
                 });
             }
             let heading = resolved
@@ -813,6 +857,9 @@ mod tests {
             id: "s1".into(),
             task_id: "t1".into(),
             title: "Pilot".into(),
+            activity: None,
+            compression_budget: None,
+            historical_outcome: false,
             kind: SourceKind::WorkLog,
             locator: "work:1".into(),
             event_date: Some(req.end_date),

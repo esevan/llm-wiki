@@ -5,8 +5,8 @@ import type {InputImage} from '../../types/taskWorkbench';
 import './notepad.css';
 
 const copy={
-  en:{title:'Notepad',new:'New note',recent:'Recent notes',search:'Search notes',noNotes:'No notes yet',noMatches:'No matching notes',titleField:'Note title',edit:'Edit note',saveEdit:'Save changes',editHelp:'Enter for a new line · Cmd/Ctrl+S to save · Paste screenshots at the cursor',listError:'Could not load notes.',openError:'Could not open this note.',conflict:'The saved note changed. Replace it with your edits?',unavailable:'The saved note is no longer available. Your draft is still here.',overwrite:'Overwrite with my edits',reload:'Reload saved version',prompt:'Write anything…',help:'Enter to save · Shift+Enter for a new line · Paste screenshots where you want them',saved:'Saved to Knowledge',error:'Could not save. Your note is still here.',imageError:'Could not add screenshots. Use PNG, JPEG, GIF, or WebP, up to 10 MB each and 20 MB total (8 images max).',ai:'Organize with AI & save',organizing:'Organizing…',aiHint:'Sends this note and its screenshots to your configured AI provider.',aiError:'AI could not organize this note. Your text and screenshots are still here.'},
-  ko:{title:'메모장',new:'새 메모',recent:'최근 메모',search:'메모 검색',noNotes:'저장된 메모가 없어요.',noMatches:'일치하는 메모가 없어요.',titleField:'메모 제목',edit:'메모 편집',saveEdit:'변경사항 저장',editHelp:'Enter로 줄바꿈 · Cmd/Ctrl+S로 저장 · 커서 위치에 스크린샷 붙여넣기',listError:'메모 목록을 불러오지 못했어요.',openError:'이 메모를 열지 못했어요.',conflict:'저장된 원본이 바뀌었어요. 내 수정으로 덮어쓸까요?',unavailable:'저장된 원본을 열 수 없어요. 작성 중인 메모는 그대로 있어요.',overwrite:'내 수정으로 덮어쓰기',reload:'저장된 버전 다시 열기',prompt:'아무거나 적어 보세요…',help:'Enter로 저장 · Shift+Enter로 줄바꿈 · 원하는 위치에 스크린샷 붙여넣기',saved:'Knowledge에 저장했어요.',error:'저장하지 못했어요. 메모는 그대로 남아 있어요.',imageError:'스크린샷을 추가하지 못했어요. PNG, JPEG, GIF, WebP를 장당 10MB, 전체 20MB 이내로 최대 8장까지 넣을 수 있어요.',ai:'AI로 정리해서 저장',organizing:'정리 중…',aiHint:'메모와 스크린샷을 설정된 AI 제공업체에 보냅니다.',aiError:'AI로 정리하지 못했어요. 메모와 스크린샷은 그대로 남아 있어요.'},
+  en:{title:'Notepad',new:'New note',recent:'Recent notes',search:'Search notes',noNotes:'No notes yet',noMatches:'No matching notes',titleField:'Note title',edit:'Edit note',save:'Save',optionalTitle:'Title (optional)',editHelp:'Enter to save · Shift+Enter for a new line · Paste screenshots at the cursor',listError:'Could not load notes.',openError:'Could not open this note.',conflict:'The saved note changed. Replace it with your edits?',unavailable:'The saved note is no longer available. Your draft is still here.',overwrite:'Overwrite with my edits',reload:'Reload saved version',prompt:'Write anything…',help:'Enter to organize with AI and save · Shift+Enter for a new line · Paste screenshots where you want them',saved:'Saved to Knowledge',error:'Could not save. Your note is still here.',imageError:'Could not add screenshots. Use PNG, JPEG, GIF, or WebP, up to 10 MB each and 20 MB total (8 images max).',raw:'Save without AI',organizing:'Organizing…',aiHint:'Sends this note and its screenshots to your configured AI provider.',aiError:'AI could not organize this note. Your text and screenshots are still here.'},
+  ko:{title:'메모장',new:'새 메모',recent:'최근 메모',search:'메모 검색',noNotes:'저장된 메모가 없어요.',noMatches:'일치하는 메모가 없어요.',titleField:'메모 제목',edit:'메모 편집',save:'저장',optionalTitle:'제목 (선택)',editHelp:'Enter로 저장 · Shift+Enter로 줄바꿈 · 커서 위치에 스크린샷 붙여넣기',listError:'메모 목록을 불러오지 못했어요.',openError:'이 메모를 열지 못했어요.',conflict:'저장된 원본이 바뀌었어요. 내 수정으로 덮어쓸까요?',unavailable:'저장된 원본을 열 수 없어요. 작성 중인 메모는 그대로 있어요.',overwrite:'내 수정으로 덮어쓰기',reload:'저장된 버전 다시 열기',prompt:'아무거나 적어 보세요…',help:'Enter로 AI 정리 후 저장 · Shift+Enter로 줄바꿈 · 원하는 위치에 스크린샷 붙여넣기',saved:'Knowledge에 저장했어요.',error:'저장하지 못했어요. 메모는 그대로 남아 있어요.',imageError:'스크린샷을 추가하지 못했어요. PNG, JPEG, GIF, WebP를 장당 10MB, 전체 20MB 이내로 최대 8장까지 넣을 수 있어요.',raw:'AI 없이 저장',organizing:'정리 중…',aiHint:'메모와 스크린샷을 설정된 AI 제공업체에 보냅니다.',aiError:'AI로 정리하지 못했어요. 메모와 스크린샷은 그대로 남아 있어요.'},
 };
 const currentLocale=():keyof typeof copy=>document.documentElement.lang.startsWith('ko')?'ko':'en';
 const marker=(id:number)=>`[[screenshot:${id}]]`;
@@ -99,7 +99,7 @@ function MemoEditor({active,memo,t,onSaved,onReload}:{active:boolean;memo?:Saved
       const key=JSON.stringify([text,organize,included.map(({id})=>id),expectedHash,editTitle]);
       if(operation.current?.key!==key)operation.current={key,id:crypto.randomUUID()};
       const result=await window.llmWikiApplication.request({path:'/notepad/save',method:'POST',
-        body:JSON.stringify({operationId:operation.current.id,text,...(attachments.length?{attachments,locale:currentLocale()}:{}),...(organize?{organize:true,locale:currentLocale()}:{}),...(baseline?{edit:{id:baseline.id,expectedHash,title:editTitle.trim()}}:{})})});
+        body:JSON.stringify({operationId:operation.current.id,text,...(attachments.length?{attachments,locale:currentLocale()}:{}),...(organize?{organize:true,locale:currentLocale()}:{}),...(baseline?{edit:{id:baseline.id,expectedHash,title:editTitle.trim()}}:editTitle.trim()?{title:editTitle.trim()}:{})})});
       if(!result.ok){
         const failure=await result.json<{detail?:string;currentHash?:string}>().catch(()=>null);
         if(baseline&&failure?.detail==='note_changed'){
@@ -125,6 +125,7 @@ function MemoEditor({active,memo,t,onSaved,onReload}:{active:boolean;memo?:Saved
         onSaved(updated);
       }else{
         edit('');
+        setEditTitle('');
         onSaved();
       }
       updateImages([]);
@@ -139,38 +140,43 @@ function MemoEditor({active,memo,t,onSaved,onReload}:{active:boolean;memo?:Saved
     }
   }
 
-  function enter(event:KeyboardEvent<HTMLTextAreaElement>){
+  function enter(event:KeyboardEvent<HTMLInputElement|HTMLTextAreaElement>){
     if(event.key!=='Enter'||event.shiftKey||event.altKey||event.ctrlKey||event.metaKey||
       composing.current||event.nativeEvent.isComposing||event.keyCode===229)return;
     event.preventDefault();
-    if(!event.repeat)void save(false);
+    if(!event.repeat)void save(!baseline);
   }
 
   return <div className="quick-notepad-editor" role="tabpanel" id={`notepad-panel-${memo?.id??'new'}`}
     aria-labelledby={`notepad-tab-${memo?.id??'new'}`} hidden={!active}
     onKeyDown={event=>{
-      if(baseline&&(event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'){
-        event.preventDefault();if(!event.repeat&&!composing.current)void save(false);
+      if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='s'){
+        event.preventDefault();if(!event.repeat&&!composing.current)void save(!baseline);
       }
     }}>
-    {baseline&&<input className="quick-notepad-title" data-control="notepad-edit-title" aria-label={t.titleField}
-      value={editTitle} maxLength={120} readOnly={saving!==null} onChange={event=>{setEditTitle(event.target.value);setMessage(null);}} />}
+    <input className="quick-notepad-title" data-control="notepad-edit-title" aria-label={t.titleField}
+      placeholder={baseline?t.titleField:t.optionalTitle} value={editTitle} maxLength={120} readOnly={saving!==null}
+      onChange={event=>{setEditTitle(event.target.value);setMessage(null);}}
+      onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}}
+      onBlur={()=>{composing.current=false;}} onKeyDown={enter} />
     <textarea data-control={baseline?'notepad-edit-body':'notepad-input'} ref={field} aria-label={baseline?t.edit:t.title}
-      aria-describedby={`notepad-help-${memo?.id??'new'}`} value={draft} placeholder={t.prompt} rows={7} readOnly={saving!==null}
+      aria-describedby={`notepad-help-${memo?.id??'new'}${baseline?'':' notepad-ai-hint'}`} value={draft} placeholder={t.prompt} rows={7} readOnly={saving!==null}
       onChange={event=>{if(!pending.current){edit(event.target.value);setMessage(null);}}}
       onCompositionStart={()=>{composing.current=true;}}
       onCompositionEnd={()=>{composing.current=false;}}
       onBlur={()=>{composing.current=false;}}
-      onPaste={paste} onKeyDown={baseline?undefined:enter} />
+      onPaste={paste} onKeyDown={enter} />
     <p id={`notepad-help-${memo?.id??'new'}`}>{baseline?t.editHelp:t.help}</p>
     {used.length>0&&<div className="quick-notepad-images">{used.map(({id,image})=>image&&
       <InputImagePreview key={id} image={{...image,name:marker(id)}} />)}</div>}
-    {baseline?
+    <div className="quick-notepad-save-actions">
       <button type="button" data-control="notepad-edit-save" className="quick-notepad-action"
-        disabled={!canSave||saving!==null} onClick={()=>void save(false)}>{t.saveEdit}</button>:
-      <button type="button" data-control="notepad-organize" className="quick-notepad-action" title={t.aiHint} aria-description={t.aiHint}
-        disabled={!canSave||saving!==null} onClick={()=>void save(true)}>{saving==='ai'?t.organizing:t.ai}</button>}
-    <p role={message&&message!=='saved'?'alert':'status'}>{message?t[message]:''}{message==='saved'&&savedTitle?` · ${savedTitle}`:''}</p>
+        disabled={!canSave||saving!==null} onClick={()=>void save(!baseline)}>{t.save}</button>
+      {!baseline&&<button type="button" data-control="notepad-save-raw" className="quick-notepad-action"
+        disabled={!canSave||saving!==null} onClick={()=>void save(false)}>{t.raw}</button>}
+    </div>
+    {!baseline&&<small id="notepad-ai-hint">{t.aiHint}</small>}
+    <p role={message&&message!=='saved'?'alert':'status'}>{message?t[message]:saving==='ai'?t.organizing:''}{message==='saved'&&savedTitle?` · ${savedTitle}`:''}</p>
     {baseline&&message==='conflict'&&conflictHash&&<div className="quick-notepad-conflict-actions">
       <button type="button" data-control="notepad-reload" onClick={()=>{if(!pending.current)onReload?.(baseline.id);}}>{t.reload}</button>
       <button type="button" data-control="notepad-overwrite" onClick={()=>void save(false,conflictHash)}>{t.overwrite}</button>

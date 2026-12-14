@@ -1,5 +1,5 @@
 use super::{date, err, ELIGIBLE_TASKS};
-use crate::domain::report::{Block, Request, Source, SourceKind};
+use crate::domain::report::{Block, Request, Source, SourceKind, TaskActivity};
 use rusqlite::{params, Connection, OptionalExtension};
 
 pub(super) trait EvidenceCollector {
@@ -35,9 +35,9 @@ impl EvidenceCollector for WikiEvidenceCollector {
             return Err("context_limit".into());
         }
         for task in selected {
-            let (revision,title,specification,updated): (i64,String,String,String)=connection.query_row(
-            &format!("{ELIGIBLE_TASKS} SELECT revision,title,detail||char(10)||outcome||char(10)||scope||char(10)||validation_criteria,created_at FROM report_tasks WHERE id=?"),
-            [task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))
+            let (revision,title,specification,updated,state): (i64,String,String,String,String)=connection.query_row(
+            &format!("{ELIGIBLE_TASKS} SELECT revision,title,detail||char(10)||outcome||char(10)||scope||char(10)||validation_criteria,created_at,report_state FROM report_tasks WHERE id=?"),
+            [task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
         ).optional().map_err(err)?.ok_or_else(|| format!("missing_task:{task}"))?;
             let mut left = per;
             let start = sources.len();
@@ -53,18 +53,33 @@ impl EvidenceCollector for WikiEvidenceCollector {
                 if len == 0 {
                     return;
                 }
-                let mut end = len;
-                if len < text.len() {
-                    end = text[..len]
-                        .rfind(['\n', '.', '!', '?', '。', '！', '？'])
-                        .map(|p| p + text[p..].chars().next().unwrap().len_utf8())
-                        .unwrap_or(0);
-                }
-                if end == 0 {
-                    return;
-                }
+                let compress = text.len() >= super::compression::MIN_BYTES
+                    && matches!(
+                        kind,
+                        SourceKind::WorkLog
+                            | SourceKind::CompletionReport
+                            | SourceKind::CompletionEvidence
+                            | SourceKind::RunFinalReport
+                    );
+                // A long Markdown line or an unpunctuated Korean note is still
+                // evidence. Prefer a nearby boundary, but never discard the excerpt
+                // just because there is no full sentence in its byte allowance.
+                let end = if len < text.len() && !compress {
+                    text[..len]
+                        .char_indices()
+                        .rev()
+                        .find(|(i, ch)| {
+                            *i >= len / 2
+                                && matches!(ch, '\n' | '.' | '!' | '?' | '。' | '！' | '？')
+                        })
+                        .map_or(len, |(i, ch)| i + ch.len_utf8())
+                } else {
+                    len
+                };
                 left -= end;
                 let when = date(when);
+                let in_period =
+                    when.is_some_and(|d| d >= request.start_date && d <= request.end_date);
                 sources.push(Source {
                     id: format!("s{}", sources.len() + 1),
                     task_id: task.clone(),
@@ -72,18 +87,25 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     kind,
                     locator,
                     event_date: when,
-                    in_period: when
-                        .is_some_and(|d| d >= request.start_date && d <= request.end_date),
-                    text: text[..end].to_owned(),
+                    in_period,
+                    historical_outcome: state == "completed"
+                        && !in_period
+                        && when.is_some()
+                        && matches!(
+                            kind,
+                            SourceKind::CompletionEvidence
+                                | SourceKind::CompletionReport
+                                | SourceKind::WorkLog
+                        ),
+                    activity: None,
+                    compression_budget: compress.then_some(end),
+                    text: if compress {
+                        text.to_owned()
+                    } else {
+                        text[..end].to_owned()
+                    },
                 });
             };
-            push(
-                SourceKind::Specification,
-                format!("task:{task}:revision:{revision}"),
-                &updated,
-                &specification,
-                (per / 5).max(100),
-            );
             let mut logs=connection.prepare(
             "SELECT id,created_at,body FROM task_work_log_entries WHERE task_id=?1 AND trim(body)<>''
              ORDER BY CASE WHEN (CASE WHEN length(created_at)=10 THEN date(created_at)
@@ -113,9 +135,16 @@ impl EvidenceCollector for WikiEvidenceCollector {
             let completion: Option<(String, String, String, String)> = connection
                 .query_row(
                     "SELECT id,created_at,evidence,report FROM task_completions
-             WHERE task_id=? AND (trim(evidence)<>'' OR trim(report)<>'')
-             ORDER BY julianday(created_at) DESC,id LIMIT 1",
-                    [task],
+             WHERE task_id=?1 AND (trim(evidence)<>'' OR trim(report)<>'')
+             ORDER BY CASE WHEN ?4='completed' OR (CASE WHEN length(created_at)=10 THEN date(created_at)
+                 ELSE date(created_at,'localtime') END) BETWEEN ?2 AND ?3 THEN 0 ELSE 1 END,
+                 julianday(created_at) DESC,id LIMIT 1",
+                    params![
+                        task,
+                        request.start_date.to_string(),
+                        request.end_date.to_string(),
+                        state
+                    ],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()
@@ -126,14 +155,14 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     format!("completion:{id}"),
                     &when,
                     &evidence,
-                    per / 6,
+                    per / 8,
                 );
                 push(
                     SourceKind::CompletionReport,
                     format!("completion:{id}:report"),
                     &when,
                     &report,
-                    per / 6,
+                    per / 4,
                 );
             }
             // Use only the persisted, redacted final answer of a successful Run linked
@@ -145,20 +174,21 @@ impl EvidenceCollector for WikiEvidenceCollector {
                    ON l.id=r.work_log_entry_id AND l.task_id=r.task_id
                  WHERE r.task_id=?1 AND r.status='succeeded' AND r.finished_at IS NOT NULL
                    AND trim(r.final_report)<>'' AND
-                   (CASE WHEN length(r.finished_at)=10 THEN date(r.finished_at)
-                         ELSE date(r.finished_at,'localtime') END) BETWEEN ?2 AND ?3
+                   (?4='completed' OR (CASE WHEN length(r.finished_at)=10 THEN date(r.finished_at)
+                         ELSE date(r.finished_at,'localtime') END) BETWEEN ?2 AND ?3)
                  ORDER BY julianday(r.finished_at) DESC,r.id LIMIT 1",
                     params![
                         task,
                         request.start_date.to_string(),
-                        request.end_date.to_string()
+                        request.end_date.to_string(),
+                        state
                     ],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .optional()
                 .map_err(err)?;
-            // Preserve the complete existing budget and priority of reportable sources.
-            // Add this context only after they have all been considered.
+            // Reserve space for each primary record type independently of
+            // specification and published Knowledge background.
             let log_share = (per / 3).checked_div(rows.len()).unwrap_or(0);
             for (id, when, body) in &rows {
                 push(
@@ -169,6 +199,26 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     log_share,
                 );
             }
+            if let Some((id, revision, finished, text)) = run {
+                if date(&finished).is_some_and(|when| {
+                    state == "completed" || (when >= request.start_date && when <= request.end_date)
+                }) {
+                    push(
+                        SourceKind::RunFinalReport,
+                        format!("run:{id}:revision:{revision}:final_report"),
+                        &finished,
+                        &text,
+                        per / 6,
+                    );
+                }
+            }
+            push(
+                SourceKind::Specification,
+                format!("task:{task}:revision:{revision}"),
+                &updated,
+                &specification,
+                per / 10,
+            );
             let knowledge:Option<(i64,String,String)>=connection.query_row(
             "SELECT v.revision,v.created_at,v.body_markdown FROM knowledge_pointers p JOIN knowledge_draft_versions v ON v.task_id=p.task_id AND v.revision=p.published_revision WHERE p.task_id=? AND v.quality_state='valid'",
             [task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))
@@ -179,21 +229,8 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     format!("knowledge:{task}:revision:{revision}"),
                     &when,
                     &body,
-                    per / 5,
+                    per / 20,
                 );
-            }
-            if let Some((id, revision, finished, text)) = run {
-                if date(&finished)
-                    .is_some_and(|when| when >= request.start_date && when <= request.end_date)
-                {
-                    push(
-                        SourceKind::RunFinalReport,
-                        format!("run:{id}:revision:{revision}:final_report"),
-                        &finished,
-                        &text,
-                        per / 6,
-                    );
-                }
             }
             if sources.len() == start {
                 sources.push(Source {
@@ -205,9 +242,64 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     event_date: None,
                     in_period: false,
                     text: String::new(),
+                    activity: None,
+                    historical_outcome: false,
+                    compression_budget: None,
                 });
             }
+            let activity = task_activity(connection, task, request)?;
+            sources.push(Source {
+                id: format!("s{}", sources.len() + 1),
+                task_id: task.clone(),
+                title: sources[start].title.clone(),
+                kind: SourceKind::TaskActivity,
+                locator: format!("task:{task}:activity"),
+                event_date: None,
+                in_period: false,
+                text: String::new(),
+                activity,
+                historical_outcome: false,
+                compression_budget: None,
+            });
         }
         Ok(sources)
     }
+}
+
+// Compute activity from dated persisted records, not from what happened to fit
+// into the model prompt. Undatable records prevent claiming no changes.
+fn task_activity(
+    connection: &Connection,
+    task: &str,
+    request: &Request,
+) -> Result<Option<TaskActivity>, String> {
+    let mut statement = connection.prepare(
+        "SELECT created_at FROM task_work_log_entries WHERE task_id=?1
+         UNION ALL SELECT created_at FROM task_completions WHERE task_id=?1
+         UNION ALL SELECT created_at FROM task_state_transitions WHERE task_id=?1
+         UNION ALL SELECT created_at FROM task_revisions WHERE task_id=?1
+         UNION ALL SELECT last_user_activity_at FROM tasks WHERE id=?1
+         UNION ALL SELECT created_at FROM task_decisions WHERE task_id=?1
+         UNION ALL SELECT finished_at FROM task_work_session_runs WHERE task_id=?1 AND finished_at IS NOT NULL"
+    ).map_err(err)?;
+    let mut last_before_period = None;
+    let mut recorded_change_in_period = false;
+    let mut undated = false;
+    for stamp in statement
+        .query_map([task], |row| row.get::<_, String>(0))
+        .map_err(err)?
+    {
+        match date(&stamp.map_err(err)?) {
+            Some(day) if day < request.start_date => {
+                last_before_period = last_before_period.max(Some(day));
+            }
+            Some(day) if day <= request.end_date => recorded_change_in_period = true,
+            Some(_) => {}
+            None => undated = true,
+        }
+    }
+    Ok((!undated).then_some(TaskActivity {
+        last_before_period,
+        recorded_change_in_period,
+    }))
 }

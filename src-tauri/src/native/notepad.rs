@@ -26,6 +26,8 @@ struct NoteInput {
     operation_id: uuid::Uuid,
     text: String,
     #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
     attachments: Vec<Attachment>,
     #[serde(default)]
     organize: bool,
@@ -527,6 +529,16 @@ pub(super) async fn save(app: &NativeApplication, input: Value) -> NativeRespons
     {
         return failure(400, "invalid_note");
     }
+    let requested_title = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
+    if requested_title.is_some_and(|title| {
+        input.edit.is_some() || title.chars().count() > 120 || title.contains(['\0', '\r', '\n'])
+    }) {
+        return failure(400, "invalid_note_title");
+    }
     let Ok(assets) = assets(&input) else {
         return failure(400, "invalid_note_images");
     };
@@ -573,7 +585,8 @@ pub(super) async fn save(app: &NativeApplication, input: Value) -> NativeRespons
     if let Some(edit) = &input.edit {
         return save_edit(app, edit, &body, &assets);
     }
-    let safe_title = serde_json::to_string(&title).expect("a string is serializable");
+    let title = requested_title.unwrap_or(&title);
+    let safe_title = serde_json::to_string(title).expect("a string is serializable");
     let markdown = format!("---\ntitle: {safe_title}\n---\n\n{body}");
     let path = note_path(input.operation_id);
     let saved = note_directory(&app.vault, !assets.is_empty()).and_then(|root| {
