@@ -7,6 +7,7 @@ import mermaid from 'mermaid';
 import { createPortal } from 'react-dom';
 import { useModalInteraction } from '../workbench/useModalInteraction';
 import { remarkVaultLinks, remarkMocRows, resolveNoteLink, vaultClient, type VaultNote } from './vaultClient';
+import { SystemBrowserLink } from '../../components/SystemBrowserLink';
 import type { VaultText } from './vaultText';
 
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxTextSize: 50000, maxEdges: 500,
@@ -73,9 +74,10 @@ function VaultImageRenderer({ src, alt }: ComponentProps<'img'>) {
 }
 function VaultLink({ href, children }: ComponentProps<'a'>) {
   const { path, notes, onNavigate, text } = useRenderContext();
+  if (href && /^https?:\/\//i.test(href)) return <SystemBrowserLink href={href}>{children}</SystemBrowserLink>;
   const target = href ? resolveNoteLink(path, href, notes) : null;
   return target ? <a data-control="vault-note-link" href={'#' + encodeURIComponent(target.heading)} onClick={event => { event.preventDefault(); onNavigate(target.path, target.heading); }}>{children}</a>
-    : <span className="vault-unresolved" title={/^[a-z]+:/i.test(href || '') ? text.external : text.unresolved}>{children} ↗</span>;
+    : <span className="vault-unresolved" title={text.unresolved}>{children} ↗</span>;
 }
 const components: Components = { pre: VaultPre, code: VaultCode, img: VaultImageRenderer, a: VaultLink };
 const plugins = [remarkGfm, remarkFrontmatter, remarkVaultLinks];

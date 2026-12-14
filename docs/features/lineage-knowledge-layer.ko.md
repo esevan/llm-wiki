@@ -1,5 +1,7 @@
 # Task 계보와 Knowledge
 
+HTTP·HTTPS 링크는 시스템 기본 브라우저에서 열립니다.
+
 [English](lineage-knowledge-layer.md) | **한국어**
 
 Task 상세는 Capture 출처, 선택적으로 연결한 정확한 Problem 리비전, Work Log 근거·댓글·체크리스트·결정·완료 근거·연결을 함께 보존합니다. 이 결정적 기록은 Task 완료 후 비공개 Knowledge 초안을 만드는 원본이며 자동 발행되지 않습니다.

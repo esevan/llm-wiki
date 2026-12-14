@@ -3,6 +3,7 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkFrontmatter from "remark-frontmatter";
 
+import { SystemBrowserLink } from "./SystemBrowserLink";
 import { VaultImage } from "../features/search/VaultMarkdown";
 import { useVaultText } from "../features/search/vaultText";
 
@@ -13,7 +14,7 @@ function KnowledgeImage({ src, alt }: ComponentProps<"img">) {
     : <span role="status">{text.imageError}: {alt}</span>;
 }
 
-const components: Components = { img: KnowledgeImage };
+const components: Components = { img: KnowledgeImage, a: SystemBrowserLink };
 const plugins = [remarkGfm, remarkFrontmatter];
 const transformUrl = (url: string, key: string) => key === "src" && /^llm-wiki-image:[a-f0-9]{64}$/.test(url) ? url : defaultUrlTransform(url);
 

@@ -1,5 +1,7 @@
 # Report writing
 
+HTTP and HTTPS links open in the system default browser.
+
 The Reports tab shows queue, generation, and save status in Recent reports without opening a draft. Leaving and returning refreshes the durable status.
 
 [한국어](report-writing.ko.md) · [Feature specification](../../specs/022-report-writing/spec.md)

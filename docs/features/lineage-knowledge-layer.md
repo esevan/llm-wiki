@@ -1,5 +1,7 @@
 # Task lineage and Knowledge
 
+HTTP and HTTPS links open in the system default browser.
+
 **English** | [한국어](lineage-knowledge-layer.ko.md)
 
 Task detail keeps its Capture provenance, optional exact Problem revision, Work Log evidence, comments, checklists, decisions, completion evidence, and relationships together. This deterministic record is the source for a private Knowledge draft after a Task is completed; it is not an automatic publication.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { SystemBrowserLink } from '../../components/SystemBrowserLink';
 import { reportClient, ReportClientError, type Block, type Report, type ReportSection, type CleanupPreview, type Task } from '../../services/reportClient';
 import { validateReportRequest } from '../../services/reportRequestValidation';
 import './reports.css';
@@ -188,7 +189,7 @@ function SectionReview({report, text}:{report:Report;text:(typeof i18n)[Locale]}
     {ordered.map(({id,title,section,notes:adjacent})=><article key={id}>
       <div><h3>{title}</h3>
         {section ? section.toc ? <TocPreview report={report} sectionId={id}/> :
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>{section.body}</ReactMarkdown> :
+          <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: SystemBrowserLink }}>{section.body}</ReactMarkdown> :
           <aside className="report-review report-omitted">{text.emptySection}</aside>}
         {section&&!!report.evidence?.some(e=>e.blockId===id) && <details data-control="report-sources" className="report-evidence"><summary>{text.sources}</summary>
           {report.evidence.filter(e=>e.blockId===id).map(e=><div key={e.claimId}><code>{e.locator}</code><blockquote>{e.quote}</blockquote></div>)}

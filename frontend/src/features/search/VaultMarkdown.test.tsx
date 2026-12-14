@@ -25,10 +25,9 @@ it('loads note-relative images, opens a focus-trapped full-size view, and retrie
  render(<Fixture body={'![An example](assets/example.png)'}/>);await screen.findByText('Could not load image');fireEvent.click(screen.getByText('Try again'));await screen.findByRole('img',{name:'An example'});
  expect(vaultClient.image).toHaveBeenLastCalledWith('Guide.md','assets/example.png');fireEvent.click(screen.getByRole('button',{name:'Open full-size image: An example'}));expect(screen.getByRole('dialog')).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'Close image ✕'}));expect(screen.queryByRole('dialog')).toBeNull();
 });
-it('follows aliased wikilinks and Markdown headings but leaves unsafe or ambiguous links inert',async()=>{
+it('keeps note navigation local and renders web links without enabling unsafe links',()=>{
  const navigate=vi.fn();render(<Fixture body={'[[Map#Start|Read the map]] and [heading](#Heading) and [external](https://evil.test).\n\n[unsafe](javascript:alert(1))'} navigate={navigate}/>);
- fireEvent.click(screen.getByRole('link',{name:'Read the map'}));expect(navigate).toHaveBeenCalledWith('Map.md','Start');fireEvent.click(screen.getByRole('link',{name:'heading'}));expect(navigate).toHaveBeenCalledWith('Guide.md','Heading');expect(screen.queryByRole('link',{name:'external'})).toBeNull();expect(document.querySelector('[href^="javascript:"]')).toBeNull();
- await waitFor(()=>expect(screen.getByText(/external/)).toHaveAttribute('title'));
+ fireEvent.click(screen.getByRole('link',{name:'Read the map'}));expect(navigate).toHaveBeenCalledWith('Map.md','Start');fireEvent.click(screen.getByRole('link',{name:'heading'}));expect(navigate).toHaveBeenCalledWith('Guide.md','Heading');expect(screen.getByRole('link',{name:'external'})).toHaveAttribute('data-control','system-browser-link');expect(document.querySelector('[href^="javascript:"]')).toBeNull();
 });
 it('resolves frozen Knowledge image refs locally after publication and leaves invalid schemes inert',async()=>{
  const ref='llm-wiki-image:'+ 'a'.repeat(64);

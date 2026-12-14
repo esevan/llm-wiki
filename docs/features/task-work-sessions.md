@@ -1,5 +1,7 @@
 # Task work sessions
 
+HTTP and HTTPS links open in the system default browser.
+
 Delegated Codex output stays isolated from its parent Run. Approvals that cannot be tied to an active Run are rejected instead of being shown under the parent.
 
 [한국어](task-work-sessions.ko.md) | **English**

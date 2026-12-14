@@ -18,7 +18,7 @@ The reader supports basic/GFM Markdown, fenced code, tables, Mermaid and local P
 
 Unchanged background updates preserve image and diagram DOM, open image viewers and diagram disclosures. Language changes update controls without reloading media; changing the image, diagram source or document still updates the displayed content.
 
-`[[note|label]]`, `[[note#Heading]]` and relative Markdown note links open in the same reader. Short filenames must resolve uniquely; missing or ambiguous links remain inert. External links are displayed without opening a browser from this reader. Loading, empty folders, search failures, note failures and inline image/diagram failures retain context and provide appropriate retry or cancellation controls. Note history and scroll positions are kept in the mounted view, not persisted across app restart.
+`[[note|label]]`, `[[note#Heading]]` and relative Markdown note links open in the same reader. Short filenames must resolve uniquely; missing or ambiguous links remain inert. HTTP and HTTPS links open in the system default browser, not inside the desktop app. Loading, empty folders, search failures, note failures and inline image/diagram failures retain context and provide appropriate retry or cancellation controls. Note history and scroll positions are kept in the mounted view, not persisted across app restart.
 
 Tab and current-note selection surfaces update immediately, and the active tab always names the displayed list.
 

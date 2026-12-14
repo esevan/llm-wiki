@@ -11,6 +11,7 @@ pub mod mcp_ipc;
 mod native;
 mod ports;
 mod provider;
+mod system_browser;
 pub mod workflow_foundation;
 
 pub use native::{NativeApplication, NativeOperation, NativeResponse};
@@ -643,6 +644,7 @@ pub fn run() {
             complete_first_run_intro,
             choose_vault,
             choose_project_folder,
+            system_browser::open_in_system_browser,
             task_session_prepare,
             task_session_models,
             task_session_queue,

@@ -1,11 +1,12 @@
 import { memo, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { SystemBrowserLink } from "../../components/SystemBrowserLink";
 
 const markdownPlugins = [remarkGfm];
 
 export const SessionMarkdown = memo(function SessionMarkdown({ children }: { children: string }) {
-  return <div className="task-session-markdown" data-user-content><Markdown remarkPlugins={markdownPlugins} skipHtml>{children}</Markdown></div>;
+  return <div className="task-session-markdown" data-user-content><Markdown remarkPlugins={markdownPlugins} skipHtml components={{ a: SystemBrowserLink }}>{children}</Markdown></div>;
 });
 
 // Keep the same answer container across the stream/final boundary. Completed
