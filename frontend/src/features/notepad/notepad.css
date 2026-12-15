@@ -6,7 +6,9 @@
 .quick-notepad-layout { flex: 1; display: grid; grid-template-columns: minmax(10rem, 23%) minmax(0, 1fr); gap: var(--space-5); min-width: 0; }
 .quick-notepad-library { min-width: 0; border-inline-end: var(--border-default); padding-inline-end: var(--space-4); }
 .quick-notepad-library h2 { margin-block: var(--space-4) var(--space-2); font-size: var(--font-size-sm); }
-.quick-notepad-library ul { margin: 0; padding: 0; list-style: none; max-height: calc(100dvh - 14rem); overflow: auto; }
+.quick-notepad-note-list { max-height: max(8rem, calc(100dvh - 14rem)); overflow: auto; }
+.quick-notepad-note-list h3 { margin: var(--space-2) var(--space-3); color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.quick-notepad-library ul { margin: 0; padding: 0; list-style: none; }
 .quick-notepad-library li { min-width: 0; }
 .quick-notepad-library li button { text-align: start; width: 100%; }
 .quick-notepad-workspace { min-width: 0; display: flex; flex-direction: column; }
@@ -37,7 +39,7 @@
 @container (max-width: 38rem) {
   .quick-notepad-layout { grid-template-columns: 1fr; gap: var(--space-3); }
   .quick-notepad-library { border-inline-end: 0; border-bottom: var(--border-default); padding-inline-end: 0; padding-block-end: var(--space-2); }
-  .quick-notepad-library ul { max-height: 8rem; }
+  .quick-notepad-note-list { max-height: 8rem; }
 }
 main:has(> .quick-notepad.active) { max-width: none; min-width: 0; padding: 0; }
 

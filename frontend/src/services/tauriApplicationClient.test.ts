@@ -15,6 +15,16 @@ describe('Tauri domain command adapter', () => {
     expect(invoke).toHaveBeenCalledExactlyOnceWith('workflow_command',{operation:{name:'notepad.save',input:note}});
   });
 
+  it('passes the memo search and opaque page cursor through the native bridge',async()=>{
+    const page={notes:[{id:'older',title:'Older',createdDate:'2026-12-14'}],nextCursor:null};
+    vi.mocked(invoke).mockResolvedValue({status:200,body:page});
+    const result=await new TauriApplicationClient().request({path:'/notepad/notes?q=old%20note&cursor=day%7Cid'});
+    expect(await result.json()).toEqual(page);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('workflow_command',{
+      operation:{name:'notepad.list',input:{query:'old note',cursor:'day|id'}},
+    });
+  });
+
   it('Given a board query, when invoked, then only the workflow command receives a typed operation', async () => {
     vi.mocked(invoke).mockResolvedValue({ status: 200, body: { captures: [] } });
     const response = await new TauriApplicationClient().request({ path: '/board' });

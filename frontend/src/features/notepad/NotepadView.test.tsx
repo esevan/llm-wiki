@@ -14,6 +14,52 @@ afterEach(()=>{
 });
 
 describe('Notepad',()=>{
+  it('groups recent notes by day and appends older results without repeating a day header',async()=>{
+    const request=vi.fn(async ({path}:{path:string})=>{
+      const {searchParams}=new URL(path,'http://localhost');
+      return searchParams.has('cursor')?response({notes:[
+        {id:'2',title:'Same day',createdDate:'2026-12-15'},
+        {id:'3',title:'Older memo',createdDate:'2026-12-14'},
+      ],nextCursor:null}):response({notes:[
+        {id:'1',title:'Newest memo',createdDate:'2026-12-15'},
+      ],nextCursor:'older|cursor'});
+    });
+    window.llmWikiApplication={request};
+    const {container}=render(<NotepadView active/>);
+    await screen.findByRole('button',{name:'Newest memo'});
+    expect(screen.getByRole('heading',{name:'Dec 15, 2026'})).toBeInTheDocument();
+    const list=container.querySelector('.quick-notepad-note-list')!;
+    Object.defineProperties(list,{scrollHeight:{value:500},clientHeight:{value:200},scrollTop:{value:280}});
+    fireEvent.scroll(list);
+    fireEvent.scroll(list);
+    await screen.findByRole('button',{name:'Older memo'});
+    expect(screen.getAllByRole('heading',{name:'Dec 15, 2026'})).toHaveLength(1);
+    expect(screen.getByRole('heading',{name:'Dec 14, 2026'})).toBeInTheDocument();
+    expect(screen.getAllByRole('region').map(region=>region.getAttribute('aria-labelledby')).filter(Boolean))
+      .toEqual(['notepad-date-2026-12-15','notepad-date-2026-12-14']);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[1][0].path).toContain('cursor=older%7Ccursor');
+    expect(screen.queryByRole('button',{name:'Load older notes'})).not.toBeInTheDocument();
+  });
+
+  it('does not append pending older results to a new search',async()=>{
+    let resolveOlder:(value:ApplicationResponse)=>void=()=>{};
+    const request=vi.fn(({path}:{path:string})=>{
+      const {searchParams}=new URL(path,'http://localhost');
+      if(searchParams.has('cursor'))return new Promise<ApplicationResponse>(resolve=>{resolveOlder=resolve;});
+      return Promise.resolve(searchParams.get('q')?response({notes:[{id:'3',title:'Search result',createdDate:'2026-12-13'}]}):
+        response({notes:[{id:'1',title:'Newest memo',createdDate:'2026-12-15'}],nextCursor:'older'}));
+    });
+    window.llmWikiApplication={request};
+    render(<NotepadView active/>);
+    fireEvent.click(await screen.findByRole('button',{name:'Load older notes'}));
+    fireEvent.change(screen.getByRole('searchbox',{name:'Search notes'}),{target:{value:'result'}});
+    await screen.findByRole('button',{name:'Search result'});
+    await act(async()=>{resolveOlder(response({notes:[{id:'2',title:'Stale page',createdDate:'2026-12-14'}]}));});
+    expect(screen.queryByRole('button',{name:'Stale page'})).not.toBeInTheDocument();
+    expect(request.mock.calls[2][0].path).toBe('/notepad/notes?q=result');
+  });
+
   it('focuses immediately, ignores Korean composition and Shift+Enter, and saves exactly once',async()=>{
     document.documentElement.lang='ko';
     const request=vi.fn().mockResolvedValue(reply(true,'새 메모'));
@@ -122,8 +168,9 @@ describe('Notepad',()=>{
     expect(await screen.findByRole('button',{name:'Other memo'})).toBeVisible();
     const search=screen.getByRole('searchbox',{name:'Search notes'});
     fireEvent.change(search,{target:{value:'original body'}});
-    await waitFor(()=>expect(screen.queryByRole('button',{name:'Other memo'})).not.toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button',{name:'My note'}));
+    const matchingNote=await screen.findByRole('button',{name:'My note'});
+    expect(screen.queryByRole('button',{name:'Other memo'})).not.toBeInTheDocument();
+    fireEvent.click(matchingNote);
     const edit=await screen.findByRole('textbox',{name:'Edit note'});
     expect(edit).toHaveValue(snapshot.text);
     fireEvent.change(edit,{target:{value:snapshot.text+'\nA revision'}});

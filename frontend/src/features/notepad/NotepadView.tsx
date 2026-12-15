@@ -5,8 +5,8 @@ import type {InputImage} from '../../types/taskWorkbench';
 import './notepad.css';
 
 const copy={
-  en:{title:'Notepad',new:'New note',recent:'Recent notes',search:'Search notes',noNotes:'No notes yet',noMatches:'No matching notes',titleField:'Note title',edit:'Edit note',save:'Save',optionalTitle:'Title (optional)',editHelp:'Enter to save · Shift+Enter for a new line · Paste screenshots at the cursor',listError:'Could not load notes.',openError:'Could not open this note.',conflict:'The saved note changed. Replace it with your edits?',unavailable:'The saved note is no longer available. Your draft is still here.',overwrite:'Overwrite with my edits',reload:'Reload saved version',prompt:'Write anything…',help:'Enter to organize with AI and save · Shift+Enter for a new line · Paste screenshots where you want them',saved:'Saved to Knowledge',error:'Could not save. Your note is still here.',imageError:'Could not add screenshots. Use PNG, JPEG, GIF, or WebP, up to 10 MB each and 20 MB total (8 images max).',raw:'Save without AI',organizing:'Organizing…',aiHint:'Sends this note and its screenshots to your configured AI provider.',aiError:'AI could not organize this note. Your text and screenshots are still here.'},
-  ko:{title:'메모장',new:'새 메모',recent:'최근 메모',search:'메모 검색',noNotes:'저장된 메모가 없어요.',noMatches:'일치하는 메모가 없어요.',titleField:'메모 제목',edit:'메모 편집',save:'저장',optionalTitle:'제목 (선택)',editHelp:'Enter로 저장 · Shift+Enter로 줄바꿈 · 커서 위치에 스크린샷 붙여넣기',listError:'메모 목록을 불러오지 못했어요.',openError:'이 메모를 열지 못했어요.',conflict:'저장된 원본이 바뀌었어요. 내 수정으로 덮어쓸까요?',unavailable:'저장된 원본을 열 수 없어요. 작성 중인 메모는 그대로 있어요.',overwrite:'내 수정으로 덮어쓰기',reload:'저장된 버전 다시 열기',prompt:'아무거나 적어 보세요…',help:'Enter로 AI 정리 후 저장 · Shift+Enter로 줄바꿈 · 원하는 위치에 스크린샷 붙여넣기',saved:'Knowledge에 저장했어요.',error:'저장하지 못했어요. 메모는 그대로 남아 있어요.',imageError:'스크린샷을 추가하지 못했어요. PNG, JPEG, GIF, WebP를 장당 10MB, 전체 20MB 이내로 최대 8장까지 넣을 수 있어요.',raw:'AI 없이 저장',organizing:'정리 중…',aiHint:'메모와 스크린샷을 설정된 AI 제공업체에 보냅니다.',aiError:'AI로 정리하지 못했어요. 메모와 스크린샷은 그대로 남아 있어요.'},
+  en:{title:'Notepad',new:'New note',recent:'Recent notes',loadMore:'Load older notes',loading:'Loading notes…',unknownDate:'Unknown date',search:'Search notes',noNotes:'No notes yet',noMatches:'No matching notes',titleField:'Note title',edit:'Edit note',save:'Save',optionalTitle:'Title (optional)',editHelp:'Enter to save · Shift+Enter for a new line · Paste screenshots at the cursor',listError:'Could not load notes.',openError:'Could not open this note.',conflict:'The saved note changed. Replace it with your edits?',unavailable:'The saved note is no longer available. Your draft is still here.',overwrite:'Overwrite with my edits',reload:'Reload saved version',prompt:'Write anything…',help:'Enter to organize with AI and save · Shift+Enter for a new line · Paste screenshots where you want them',saved:'Saved to Knowledge',error:'Could not save. Your note is still here.',imageError:'Could not add screenshots. Use PNG, JPEG, GIF, or WebP, up to 10 MB each and 20 MB total (8 images max).',raw:'Save without AI',organizing:'Organizing…',aiHint:'Sends this note and its screenshots to your configured AI provider.',aiError:'AI could not organize this note. Your text and screenshots are still here.'},
+  ko:{title:'메모장',new:'새 메모',recent:'최근 메모',loadMore:'이전 메모 더 보기',loading:'메모 불러오는 중…',unknownDate:'날짜 없음',search:'메모 검색',noNotes:'저장된 메모가 없어요.',noMatches:'일치하는 메모가 없어요.',titleField:'메모 제목',edit:'메모 편집',save:'저장',optionalTitle:'제목 (선택)',editHelp:'Enter로 저장 · Shift+Enter로 줄바꿈 · 커서 위치에 스크린샷 붙여넣기',listError:'메모 목록을 불러오지 못했어요.',openError:'이 메모를 열지 못했어요.',conflict:'저장된 원본이 바뀌었어요. 내 수정으로 덮어쓸까요?',unavailable:'저장된 원본을 열 수 없어요. 작성 중인 메모는 그대로 있어요.',overwrite:'내 수정으로 덮어쓰기',reload:'저장된 버전 다시 열기',prompt:'아무거나 적어 보세요…',help:'Enter로 AI 정리 후 저장 · Shift+Enter로 줄바꿈 · 원하는 위치에 스크린샷 붙여넣기',saved:'Knowledge에 저장했어요.',error:'저장하지 못했어요. 메모는 그대로 남아 있어요.',imageError:'스크린샷을 추가하지 못했어요. PNG, JPEG, GIF, WebP를 장당 10MB, 전체 20MB 이내로 최대 8장까지 넣을 수 있어요.',raw:'AI 없이 저장',organizing:'정리 중…',aiHint:'메모와 스크린샷을 설정된 AI 제공업체에 보냅니다.',aiError:'AI로 정리하지 못했어요. 메모와 스크린샷은 그대로 남아 있어요.'},
 };
 const currentLocale=():keyof typeof copy=>document.documentElement.lang.startsWith('ko')?'ko':'en';
 const marker=(id:number)=>`[[screenshot:${id}]]`;
@@ -18,6 +18,7 @@ function subscribe(onChange:()=>void){
 
 type Screenshot={id:number;size:number;image?:InputImage};
 type NoteSummary={id:string;title:string};
+type ListedNote=NoteSummary&{createdDate?:string|null};
 type SavedNote=NoteSummary&{text:string;hash:string};
 type Text=typeof copy.en;
 type SavedResult={title?:string;hash?:string;text?:string};
@@ -185,9 +186,15 @@ function MemoEditor({active,memo,t,onSaved,onReload}:{active:boolean;memo?:Saved
 }
 
 export function NotepadView({active}:{active:boolean}){
-  const t=copy[useSyncExternalStore(subscribe,currentLocale,():keyof typeof copy=> 'en')];
+  const locale=useSyncExternalStore(subscribe,currentLocale,():keyof typeof copy=> 'en');
+  const t=copy[locale];
   const [query,setQuery]=useState('');
-  const [notes,setNotes]=useState<NoteSummary[]>([]);
+  const [notes,setNotes]=useState<ListedNote[]>([]);
+  const [nextCursor,setNextCursor]=useState<string|null>(null);
+  const [paging,setPaging]=useState<'idle'|'loading'|'error'>('idle');
+  const listViewport=useRef<HTMLDivElement>(null);
+  const more=useRef<HTMLButtonElement>(null);
+  const loadMore=useRef<()=>void>(()=>{});
   const [tabs,setTabs]=useState<(SavedNote&{generation:number})[]>([]);
   const [selected,setSelected]=useState('new');
   const [refresh,setRefresh]=useState(0);
@@ -196,19 +203,64 @@ export function NotepadView({active}:{active:boolean}){
   const openedRequest=useRef(0);
   useEffect(()=>{
     if(!active)return;
-    let current=true;
-    const timer=setTimeout(()=>{
-      void (async()=>{
-        try{
-          const response=await window.llmWikiApplication.request({path:`/notepad/notes?q=${encodeURIComponent(query)}`,method:'GET'});
-          if(!response.ok)throw new Error();
-          const result=await response.json<{notes?:NoteSummary[]}>();
-          if(current){setNotes(Array.isArray(result.notes)?result.notes:[]);setListState('ready');}
-        }catch{if(current)setListState('error');}
-      })();
-    },query.trim()?160:0);
-    return ()=>{current=false;clearTimeout(timer);};
+    let current=true,cursor:string|null=null,pending=false;
+    if(listViewport.current)listViewport.current.scrollTop=0;
+    async function load(append:boolean){
+      if(!current||pending||(append&&!cursor))return;
+      pending=true;
+      if(append)setPaging('loading');
+      const after=append?cursor:null;
+      try{
+        const response=await window.llmWikiApplication.request({path:`/notepad/notes?q=${encodeURIComponent(query)}${after?'&cursor='+encodeURIComponent(after):''}`,method:'GET'});
+        if(!response.ok)throw new Error();
+        const result=await response.json<{notes?:ListedNote[];nextCursor?:string|null}>();
+        if(!current)return;
+        const page=Array.isArray(result.notes)?result.notes:[];
+        cursor=typeof result.nextCursor==='string'&&result.nextCursor&&result.nextCursor!==after?result.nextCursor:null;
+        setNotes(previous=>{
+          if(!append)return page;
+          const ids=new Set(previous.map(note=>note.id));
+          return [...previous,...page.filter(note=>!ids.has(note.id))];
+        });
+        setNextCursor(cursor);
+        setPaging('idle');
+        setListState('ready');
+      }catch{
+        if(current){
+          if(append)setPaging('error');
+          else {setNextCursor(null);setPaging('idle');setListState('error');}
+        }
+      }finally{
+        pending=false;
+      }
+    }
+    loadMore.current=()=>void load(true);
+    const timer=setTimeout(()=>void load(false),query.trim()?160:0);
+    return ()=>{current=false;clearTimeout(timer);loadMore.current=()=>{};};
   },[active,query,refresh]);
+
+  useEffect(()=>{
+    const root=listViewport.current,target=more.current;
+    if(!active||listState!=='ready'||!nextCursor||paging!=='idle'||!root||!target||typeof IntersectionObserver==='undefined')return;
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting))loadMore.current();
+    },{root,rootMargin:'0px 0px 48px 0px'});
+    observer.observe(target);
+    return ()=>observer.disconnect();
+  },[active,listState,nextCursor,paging]);
+
+  const dates=new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeZone:'UTC'});
+  const groups=new Map<string|null,ListedNote[]>();
+  for(const note of notes){
+    const key=note.createdDate??null;
+    const group=groups.get(key);
+    if(group)group.push(note);
+    else groups.set(key,[note]);
+  }
+  function dateLabel(key:string|null){
+    const day=key?new Date(`${key}T00:00:00Z`):null;
+    return day&&!Number.isNaN(day.getTime())?dates.format(day):t.unknownDate;
+  }
 
   function select(id:string){
     openedRequest.current++;
@@ -232,6 +284,7 @@ export function NotepadView({active}:{active:boolean}){
   }
   function saved(note?:SavedNote){
     if(note)setTabs(current=>current.map(tab=>tab.id===note.id?{...tab,...note}:tab));
+    setListState('loading');
     setRefresh(value=>value+1);
   }
   const allTabs=[{id:'new',title:t.new},...tabs];
@@ -253,9 +306,22 @@ export function NotepadView({active}:{active:boolean}){
         <input type="search" data-control="notepad-search" aria-label={t.search} placeholder={t.search} value={query}
           onChange={event=>{setQuery(event.target.value);setListState('loading');}} />
         <h2>{query.trim()?t.search:t.recent}</h2>
-        {listState==='error'?<p>{t.listError}</p>:listState==='ready'&&!notes.length?<p>{query.trim()?t.noMatches:t.noNotes}</p>:
-          <ul>{notes.map(note=><li key={note.id}><button type="button" data-control="notepad-open" data-entity-id={note.id} title={note.title}
-            aria-current={selected===note.id?'true':undefined} onClick={()=>void open(note.id)}>{note.title}</button></li>)}</ul>}
+        <div ref={listViewport} className="quick-notepad-note-list" data-control="notepad-note-list"
+          onScroll={event=>{
+            const el=event.currentTarget;
+            if(listState==='ready'&&paging==='idle'&&nextCursor&&el.scrollHeight-el.scrollTop-el.clientHeight<=48)loadMore.current();
+          }}>
+          {listState==='error'?<p role="alert">{t.listError}</p>:listState==='ready'&&!notes.length?
+            <p>{query.trim()?t.noMatches:t.noNotes}</p>:listState==='ready'&&[...groups].map(([day,group])=>
+              <section key={day??'unknown'} aria-labelledby={`notepad-date-${day??'unknown'}`}>
+                <h3 id={`notepad-date-${day??'unknown'}`}>{dateLabel(day)}</h3>
+                <ul>{group.map(note=><li key={note.id}><button type="button" data-control="notepad-open" data-entity-id={note.id} title={note.title}
+                  aria-current={selected===note.id?'true':undefined} onClick={()=>void open(note.id)}>{note.title}</button></li>)}</ul>
+              </section>)}
+          {listState==='ready'&&paging==='error'&&<p role="alert">{t.listError}</p>}
+          {listState==='ready'&&nextCursor&&<button type="button" ref={more} data-control="notepad-load-older" className="quick-notepad-action"
+            disabled={paging==='loading'} onClick={()=>loadMore.current()}>{paging==='loading'?t.loading:t.loadMore}</button>}
+        </div>
         {openError&&<p role="alert">{t.openError}</p>}
       </aside>
       <div className="quick-notepad-workspace">

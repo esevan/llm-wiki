@@ -15,6 +15,7 @@ const manifest: readonly ControlSpec[] = [
   { ...existing('notepad-input', 'F1', '[data-control="notepad-input"]', 'frontend/src/features/notepad/NotepadView.tsx', "'notepad-input'", 'Enter organizes and saves the note with the configured AI, then clears the input'), kind: 'textarea' },
   task('notepad-save-raw', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Saves the current memo and screenshots without calling AI', 'Requires a memo and all screenshots loaded'),
   { ...task('notepad-search', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Filters saved memos by title or body'), kind: 'input' },
+  task('notepad-load-older', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Appends the next page of saved memos', 'Disabled while the next page is loading'),
   task('notepad-open', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Opens the selected memo in a tab'),
   task('notepad-tab', 'F1', 'frontend/src/features/notepad/NotepadView.tsx', 'Switches between the composer and opened memos'),
   { ...existing('notepad-edit-body', 'F1', '[data-control="notepad-edit-body"]', 'frontend/src/features/notepad/NotepadView.tsx', "'notepad-edit-body'", 'Changes the selected memo body'), kind: 'textarea' },

@@ -363,7 +363,7 @@ fn memo_entries(dir: &Path) -> Result<impl Iterator<Item = std::fs::DirEntry>, (
         }))
 }
 
-fn read_memo_id(path: &Path) -> Option<uuid::Uuid> {
+fn read_memo_metadata(path: &Path) -> Option<serde_yaml::Mapping> {
     // Only read frontmatter while looking up a memo, not every memo body.
     if !path
         .symlink_metadata()
@@ -389,7 +389,28 @@ fn read_memo_id(path: &Path) -> Option<uuid::Uuid> {
         }
         header.push_str(&line);
     }
-    memo_id(path, &serde_yaml::from_str(&header).ok()?)
+    serde_yaml::from_str(&header).ok()
+}
+
+fn read_memo_id(path: &Path) -> Option<uuid::Uuid> {
+    memo_id(path, &read_memo_metadata(path)?)
+}
+
+const CREATED_KEY: &str = "llm_wiki_memo_created_at";
+
+fn memo_creation(
+    path: &Path,
+    metadata: &serde_yaml::Mapping,
+) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+    metadata
+        .get(CREATED_KEY)
+        .and_then(serde_yaml::Value::as_str)
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .or_else(|| {
+            let file = std::fs::symlink_metadata(path).ok()?;
+            let time = file.created().or_else(|_| file.modified()).ok()?;
+            Some(chrono::DateTime::<chrono::Local>::from(time).fixed_offset())
+        })
 }
 
 // Never grant the editor a general Vault file-write capability.
@@ -440,32 +461,54 @@ pub(super) fn list(app: &NativeApplication, input: &Value) -> NativeResponse {
     let Ok(root) = app.vault.canonicalize() else {
         return failure(404, "vault_unavailable");
     };
+    let cursor = input["cursor"].as_str().filter(|value| !value.is_empty());
+    if cursor.is_some_and(|value| value.len() > 100 || !value.is_ascii()) {
+        return failure(400, "invalid_note_cursor");
+    }
     let directory = root.join("Knowledge/Notes");
     if !directory.exists() {
         return NativeResponse {
             status: 200,
-            body: json!({"notes":[]}),
+            body: json!({"notes":[],"nextCursor":null}),
         };
     }
     let Ok(entries) = memo_entries(&directory) else {
         return failure(404, "notes_unavailable");
     };
-    let mut entries: Vec<_> = entries
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect();
-    entries.sort_unstable_by(|a, b| b.cmp(a));
     let mut counts = BTreeMap::new();
-    let entries: Vec<_> = entries
-        .into_iter()
-        .filter_map(|(_, path)| {
-            let id = read_memo_id(&path)?;
+    let mut entries: Vec<_> = entries
+        .filter_map(|entry| {
+            let path = entry.path();
+            let metadata = read_memo_metadata(&path)?;
+            let id = memo_id(&path, &metadata)?;
             *counts.entry(id).or_insert(0usize) += 1;
-            Some((path, id))
+            let created = memo_creation(&path, &metadata);
+            // Keep the original local calendar day from dated filenames, including synced copies.
+            let date = path
+                .file_stem()
+                .and_then(|stem| stem.to_str()?.split_once(' '))
+                .filter(|(prefix, _)| {
+                    prefix.len() == 6 && prefix.bytes().all(|b| b.is_ascii_digit())
+                })
+                .and_then(|(prefix, _)| chrono::NaiveDate::parse_from_str(prefix, "%y%m%d").ok())
+                .or_else(|| created.map(|value| value.date_naive()));
+            let instant = created
+                .map(|value| {
+                    value
+                        .with_timezone(&chrono::Utc)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+                })
+                .unwrap_or_default();
+            let day = date.map(|value| value.to_string());
+            let key = format!("{}|{instant}|{id}", day.as_deref().unwrap_or("0000-00-00"));
+            Some((key, path, id, day))
         })
         .collect();
-    let notes = entries
+    entries.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    let mut page = entries
         .into_iter()
-        .filter_map(|(path, id)| {
+        .filter(|(key, _, _, _)| cursor.is_none_or(|after| key.as_str() < after))
+        .filter_map(|(key, path, id, day)| {
             if counts.get(&id) != Some(&1) {
                 return None;
             }
@@ -481,13 +524,20 @@ pub(super) fn list(app: &NativeApplication, input: &Value) -> NativeResponse {
                     return None;
                 }
             }
-            Some(json!({"id":id,"title":title}))
+            Some((key, json!({"id":id,"title":title,"createdDate":day})))
         })
-        .take(MEMO_LIMIT)
+        .take(MEMO_LIMIT + 1)
         .collect::<Vec<_>>();
+    let next_cursor = if page.len() > MEMO_LIMIT {
+        page.pop();
+        page.last().map(|(key, _)| key.clone())
+    } else {
+        None
+    };
+    let notes: Vec<_> = page.into_iter().map(|(_, note)| note).collect();
     NativeResponse {
         status: 200,
-        body: json!({"notes":notes}),
+        body: json!({"notes":notes,"nextCursor":next_cursor}),
     }
 }
 
@@ -544,10 +594,18 @@ fn save_edit(
     let Some(relative) = memo_path(&path) else {
         return edit_conflict(None);
     };
-    let Some((header, _, mut metadata)) = memo_parts(&original) else {
+    let Some((header, previous_body, mut metadata)) = memo_parts(&original) else {
         return edit_conflict(None);
     };
-    let markdown = if metadata.get("title").and_then(serde_yaml::Value::as_str) == Some(title) {
+    let same_title = metadata.get("title").and_then(serde_yaml::Value::as_str) == Some(title);
+    let original_creation = (previous_body != body || !same_title)
+        .then(|| memo_creation(&path, &metadata))
+        .flatten()
+        .filter(|_| !metadata.contains_key(CREATED_KEY));
+    if let Some(created) = original_creation {
+        metadata.insert(CREATED_KEY.into(), created.to_rfc3339().into());
+    }
+    let markdown = if same_title && original_creation.is_none() {
         format!("{header}{body}")
     } else {
         metadata.insert("title".into(), title.into());
@@ -670,20 +728,30 @@ pub(super) async fn save(app: &NativeApplication, input: Value) -> NativeRespons
     }
     let title = requested_title.unwrap_or(&title);
     let safe_title = serde_json::to_string(title).expect("a string is serializable");
-    let markdown = format!(
-        "---\ntitle: {safe_title}\nllm_wiki_memo_id: {}\n---\n\n{body}",
-        input.operation_id
-    );
+    let markdown = |created: Option<&str>| {
+        let stamp = created
+            .map(|value| format!("{CREATED_KEY}: {value}\n"))
+            .unwrap_or_default();
+        format!(
+            "---\ntitle: {safe_title}\nllm_wiki_memo_id: {}\n{stamp}---\n\n{body}",
+            input.operation_id
+        )
+    };
     let saved = note_directory(&app.vault, !assets.is_empty()).and_then(|root| {
         let _guard = EDIT_LOCK.lock().map_err(|_| ())?;
         if let Some((path, original)) = memo_file(&root, input.operation_id)? {
             // Keep idempotent retries from creating another file under a new title.
-            return if original == markdown {
+            let (_, _, metadata) = memo_parts(&original).ok_or(())?;
+            let stamp = metadata
+                .get(CREATED_KEY)
+                .and_then(serde_yaml::Value::as_str);
+            return if original == markdown(stamp) {
                 memo_path(&path).ok_or(())
             } else {
                 Err(())
             };
         }
+        let now = chrono::Local::now();
         let filename = document_filename::dated_stem(
             title,
             if input.locale.starts_with("ko") {
@@ -691,7 +759,7 @@ pub(super) async fn save(app: &NativeApplication, input: Value) -> NativeRespons
             } else {
                 "Memo"
             },
-            chrono::Local::now().date_naive(),
+            now.date_naive(),
         );
         let path = document_filename::available(&root.join("Knowledge/Notes"), &filename)
             .map_err(|_| ())?;
@@ -701,7 +769,7 @@ pub(super) async fn save(app: &NativeApplication, input: Value) -> NativeRespons
             write_asset(&root.join("Knowledge/Notes"), asset)?;
         }
         adapter
-            .publish(&relative, None, &markdown)
+            .publish(&relative, None, &markdown(Some(&now.to_rfc3339())))
             .map_err(|_| ())?;
         Ok(relative)
     });
@@ -924,6 +992,39 @@ mod tests {
         assert!(!app.vault.join("Knowledge/Notes").exists());
     }
 
+    #[test]
+    fn lists_creation_days_and_pages_search_without_splitting_ties() {
+        let (_root, app) = application();
+        let root = note_directory(&app.vault, false).unwrap();
+        let directory = root.join("Knowledge/Notes");
+        for index in 1..=33 {
+            let id = uuid::Uuid::from_u128(index);
+            let day = if index == 1 { "261213" } else { "261214" };
+            std::fs::write(
+                directory.join(format!("{day} Note {index}.md")),
+                format!("---\ntitle: Note {index}\nllm_wiki_memo_id: {id}\n{CREATED_KEY}: 2026-12-14T10:00:00-06:00\n---\n\nshared term"),
+            ).unwrap();
+        }
+        let first = list(&app, &json!({"query":"shared term"})).body;
+        let notes = first["notes"].as_array().unwrap();
+        assert_eq!(notes.len(), MEMO_LIMIT);
+        assert_eq!(notes[0]["id"], uuid::Uuid::from_u128(33).to_string());
+        assert!(notes.iter().all(|note| note["createdDate"] == "2026-12-14"));
+        // Deleting the boundary note between calls must not reset or skip a page.
+        std::fs::remove_file(directory.join("261214 Note 4.md")).unwrap();
+        let second = list(
+            &app,
+            &json!({"query":"shared term","cursor":first["nextCursor"]}),
+        )
+        .body;
+        let older = second["notes"].as_array().unwrap();
+        assert_eq!(older.len(), 3);
+        assert_eq!(older[0]["id"], uuid::Uuid::from_u128(3).to_string());
+        assert_eq!(older[2]["createdDate"], "2026-12-13");
+        assert!(second["nextCursor"].is_null());
+        assert!(list(&app, &json!({"query":"unmatched"})).body["nextCursor"].is_null());
+    }
+
     #[tokio::test]
     async fn recent_memo_search_and_edits_are_scoped_and_preserve_attachments_and_metadata() {
         let (_root, app) = application();
@@ -947,7 +1048,10 @@ mod tests {
         )
         .unwrap();
         let matches = list(&app, &json!({"query":"회의 키워드"})).body;
-        assert_eq!(matches["notes"], json!([{"id":first,"title":"회의 메모"}]));
+        assert_eq!(
+            matches["notes"],
+            json!([{"id":first,"title":"회의 메모","createdDate":chrono::Local::now().date_naive().to_string()}])
+        );
         assert_eq!(
             list(&app, &json!({"query":"another"})).body["notes"][0]["id"],
             second.to_string()
