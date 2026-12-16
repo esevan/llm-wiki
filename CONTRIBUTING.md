@@ -18,7 +18,7 @@ Leave a clear chain of evidence: domain model, user-visible behavior, persisted 
 
 - After repeated failures, stop blind retries. Preserve the failure, narrow the cause with evidence and a hypothesis, then make the smallest useful change.
 - Choose models by total delegation, context, execution, and rerun cost. Start with the cheapest fitting model and raise capability only at a demonstrated bottleneck.
-- For application code or test changes, use a dedicated task worktree. Run relevant incremental checks, then run the release build and packaged full E2E once after final implementation and documentation changes. Do not repeat passing checks without new changes or failure evidence; documentation-only changes need documentation checks.
+- For application code or test changes, use a dedicated task worktree. Start with focused tests. If a material native or packaging risk remains, build once after final changes and run only the relevant packaged E2E scenarios. Run the full suite only when focused scenarios cannot cover a concrete, broad risk. Do not repeat passing checks without new changes or failure evidence; documentation-only changes need documentation checks.
 - Use the [desktop E2E runbook](docs/testing/desktop-e2e-runbook.md) and its repeatable `--list`, `--scenario`, `--full`, `--artifact-dir`, and `--keep-state` commands.
 - Completion means claims match the actual artifact, code, and documentation. Report verification and distinguish fake-provider checks from real-provider quality claims.
 

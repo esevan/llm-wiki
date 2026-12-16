@@ -1,5 +1,7 @@
 # Task-centered MCP remediation implementation plan
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 **Date:** 2026-09-12
 **Status:** Implementation, final checks, signed macOS release, full packaged E2E and local
 app/plugin installation complete after GPT-6 Astra/high planning review. See the

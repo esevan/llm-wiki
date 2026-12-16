@@ -1,5 +1,7 @@
 # Knowledge revision chat verification
 
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
 This feature extends SpecKit020 with explicit diagnostic chat proposals while
 preserving immutable versions and feature 021's publication authority. It does
 not reinterpret private review notes as conversation or source evidence.

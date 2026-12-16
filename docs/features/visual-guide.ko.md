@@ -2,18 +2,17 @@
 
 [English](visual-guide.md) | **한국어**
 
-2026-10-21 통합 소스 `584ae3c`의 전체 App과 실제 runtime을 비영구 WKWebView에서
-공통 CSS·번들 글꼴·합성 API 응답으로 렌더링했습니다. 설치 앱 캡처가 아니며 사용자 DB,
-실제 모델이나 API 키를 사용하지 않았습니다.
-[이미지 목록과 재현 절차](../testing/documentation-image-audit.md)를 참고하세요.
+2026-12-16 기준 소스 `3898f3f`의 화이트 UI입니다. 실제 App을 macOS WKWebView에서 합성 데이터로 렌더링했습니다. 설치 앱이나 실제 AI 서비스에서 촬영한 화면은 아닙니다.
+
+[화면 재현 방법](../testing/current-ui-capture.md)
 
 ## 1. 아이디어를 Capture하거나 Task로 등록하기
 
-기본 내비게이션은 **Workbench**, **Vault 검색**, **나침반**, **AI 설정**으로 이동합니다.
-Workbench 입력을 Capture로 저장하거나 Task로 등록합니다. 진행 중 작업, 최근 완료와
-보류 작업을 보드에서 확인합니다. **진행 중인 작업에 Focus**로 현재 작업 공간을 넓힙니다.
+사이드바에서 **워크벤치**, **나침반**, **Vault 검색**, **메모장**, **보고서**, **AI 설정**을 엽니다.
 
-![합성 진행 중·완료·보류 Task가 있는 전체 App Workbench](images/integrated-workbench.ko.jpg)
+Workbench 입력은 Capture로 저장하거나 Task로 등록할 수 있습니다. 진행 중·최근 완료·보류 작업은 보드에서 확인합니다. **진행 중인 작업에 Focus**로 현재 작업 공간을 넓힙니다.
+
+![합성 진행 중·완료·보류 Task가 있는 전체 App Workbench](images/white-workbench.ko.jpg)
 
 *입력 아래에는 진행 중 작업과 최근 완료가 표시되고 보류 영역은 접혀 있습니다.*
 
@@ -26,10 +25,7 @@ Workbench 입력을 Capture로 저장하거나 Task로 등록합니다. 진행 �
 프리뷰 위치에서 계속 편집할 수 있으며 중복 정의 영역은 제거됐습니다. 목표, 완료 기준,
 범위, 제약, 접근법과 가정을 검토한 뒤 Task에 적용합니다.
 
-![작업 초안과 넓어진 대화 영역이 함께 있는 Task 다듬기 탭](images/integrated-preview.ko.jpg)
-
-*1440px 화면의 대화 영역은 약 429px입니다. 프리뷰와 Knowledge 채팅은 같은 폭을 사용하며
-1920px에서는 약 583px, 2560px에서는 720px입니다.*
+![작업 초안과 넓어진 대화 영역이 함께 있는 Task 다듬기 탭](images/white-preview.ko.jpg)
 
 `@`로 저장된 문서나 절을 멘션합니다. 정확한 문서 버전과 출처 역할을 구분해 보존합니다.
 메시지 전송, 출처 발견이나 초안 열기만으로 제안을 적용하지 않습니다. 저장된 초안 편집과
@@ -44,7 +40,7 @@ Workbench 입력을 Capture로 저장하거나 Task로 등록합니다. 진행 �
 다듬기 대화를 사용하고 검토에서는 완료와 Knowledge를 검토합니다. 채팅 응답이 Task를
 완료하거나 발행하지는 않습니다.
 
-![합성 작업 기록이 저장된 Task 작업 탭](images/integrated-task.ko.jpg)
+![합성 작업 기록이 저장된 Task 작업 탭](images/white-task.ko.jpg)
 
 *저장된 Work Log는 합성 출처·버전 확인을 설명합니다. 체크만으로 실제 수행이나 검증을
 증명하지 않습니다.*
@@ -61,14 +57,13 @@ Task 완료 후 검토에는 비공개 Knowledge 초안과 별도의 수정 대�
 수정을 요청할 수 있으며 아래 이미지의 입력은 아직 전송하지 않은 상태입니다. 비공개 의견은
 별도 기록이며 저장만으로 채팅을 전송하지 않습니다.
 
-![비공개 Knowledge 초안과 넓어진 수정 채팅](images/integrated-knowledge.ko.jpg)
+![비공개 Knowledge 초안과 넓어진 수정 채팅](images/white-knowledge.ko.jpg)
 
-응답으로 받은 제안을 비교한 뒤 적용합니다. 적용은 비공개 새 버전을 추가합니다. 발행에는
-별도의 아카이브 제안과 정확한 파일에 대한 명시적 승인이 계속 필요합니다.
+응답으로 받은 제안을 비교한 뒤 적용하면 비공개 버전이 추가됩니다. 발행은 검토 탭에서 별도로 실행합니다.
 
-![변경 문장과 비공개 적용 동작이 표시된 Knowledge 수정 제안](images/integrated-knowledge-compare.ko.jpg)
+![변경 문장과 비공개 적용 동작이 표시된 Knowledge 수정 제안](images/white-knowledge-compare.ko.jpg)
 
-![합성 수정 제안을 적용한 새 비공개 Knowledge 버전](images/integrated-knowledge-applied.ko.jpg)
+![합성 수정 제안을 적용한 새 비공개 Knowledge 버전](images/white-knowledge-applied.ko.jpg)
 
 *적용한 초안도 비공개입니다. 이 캡처는 네이티브 발행·출처 색인이나 실제 모델의 올바른
 수정 능력을 검증하지 않습니다.*
@@ -77,12 +72,16 @@ Task 완료 후 검토에는 비공개 Knowledge 초안과 별도의 수정 대�
 [검토 후 지식 아카이빙](knowledge-archive.ko.md),
 [완료와 Knowledge](completion-writeback-archive.ko.md)를 참고하세요.
 
+## 5. Vault 문서 열기, 메모 수정, 보고서 작성
+
+**Vault 검색 → 폴더**에서 폴더 트리 옆으로 Markdown 원문을 엽니다. **메모장** 왼쪽에는 날짜로 묶은 최근 메모가, 위에는 편집 탭이 있습니다. **보고서**는 창이 넓으면 작성 조건과 최근 보고서를 나란히 표시합니다.
+
+![Vault 폴더 트리와 Markdown 읽기 창](images/white-search.ko.jpg)
+
+![날짜별 최근 메모와 기존 메모 편집 탭](images/white-notepad.ko.jpg)
+
+![작성 조건과 최근 보고서 목록](images/white-reports.ko.jpg)
+
 ## 역사적 화면 기록
 
-기존 `current-*` JPEG와 이전 PNG는 당시 인터페이스 기록으로 변경하지 않았습니다.
-[네이티브 캡처 manifest](../testing/evidence/current-interface.json),
-[언어 캡처 manifest](../testing/evidence/docs-language-consistency.json),
-[입력 레이아웃 기록](../testing/evidence/capture-entry-layout.json)은 각 과거 기준선을 설명하며
-위의 새 이미지에 대한 기록이 아닙니다. 이 기준선의 충돌 검토는 App에 연결되지 않은
-컴포넌트·API 계약으로 남아 있으므로 옛 이미지를 역사 자료로 표시하고 현재 Task 화면처럼
-재현하지 않았습니다.
+예전 스크린샷과 [10월 이미지 점검 기록](../testing/documentation-image-audit.md)은 당시 기록입니다. 별도 충돌 검토 구성요소는 현재 Task 탭으로 표시하지 않습니다.

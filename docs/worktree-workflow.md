@@ -37,5 +37,4 @@ task-local installation before running `npm ci`. If it changes the embedding man
 shared model binaries before `npm run prepare:embedding`. Cargo safely serializes access to its
 shared target directory and invalidates changed crates through its normal fingerprints.
 
-During implementation, use focused and incremental checks. Run `npm run tauri:build` followed by
-`npm run test:desktop` once after the final source and documentation state is ready.
+Start with focused checks. Build once after the final changes and run selected packaged scenarios only when a material native or packaging risk remains. For docs-only changes, check content, links and any new screenshots.

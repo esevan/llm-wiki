@@ -2,9 +2,9 @@
 
 **English** | [한국어](knowledge-distillation.ko.md)
 
-![Knowledge revision comparison](images/integrated-knowledge-compare.en.jpg)
+![Knowledge revision comparison](images/white-knowledge-compare.en.jpg)
 
-## Detailed experience essays and optional claims (2026-11-05)
+## Experience essays and optional claims
 
 New drafts and chat revisions request detailed first-person experience essays:
 what I tried, what I did, recorded alternatives and decisions, what happened,
@@ -33,7 +33,7 @@ registered prompt version; older-version requests require a new draft request.
 Review the resulting essay and warnings before applying or publishing it.
 
 
-## Publication and source policy update (2026-10-21)
+## Publication and source policy
 
 User experience and explanation are primary user-reported sources.
 A chat message containing such a report is captured with its author and exact words;

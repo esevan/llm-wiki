@@ -1,5 +1,7 @@
 # Button interaction evidence
 
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
 > **Scope note:** This matrix combines current Task controls with loaded legacy runtime bindings. Rows naming board, Problem, Solution, Explore, manual transition, or completed-workspace actions are technical compatibility evidence only unless the current Task interface renders that control.
 
 This audit follows action contracts rather than counting raw `<button>` strings.

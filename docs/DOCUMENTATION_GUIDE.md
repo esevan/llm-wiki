@@ -19,7 +19,9 @@ Use this guide after every completed task to keep repository documentation align
 2. Review the matching rows above and update each affected document in the same task.
 3. Keep English and Korean counterparts aligned when a paired document exists.
 4. Update feature-guide links when a guide is added, moved, or renamed.
-5. If no document needs an edit, say that the guide was reviewed and no update was needed in the final handoff.
+5. Recheck the final tree for stale labels, unreachable relative links or images, and EN/KO drift. For UI captures, validate the rendered screen and identify whether it came from an installed app or a synthetic fixture.
+6. Preserve dated plans, test evidence, and evidence hashes as historical records; label and link them rather than silently presenting them as current UI.
+7. If no document needs an edit, state that the guide was reviewed in the handoff.
 
 ## Writing standard
 

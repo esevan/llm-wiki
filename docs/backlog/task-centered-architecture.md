@@ -1,5 +1,7 @@
 # Task-centered architecture backlog
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 **Recorded:** 2026-09-08
 
 This is follow-up architecture work, deliberately deferred from the Task-centered Workbench

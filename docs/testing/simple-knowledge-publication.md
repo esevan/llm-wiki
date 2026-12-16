@@ -1,5 +1,7 @@
 # Simple Knowledge publication verification
 
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
 Base: 05898501a319815f4ff911f1eedd5719e8adb9b7 (fetched origin/main).
 Dedicated worktree: .worktrees/simple-knowledge-publication.
 

@@ -103,16 +103,13 @@ node scripts/install_macos_app.mjs --replace --accept-designated-requirement-cha
 
 ## Release 확인
 
-각 release candidate에서 signed build 뒤에 Task 중심 packaged scenario 행렬을 실행합니다.
-Capture, Work Log, refinement, 관계, review, publication, 재실행 지속성, locale/layout은 각각
-별도 임시 home, SQLite database, Vault에서 실행됩니다. 한 case를 조사하려면
-`npm run test:desktop -- --scenario task-refinement`을 사용하세요.
+서명된 릴리스 빌드에서 변경 범위에 해당하는 데스크톱 시나리오를 실행합니다. 선별 시나리오로 구체적인 광범위 위험을 검증할 수 없을 때만 전체 제품 테스트를 사용하세요.
 
 시나리오 목록, 집중 실행, 아티팩트 보존 및 전체 커버리지 명령은 [데스크톱 E2E 실행 안내](testing/desktop-e2e-runbook.ko.md)를 참고하세요.
 
 ```text
 npm run tauri:build
-npm run test:desktop
+npm run test:desktop -- --scenario task-refinement
 npm run review:ui -- --reuse-build
 codesign -dvvv "/Applications/LLM Wiki.app"
 codesign -d -r- "/Applications/LLM Wiki.app"

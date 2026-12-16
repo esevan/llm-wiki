@@ -1,5 +1,7 @@
 # MCP Task-Centered DB Migration Plan
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 Status: v9 implemented; populated migration, rollback and recovery fixtures pass
 Scope: schema and data migration review only; application implementation is separate
 Reviewed: 2026-09-12

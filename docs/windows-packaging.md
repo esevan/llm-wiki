@@ -56,12 +56,12 @@ an unsuccessful exit code, and reports MSI code 3010 as a successful install tha
 ## Post-install verification
 
 1. Launch **LLM Wiki** from the Start menu.
-2. Confirm that the first install uses a borderless transparent animation over the centered app,
-   then choose an existing Markdown folder from **Skip intro** or **Choose Vault**.
+2. On a first install, confirm the white welcome opens without a window border. Use **Skip intro**
+   or **Choose Vault** to open the native Markdown folder picker.
 3. Confirm that Workbench opens without a terminal, Python process, or localhost service.
 4. Create a Capture, close the app, relaunch it, and confirm that the Capture remains and the Vault
    picker and welcome animation do not reopen.
-5. Put a Markdown file in the selected Vault, select **Vault Search**, enable
+5. Put a Markdown file in the selected Vault, select **Search vault**, enable
    semantic search, and confirm that the note is returned after background indexing.
 6. Open AI Setup and confirm that an API key is reported only as configured/not configured; its value
    is never returned to React.

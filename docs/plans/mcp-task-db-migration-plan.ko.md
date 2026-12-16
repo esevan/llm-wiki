@@ -1,5 +1,7 @@
 # MCP Task 중심 DB 마이그레이션 계획
 
+> 당시의 계획·전환·검증 기록입니다. 현재 화면은 [기능 문서](../features/README.ko.md)를 참고하세요.
+
 상태: v9 구현 완료; 데이터가 있는 migration·rollback·recovery fixture 통과
 범위: 스키마와 데이터 마이그레이션 검토만 포함하며 구현은 별도 작업
 검토일: 2026-09-12

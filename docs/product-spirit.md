@@ -22,13 +22,11 @@ inspectable; it does not create or advance workflow records.
 
 The workspace uses white surfaces, thin gray dividers, and restrained navy accents; status and relationship colors still carry meaning.
 
+See the [current visual guide](features/visual-guide.md) for Workbench, Task, and Vault screenshots.
+
 Capture remains deliberately small. The Workbench keeps current Tasks visible and gives in-progress
 work a dedicated highlight. Detail, validation, and completion controls
 appear only when the current decision needs them.
-
-![The Workbench keeps Capture light and makes current Tasks easy to resume](features/images/integrated-workbench.en.jpg)
-
-> Screenshot: full App rendered in an isolated nonpersistent WKWebView on 2026-10-21 with synthetic data, shared CSS/fonts and production runtime. This is browser fixture evidence. [Capture audit](testing/documentation-image-audit.md).
 
 ## 3. Resume where you left off.
 
@@ -40,10 +38,6 @@ workflow lineage. Generated text is requested in the active language; authored W
 and legacy content remain readable in their original form. Managed Knowledge has a separate,
 explicit Korean reading flow and does not change its English canonical Markdown.
 
-![A Task detail preserves the latest Work Log and validation context](features/images/integrated-task.en.jpg)
-
-![Task Refine keeps the work preview beside the conversation](features/images/integrated-preview.en.jpg)
-
 ## 4. Private process, portable knowledge.
 
 Chats, drafts, refinements, progress, and completed-work decisions remain private local process.
@@ -53,8 +47,6 @@ without LLM Wiki and can be searched as Knowledge for future conflict review.
 App-managed Knowledge uses English Markdown as its canonical portable source. A Korean reading
 version is derived on request and can be reused only for the exact current source; it never replaces
 or rewrites the canonical file.
-
-![A corrected Knowledge draft remains private until separate publication approval](features/images/integrated-knowledge-applied.en.jpg)
 
 ## 5. Understand the work, never score the worker.
 

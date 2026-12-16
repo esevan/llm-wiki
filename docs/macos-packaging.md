@@ -109,16 +109,13 @@ opening the same folder.
 
 ## Release verification
 
-For every release candidate, run the Task-centred packaged scenario matrix after the signed build.
-It uses separate temporary homes, SQLite databases, and Vaults for capture, Work Log,
-refinement, relationships, review, publication, relaunch persistence, and locale/layout cases.
-To investigate one case, pass `-- --scenario task-refinement` to `npm run test:desktop`.
+Run the packaged scenarios that cover the release changes after the signed build. Use the full suite only when a concrete, broad risk cannot be covered by a focused set.
 
 See the [desktop E2E runbook](testing/desktop-e2e-runbook.md) for scenario discovery, focused subsets, artifact retention, and the strict full-suite command.
 
 ```text
 npm run tauri:build
-npm run test:desktop
+npm run test:desktop -- --scenario task-refinement
 npm run review:ui -- --reuse-build
 codesign -dvvv "/Applications/LLM Wiki.app"
 codesign -d -r- "/Applications/LLM Wiki.app"

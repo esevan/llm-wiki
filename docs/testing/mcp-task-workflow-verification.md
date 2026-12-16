@@ -1,5 +1,7 @@
 # Task-centered MCP remediation verification
 
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
 [한국어](mcp-task-workflow-verification.ko.md) | **English**
 
 Date: 2026-09-12. Implementation, macOS release verification and local installation are complete.

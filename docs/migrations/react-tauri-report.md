@@ -1,5 +1,7 @@
 # React and native Tauri migration report
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 See the [native completeness audit](native-completeness-audit.md) for the clean-code, parity,
 performance, stability, Python-runtime, platform, and UX review.
 

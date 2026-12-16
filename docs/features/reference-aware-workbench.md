@@ -2,7 +2,7 @@
 
 [한국어](reference-aware-workbench.ko.md) | **English**
 
-![Task Refine with the work preview and conversation, without duplicated definitions](images/integrated-preview.en.jpg)
+![Task Refine with the work preview and conversation, without duplicated definitions](images/white-preview.en.jpg)
 
 *Full App with synthetic data in a nonpersistent WKWebView; browser fixture evidence.*
 

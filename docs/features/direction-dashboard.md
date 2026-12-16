@@ -4,9 +4,9 @@
 
 > **Understand the work, never score the worker.**
 
-![Compass records direction without turning activity into a worker score](images/integrated-compass.en.jpg)
+![Compass records direction without turning activity into a worker score](images/white-compass.en.jpg)
 
-> Screenshot: full App rendered in an isolated nonpersistent WKWebView on 2026-10-21 with synthetic data, shared CSS/fonts and production runtime. This is browser fixture evidence. [Capture audit](../testing/documentation-image-audit.md).
+> Current interface rendered with synthetic data in macOS WebKit; not an installed-app capture.
 
 Compass stores goals, evidence-backed Problem importance, immutable milestone events, and aggregate
 direction signals. These signals describe how work relates to goals; they are not productivity

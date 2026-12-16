@@ -5,9 +5,9 @@
 > **Resume where you left off.** Language changes preserve the current surface, input, and workflow
 > lineage instead of making the user start over.
 
-![The Workbench uses the selected system language while preserving authored content](images/integrated-workbench.en.jpg)
+![The Workbench uses the selected system language while preserving authored content](images/white-workbench.en.jpg)
 
-> Screenshot: full App rendered in an isolated nonpersistent WKWebView on 2026-10-21 with synthetic data, shared CSS/fonts and production runtime. This is browser fixture evidence. [Capture audit](../testing/documentation-image-audit.md).
+> Current interface rendered with synthetic data in macOS WebKit; not an installed-app capture.
 
 LLM Wiki supports Korean and English throughout the application. The language control is available
 from every primary surface. A change updates interface text immediately, keeps the current view and

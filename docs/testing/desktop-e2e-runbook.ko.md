@@ -36,7 +36,7 @@ npm run test:desktop -- --scenario task-refinement --artifact-dir .tmp/refinemen
 
 시나리오 등록은 [러너 레지스트리](../../scripts/desktop_e2e_helpers.mjs)와 [앱 시나리오 디스패처](../../frontend/src/test/desktopScenario.ts) 양쪽에 반영합니다. 커버리지 확장 기준은 [상호작용 검증 문서](interactive-coverage.md)를 참고하세요. 역사 수치를 릴리스 보고서에 복사하지 말고, 최종 registry와 생성한 coverage artifact를 사용하세요.
 
-이 검증은 가짜 제공자를 사용하므로 실제 AI 응답의 품질·속도를 보장하지 않습니다. 이번 패키징 실행 증거는 macOS에서 확보했으며 Windows/Linux 실기기 검증은 별도입니다.
+가짜 제공자로 실제 AI 응답의 품질이나 속도를 검증할 수는 없습니다. 패키징 검증 결과는 커밋과 플랫폼을 함께 기록하세요. macOS에서 통과해도 Windows나 Linux 검증을 대신하지 않습니다.
 
 ## 렌더링된 작업 공간 레이아웃 검사
 

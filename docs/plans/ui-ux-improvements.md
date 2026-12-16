@@ -1,5 +1,7 @@
 # UI/UX Improvement Implementation Plan
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 > **Execution status — implementation, packaged E2E, and documentation captures complete.** Draft protection,
 > window-size layout, selected-locale copy, focus/IME composition guards, and Queue recovery are implemented.
 > Real Korean IME, VoiceOver, and OS reduced-motion manual verification remain unverified.

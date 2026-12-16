@@ -4,6 +4,8 @@
 
 An approved local MCP connection can read and propose changes to the same Task-centered work records as the desktop Workbench. It works through explicit connection scopes and topic membership; it does not expose the Vault, app database, or credentials as unrestricted files.
 
+**AI setup → Chat connections** authorizes Codex or ChatGPT desktop to connect to LLM Wiki. This screen does not install or register external MCP servers for Wiki to call.
+
 ## Task proposals and review
 
 A chat can capture a thought, propose a Task action, add a checkpoint, or propose a completion or Knowledge action. The proposal identifies its Task and expected revision. When Problem context is needed, it carries an exact Problem revision as optional provenance; a Task does not need a Problem parent.

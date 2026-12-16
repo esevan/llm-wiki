@@ -2,7 +2,7 @@
 
 **한국어** | [English](reference-aware-workbench.md)
 
-![중복 정의 없이 작업 초안과 대화를 보여주는 다듬기 탭](images/integrated-preview.ko.jpg)
+![중복 정의 없이 작업 초안과 대화를 보여주는 다듬기 탭](images/white-preview.ko.jpg)
 
 *전체 App·합성 데이터의 비영구 WKWebView 캡처입니다. 설치 앱 캡처가 아닙니다.*
 

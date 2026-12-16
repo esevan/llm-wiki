@@ -1,33 +1,15 @@
-# Documentation Refresh Checklist
+# Documentation refresh checklist
 
-**Started**: 2026-08-21
-**Scope**: Bring Spec Kit artifacts and user-facing feature documentation in line with the current, implemented LLM Wiki workbench.
+1. Inventory root documentation, `docs/`, its relative links and its image references.
+2. Compare active instructions to the current application, native commands, CI,
+   and locale labels as appropriate. Keep Korean and English paired.
+3. Refresh useful screenshots with disposable sample data. Record exact source
+   revision and capture method; never present fixture captures as packaged acceptance.
+4. Keep dated plans, migration notes, measured results and image hashes historical.
+   Point active readers to current instructions rather than rewriting old results.
+5. Verify references, read the changed documents again and remove duplication.
+   Report what was not exercised rather than treating link checks as runtime tests.
 
-## Inventory and source of truth
-
-- [x] Preserve the primary checkout's existing user changes in a dedicated worktree.
-- [x] Inventory the current UI, API routes, tests, README, and all five Spec Kit features.
-- [x] Record the documentation update scope and acceptance criteria in this checklist.
-
-## Spec Kit refresh
-
-- [x] Update `001-fast-vault-search` with semantic search, watcher/SSE, pagination, and current verification status.
-- [x] Expand `002-conflict-gated-workflow` from a boundary statement into testable user stories, requirements, plan, and completed work record.
-- [x] Expand `003-completion-writeback-archive` with completion review, playbook, patch, projection, and archive behavior.
-- [x] Expand `004-direction-dashboard` with Compass evidence, score ledger, and current dashboard behavior.
-- [x] Mark `005-refinement-preview-status` as implemented and align its plan/tasks with the delivered state.
-
-## Feature introduction docs and visual evidence
-
-- [x] Create a browsable feature-document index with clear links to all five guides.
-- [x] Write one standalone guide per Spec Kit feature: purpose, key user flow, human-control boundary, and related spec.
-- [x] Capture one current UI screenshot per guide: Search, Workbench, Completion/Archive, Compass, and Refinement Preview.
-- [x] Add meaningful image alt text and captions that identify the represented feature and UI state.
-- [x] Link the feature guide index from the project README.
-
-## Final quality gate
-
-- [x] Check all Markdown links and image paths resolve inside the repository.
-- [x] Reconcile every guide claim against the current implementation and API/UI evidence.
-- [x] Run the project test suite, browser-script syntax check, and whitespace check.
-- [x] Mark this checklist complete and commit the dedicated documentation worktree.
+See the [documentation guide](DOCUMENTATION_GUIDE.md) for placement and conventions.
+The [August 2026 checklist](https://github.com/esevan/llm-wiki/blob/3898f3f/docs/DOCUMENTATION_REFRESH_CHECKLIST.md)
+records the earlier Spec Kit refresh.

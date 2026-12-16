@@ -4,6 +4,8 @@
 
 승인한 로컬 MCP 연결은 데스크톱 Workbench와 같은 Task 중심 작업 기록을 읽고 변경을 제안할 수 있습니다. 연결 범위와 topic 멤버십을 명시적으로 적용하며, Vault·앱 데이터베이스·자격 증명을 제한 없는 파일로 노출하지 않습니다.
 
+**AI 설정 → 채팅 연결**은 Codex 또는 ChatGPT 데스크톱이 LLM Wiki에 연결하도록 승인하는 화면입니다. Wiki가 호출할 외부 MCP 서버를 설치하거나 등록하는 곳은 아닙니다.
+
 ## Task 제안과 검토
 
 Chat은 생각을 Capture로 남기거나 Task 동작, checkpoint, 완료 또는 Knowledge 동작을 제안할 수 있습니다. 제안에는 Task와 기대 리비전이 들어갑니다. Problem 맥락이 필요하면 정확한 Problem 리비전을 선택적인 출처로 포함하며, Task에 Problem 부모가 필수는 아닙니다.

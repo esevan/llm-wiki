@@ -2,20 +2,17 @@
 
 **English** | [한국어](visual-guide.ko.md)
 
-Captured on 2026-10-21 from integrated source `584ae3c`. These are the full App
-and production runtime rendered in an isolated nonpersistent WKWebView with shared
-CSS, bundled fonts and synthetic API responses. They are browser fixture evidence;
-no installed application, user database, real model or API key was used.
-See the [image audit and reproduction procedure](../testing/documentation-image-audit.md).
+These captures show the white-theme interface from source `3898f3f` (2026-12-16). They use the real App in an isolated macOS WKWebView with synthetic data, not the installed app or a real AI service.
+
+[Reproduce the captures](../testing/current-ui-capture.md)
 
 ## 1. Capture an idea or register a Task
 
-The primary navigation opens **Workbench**, **Search vault**, **Compass** and
-**AI setup**. Workbench saves the input as a Capture or registers it as a Task.
+The sidebar opens **Workbench**, **Compass**, **Search vault**, **Notepad**, **Reports**, and **AI setup**. Workbench saves the input as a Capture or registers it as a Task.
 Active Tasks, recent completions and held work remain accessible from the board.
 **Focus active work** gives current work more space.
 
-![Full App Workbench with synthetic active, completed and held Tasks](images/integrated-workbench.en.jpg)
+![Full App Workbench with synthetic active, completed and held Tasks](images/white-workbench.en.jpg)
 
 *The input sits above active work and recent completions. The held section is collapsed.*
 
@@ -29,10 +26,7 @@ Task definition values remain editable in the preview; the duplicated definition
 block has been removed. Review the goal, completion criteria, scope, constraints,
 approach and assumptions before applying a preview to the Task.
 
-![Task Refine tab with the work preview and expanded conversation rail](images/integrated-preview.en.jpg)
-
-*The 1440px viewport gives the conversation about 429px. Preview and Knowledge chat
-use the same rail width: about 583px at 1920px and 720px at 2560px.*
+![Task Refine tab with the work preview and expanded conversation rail](images/white-preview.en.jpg)
 
 Type `@` to mention a saved document or section. Exact document versions and source
 roles remain distinct. A sent message, discovered source or opened preview does not
@@ -47,7 +41,7 @@ checklist and Work Log. Sessions holds saved work conversations and explicit Cod
 runs. Refine holds the preview, definition editing and refinement chat. Review holds
 completion and Knowledge review. A chat response does not complete or publish a Task.
 
-![Task Work tab with a synthetic saved Work Log entry](images/integrated-task.en.jpg)
+![Task Work tab with a synthetic saved Work Log entry](images/white-task.en.jpg)
 
 *The recorded Work Log describes a synthetic source/version check. A checked item
 alone does not prove that work was performed or verified.*
@@ -64,14 +58,14 @@ After completion, Review shows a private Knowledge draft and a separate revision
 conversation. Ask for a bounded correction; the request in the image is still unsent.
 Private review notes are a separate record and do not send chat messages.
 
-![Private Knowledge draft beside the expanded revision chat](images/integrated-knowledge.en.jpg)
+![Private Knowledge draft beside the expanded revision chat](images/white-knowledge.en.jpg)
 
 Compare the returned proposal before applying it. Applying appends a private revision;
-publication still needs a separate archive proposal and explicit approval of exact files.
+publication is a separate explicit action in Review.
 
-![Knowledge revision proposal with its changed text and private apply action](images/integrated-knowledge-compare.en.jpg)
+![Knowledge revision proposal with its changed text and private apply action](images/white-knowledge-compare.en.jpg)
 
-![New private Knowledge revision after applying the synthetic proposal](images/integrated-knowledge-applied.en.jpg)
+![New private Knowledge revision after applying the synthetic proposal](images/white-knowledge-applied.en.jpg)
 
 *The applied draft remains private. These captures do not demonstrate native publication,
 source indexing or a real model's ability to produce a valid correction.*
@@ -80,12 +74,16 @@ See [Evidence-bound Knowledge drafts](knowledge-distillation.md),
 [Reviewed Knowledge archive](knowledge-archive.md) and
 [Completion and Knowledge](completion-writeback-archive.md).
 
+## 5. Open Vault notes, edit a memo, or draft a report
+
+**Search vault → Folders** opens saved Markdown next to the folder tree. **Notepad** puts date-grouped notes on the left and editable tabs above the writing area. **Reports** keeps drafting and recent reports side by side when the window is wide enough.
+
+![Vault folder tree beside the Markdown reader](images/white-search.en.jpg)
+
+![Notepad with date-grouped notes and an existing note open for editing](images/white-notepad.en.jpg)
+
+![Report setup beside the recent reports list](images/white-reports.en.jpg)
+
 ## Historical evidence
 
-The previous `current-*` JPEGs and older PNGs remain unchanged as dated interface
-history. Their [native capture manifest](../testing/evidence/current-interface.json),
-[language capture manifest](../testing/evidence/docs-language-consistency.json) and
-[entry-layout record](../testing/evidence/capture-entry-layout.json) describe their
-original baselines, not the current images above. Conflict review remains an
-unmounted component/API contract in this baseline; its old screenshots are labeled
-historical rather than recreated as an available Task surface.
+Older screenshots and their [October audit](../testing/documentation-image-audit.md) remain dated records, not current UI. Conflict review's standalone component is not shown as a live Task tab.

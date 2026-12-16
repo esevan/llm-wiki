@@ -17,7 +17,7 @@ React 기능 -> ApplicationClient -> Tauri 도메인 command -> Rust 애플리�
 
 FastAPI server, 내부 TCP listener, Python process, sidecar, HTTP application adapter, web 전달 모드는
 없습니다. Content-security policy의 `http://ipc.localhost`는 Tauri의 가상 WebView IPC origin이며
-수신 대기 socket이 아닙니다. HTTP는 사용자가 외부 AI provider를 설정했을 때만 사용합니다.
+수신 대기 소켓이 아닙니다. AI 호출은 설정한 제공업체로 나가고, 채팅 연결은 로컬 stdio MCP를 사용합니다. Vault의 외부 웹 링크는 시스템 기본 브라우저로 엽니다.
 
 ## Frontend 경계
 
@@ -32,8 +32,7 @@ FastAPI server, 내부 TCP listener, Python process, sidecar, HTTP application a
 | Localization | `frontend/public/i18n/` | 번들된 영어·한국어 resource |
 | Build output | `dist/` | Tauri가 소비하는 재현 가능한 무시 대상 산출물 |
 
-호환 controller에는 raw `fetch`나 직접 IPC가 없습니다. 중앙 application client만 호출하며 Tauri
-`invoke`와 `Channel`은 `tauriApplicationClient.ts`만 import합니다.
+호환 컨트롤러에는 직접 HTTP나 IPC 호출이 없습니다. 중앙 애플리케이션 클라이언트를 사용합니다. 네이티브 설정 및 세션 같은 전용 기능은 해당 서비스 모듈에서 Tauri 명령을 호출합니다.
 
 ## 네이티브 경계
 
@@ -42,6 +41,7 @@ FastAPI server, 내부 TCP listener, Python process, sidecar, HTTP application a
 | Tauri 진입점 | `src-tauri/src/lib.rs` | 도메인 allowlist 검증과 command 위임 |
 | Workflow | `src-tauri/src/native/workflow.rs` | Capture, Task, 선택적인 Problem 맥락, 완료, Knowledge, 근거, Compass |
 | Job | `src-tauri/src/native/jobs.rs` | 지속 lifecycle, retry, timeout, cancellation |
+| 메모·보고서 | `native/notepad.rs`, `native/reports.rs` | Vault 메모 저장 및 독립 보고서 생성·편집 |
 | 결과 handler | `src-tauri/src/native/job_results.rs` | 작업별 결과 검증과 저장 |
 | Completion/Lineage | `completion.rs`, `lineage.rs` | 완료 기록과 감사 가능한 lineage |
 | Vault | `vault.rs`, `patches.rs`, `projection.rs` | 안전한 Markdown index, 검색, atomic write |
@@ -57,7 +57,7 @@ Windows overwrite는 `ReplaceFileW`를 사용합니다.
 ## 시작과 리소스
 
 새 설치에서는 Rust가 중앙 메인 창 위에 현재 모니터 크기의 투명·무테·always-on-top Tauri 창을
-만듭니다. 전용 React entry surface는 시작 animation만 담당하며, 완료를 얇은 Tauri command에
+만듭니다. 전용 React 화면은 흰색 소개 화면을 렌더링하고, 완료를 Tauri 명령에
 위임합니다. Command는 최초 1회 상태를 기록하고 overlay를 닫은 뒤 네이티브 폴더 선택기를 엽니다.
 Rust가 선택 경로를 검증해 `~/.llm-workbench/settings.json`에 저장한 뒤 해당 Vault로 앱을
 재시작합니다. 기존 version 0 DB는 locale/provider 값을 가져오기 전에 순서가 고정된 SQLite
@@ -77,7 +77,7 @@ migration을 transaction 안에서 실행합니다. 더 새로운 앱이 만든 
 - `verify_runtime.mjs`가 호환 controller 11개를 parse하고 HTTP fallback을 거부합니다.
 - Rust 단위·command test가 실제 SQLite, filesystem, workflow, cancellation, ONNX 동작을 검증합니다.
 - 패키징 desktop E2E는 React → Tauri → Rust → SQLite/Vault와 전체 재실행을 검증합니다.
-- 패키징 최초 설치 acceptance는 투명 overlay, 네이티브 선택기 handoff, 선택 취소 복구, process
+- 패키징 최초 설치 검증은 무테 소개 창, 네이티브 선택기 인계, 선택 취소 복구, 프로세스
   재실행 뒤 비재생을 검증합니다.
 - macOS는 `.app`을 만들며 Windows agent는 [Windows 패키징 안내](windows-packaging.ko.md)에 따라 MSI와
   NSIS installer를 만듭니다.

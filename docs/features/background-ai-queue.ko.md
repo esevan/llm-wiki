@@ -21,9 +21,9 @@ Knowledge 초안 생성도 지속 가능한 Queue에서 실행되며 Task 패널
 LLM Wiki는 상호작용의 반응성을 유지하면서 복구 가능한 작업을 잃지 않도록 AI 실행을 두 개의
 프로세스 경로로 분리합니다.
 
-![지속 작업의 목적, 대상, 상태, 복구 동작을 읽을 수 있게 보여주는 백그라운드 Queue](images/integrated-queue.ko.jpg)
+![지속 작업의 목적, 대상, 상태, 복구 동작을 읽을 수 있게 보여주는 백그라운드 Queue](images/white-queue.ko.jpg)
 
-> 화면 캡처: 2026-10-21 전체 App·공통 CSS·글꼴·실제 runtime을 비영구 WKWebView에서 합성 데이터로 렌더링했습니다. 설치 앱 캡처가 아닙니다. [캡처 조사](../testing/documentation-image-audit.md)를 참고하세요.
+> 현재 UI를 macOS WebKit에서 샘플 데이터로 렌더링했습니다. 설치 앱 캡처는 아닙니다.
 
 - **Fast Queue**는 FIFO Worker 하나만 사용합니다. Chat과 즉시 반응이 필요한 상호작용을 전역
   요청 제한 경로로 처리하며, 데이터베이스 상태·Queue UI·재시도 기록·알림을 만들지 않습니다.
@@ -73,7 +73,7 @@ Coverage 0과 어휘 검색 Fallback 결과로 완료됩니다. AI 결과는 제
 상태, 승인, 완료, Knowledge 결정 권한은
 사용자에게 있습니다.
 
-![합성 endpoint와 model routing을 표시하며 API key 입력은 비어 있는 AI 설정](images/integrated-settings.ko.jpg)
+![합성 endpoint와 model routing을 표시하며 API key 입력은 비어 있는 AI 설정](images/white-settings.ko.jpg)
 
 [기능 명세](../../specs/009-background-ai-queue/spec.md)와
 [Worker 계약](../../specs/009-background-ai-queue/contracts/worker-contract.md)을 참고하세요. 모든 지속

@@ -5,9 +5,9 @@
 > **Resume where you left off.** 언어를 바꿔도 현재 화면, 입력 내용, workflow 계보를 유지해
 > 사용자가 처음부터 다시 시작하지 않게 합니다.
 
-![선택한 시스템 언어로 표시하면서 작성한 콘텐츠는 원문으로 보존하는 Workbench](images/integrated-workbench.ko.jpg)
+![선택한 시스템 언어로 표시하면서 작성한 콘텐츠는 원문으로 보존하는 Workbench](images/white-workbench.ko.jpg)
 
-> 화면 캡처: 2026-10-21 전체 App·공통 CSS·글꼴·실제 runtime을 비영구 WKWebView에서 합성 데이터로 렌더링했습니다. 설치 앱 캡처가 아닙니다. [캡처 조사](../testing/documentation-image-audit.md)를 참고하세요.
+> 현재 UI를 macOS WebKit에서 샘플 데이터로 렌더링했습니다. 설치 앱 캡처는 아닙니다.
 
 LLM Wiki는 앱 전반에서 한국어와 영어를 지원합니다. 모든 주요 화면에서 언어를 바꿀 수 있으며,
 전환하면 현재 화면과 저장하지 않은 입력을 유지한 채 인터페이스 문구가 즉시 바뀝니다. 선택한

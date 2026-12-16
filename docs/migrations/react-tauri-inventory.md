@@ -1,5 +1,7 @@
 # React and Tauri migration inventory
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 **Audit date:** 2026-09-02
 **Baseline:** Historical pre-schema-8 snapshot; `187 passed`, no skipped tests in the baseline run
 

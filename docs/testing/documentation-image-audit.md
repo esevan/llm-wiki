@@ -1,6 +1,8 @@
 # Documentation image audit — 2026-10-21
 
-All current screenshot references refreshed against `584ae3c`; explicitly historical images are preserved. This is **full App synthetic WKWebView evidence**, not installed-native-app evidence.
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
+Screenshot references at that time were refreshed against `584ae3c`; explicitly historical images are preserved. This is **full App synthetic WKWebView evidence**, not installed-native-app evidence.
 
 ## Baseline and scope
 

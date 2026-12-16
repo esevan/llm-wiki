@@ -3,7 +3,7 @@
 **English** | [한국어](conflict-gated-workflow.ko.md)
 
 
-Workbench places all active Tasks above Capture. **Focus active work** hides other sections. Refined definitions show **Refined - Revision N**; applied refinement is not an ongoing execution state. Explicit Subtasks expand below their parent with indentation. See [Refinement and Subtasks](refinement-preview-status.md) for boundary context, automatic parent completion and Knowledge publication.
+Workbench keeps Capture at the top, with active Tasks and recent completions directly below. **Focus active work** hides other sections. Refined definitions show **Refined - Revision N**; applied refinement is not an ongoing execution state. Explicit Subtasks expand below their parent with indentation. See [Refinement and Subtasks](refinement-preview-status.md) for boundary context, automatic parent completion and Knowledge publication.
 
 ## Capture and shape work
 
@@ -24,14 +24,7 @@ prerequisites retain their direction.
 
 ## Resume from the board
 
-Workbench shows all in-progress Tasks at the top, followed by a compact entry form and three vertical lanes:
-**Inbox** for Captures that have not become Tasks and have no ongoing refinement, **Refining** for saved refinements and migrated
-Problem-only items, and **Refined Tasks** for registered Tasks without an ongoing refinement.
-Each item appears once; in-progress Tasks stay at the top even when they have a refinement session.
-In-progress cards keep a fixed 320 × 220 px size regardless of panel width or card count. Cards wrap to additional rows; narrow panels scroll horizontally, and long card content scrolls inside the card.
-Completed Tasks are available in a collapsed section in the right lane. Category names remain on cards.
-All saved refinements are included, without a shortcut count limit. On narrow windows, the lanes stack
-in the same order. Opening, refining, and deleting items remain available on their cards.
+Below Capture, **Active tasks** lists in-progress Tasks, **Recently completed** shows the latest five completions, and **On hold** opens a separate list. Use Compass → **Completed tasks** for full history. The category board separates **Inbox**, **Refining**, and **Refined Tasks**, and each item appears once. In-progress Tasks stay in the active panel even if they have a refinement session. Cards keep their category name and available actions; narrow windows stack the lanes.
 
 A Task is distinct from a Task in progress. Start work explicitly, then complete it with evidence;
 a completed Task can be reopened. Refinement readiness shows which preparation fields are filled

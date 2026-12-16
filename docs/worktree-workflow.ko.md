@@ -36,5 +36,4 @@ Task branch는 선택한 start point와 같은 lockfile 및 model manifest로 �
 `npm run prepare:embedding` 전에 공유 model binary link를 제거해야 합니다. Cargo는 공유 target
 directory 접근을 직렬화하고 일반 fingerprint 규칙으로 변경된 crate만 무효화합니다.
 
-구현 중에는 범위를 좁힌 incremental check를 사용합니다. 최종 source와 문서가 준비된 뒤
-`npm run tauri:build`와 `npm run test:desktop`을 각각 한 번 실행합니다.
+관련 테스트부터 실행합니다. 실제 네이티브 또는 패키징 위험이 남은 경우에만 최종 변경 후 한 번 빌드하고 필요한 E2E 시나리오를 실행합니다. 문서만 바뀌면 링크와 내용, 필요시 화면 캡처를 검증합니다.

@@ -1,5 +1,7 @@
 # Task 중심 MCP 수정 실행 계획
 
+> 당시의 계획·전환·검증 기록입니다. 현재 화면은 [기능 문서](../features/README.ko.md)를 참고하세요.
+
 **작성일:** 2026-09-12
 **상태:** GPT-6 Astra/high 계획 검토 후 구현·최종 검사·macOS 서명 릴리스·전체 패키지 E2E·앱과 plugin 설치 완료.
 실제 결과는 [검증 기록](../testing/mcp-task-workflow-verification.ko.md)에 정리한다.

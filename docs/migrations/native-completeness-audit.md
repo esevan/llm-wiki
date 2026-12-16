@@ -1,5 +1,7 @@
 # Native completeness audit
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 This audit covers the native-only Tauri desktop application. The former FastAPI browser delivery
 was retired after this parity audit and remains available only at Git snapshot `caef236`.
 

@@ -1,5 +1,7 @@
 # Task 중심 MCP 보완 검증
 
+> 이 파일은 기록 당시의 검증 증거입니다. 현재 UI나 릴리스 검증을 나타내지 않습니다.
+
 **한국어** | [English](mcp-task-workflow-verification.md)
 
 날짜: 2026-09-12. 구현·macOS 릴리스 검증·로컬 설치를 완료했다.

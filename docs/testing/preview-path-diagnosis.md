@@ -1,5 +1,7 @@
 # Preview form path diagnosis (2026-10-30)
 
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
 This is a code-path diagnosis, not a measured explanation of the reported stutter.
 The affected preview has not yet been identified by screenshot or reproduction.
 A reproduced intermediate-form transition is corrected without redesign. Controlled React and

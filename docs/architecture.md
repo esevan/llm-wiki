@@ -18,8 +18,8 @@ React feature -> ApplicationClient -> Tauri domain command -> Rust application m
 
 There is no FastAPI server, internal TCP listener, Python process, sidecar, HTTP application
 adapter, or web delivery mode. `http://ipc.localhost` in the content-security policy is Tauri's
-virtual WebView IPC origin and does not represent a listening socket. HTTP is used only when a user
-configures an external AI provider.
+virtual WebView IPC origin and does not represent a listening socket. AI requests use the configured
+provider; chat connections use local stdio MCP. External Vault links open in the system browser.
 
 ## Frontend boundaries
 
@@ -34,8 +34,8 @@ configures an external AI provider.
 | Localization | `frontend/public/i18n/` | Bundled English and Korean resources |
 | Build output | `dist/` | Ignored, reproducible frontend artifact consumed by Tauri |
 
-The compatibility controllers contain no raw `fetch` or direct IPC. They call the centralized
-application client; only `tauriApplicationClient.ts` imports Tauri `invoke` and `Channel`.
+Compatibility controllers use the centralized application client without direct HTTP or IPC.
+Dedicated native capabilities such as Vault setup and sessions invoke Tauri from their feature services.
 
 ## Native boundaries
 
@@ -44,6 +44,7 @@ application client; only `tauriApplicationClient.ts` imports Tauri `invoke` and 
 | Tauri entry | `src-tauri/src/lib.rs` | Validate domain allowlists and delegate commands |
 | Workflow | `src-tauri/src/native/workflow.rs` | Capture, Task, optional Problem context, completion, Knowledge, evidence, and Compass |
 | Jobs | `src-tauri/src/native/jobs.rs` | Durable lifecycle, retry, timeout, and cancellation |
+| Notepad and Reports | `native/notepad.rs`, `native/reports.rs` | Vault memo saves and standalone report drafting and editing |
 | Result handlers | `src-tauri/src/native/job_results.rs` | Validate and persist task-specific results |
 | Completion/Lineage | `completion.rs`, `lineage.rs` | Completion records and auditable lineage |
 | Vault | `vault.rs`, `patches.rs`, `projection.rs` | Safe Markdown indexing, search, and atomic writes |
@@ -60,7 +61,7 @@ replacement, source hashes block stale publication, and Windows overwrite uses `
 
 On a new installation, Rust creates a current-monitor-sized transparent, borderless, always-on-top
 Tauri window above the centered main window. Its dedicated React entry surface owns only the
-welcome motion and delegates completion to one thin Tauri command. That command records the
+white welcome UI and delegates completion to one Tauri command. That command records the
 one-time state, removes the overlay, and opens the native folder picker. Rust validates and persists the chosen path in
 `~/.llm-workbench/settings.json`, then restarts the application against that Vault. Existing
 databases adopt their former Documents Vault without a prompt and import legacy locale/provider
@@ -82,7 +83,7 @@ Application configuration is owned by the process-wide `SettingsStore` singleton
 - Rust unit and command tests exercise real SQLite, filesystem, workflow, cancellation, and ONNX
   behavior.
 - The packaged desktop E2E uses React → Tauri → Rust → SQLite/Vault and verifies full relaunch.
-- Packaged first-install acceptance verifies the transparent overlay, native picker handoff, picker
+- Packaged first-install acceptance verifies the borderless welcome window, native picker handoff, picker
   cancellation recovery, and no replay after process relaunch.
 - macOS produces an `.app`; the Windows workflow produces MSI and NSIS installers using
   [the Windows agent guide](windows-packaging.md).

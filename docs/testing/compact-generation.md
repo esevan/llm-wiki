@@ -1,5 +1,7 @@
 # Compact generation verification
 
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
 Scope: new WorkPreviewFinalizer and KnowledgeDraft instructions, version 4.
 Review interactions are maintained separately. The reported disabled Workbench
 publication state remains unconfirmed; these changes do not claim to fix it.

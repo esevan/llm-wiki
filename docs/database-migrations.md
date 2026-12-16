@@ -7,9 +7,9 @@ The native application owns one SQLite schema migration boundary in
 version. Application startup applies every later migration in ascending order before any domain
 command or legacy settings import can read the database.
 
-Version 11 adds image attachments for Captures and refinement messages without rewriting existing text or conversation history. Images are stored with their owning record in the same transaction.
+The current schema version is **34**. [`MIGRATIONS`](../src-tauri/src/native/migrations.rs) is the authoritative ordered history.
 
-Version 12 removes the one-image-per-entry limit while preserving existing attachment bytes and ownership. Images retain insertion order; indexed owner columns support loading all attachments for a Capture or message.
+Recent migrations add standalone reports (30), bind cleanup previews (31), index Capture distillation and Knowledge generation (32–33), and track title-based report filenames (34).
 
 ## Guarantees
 

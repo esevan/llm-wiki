@@ -21,12 +21,10 @@ Capture는 자연스러운 생각을 그대로 받습니다. AI 대화와 Refine
 
 작업 공간은 흰 바탕과 얇은 회색 구분선, 절제된 남색 강조를 사용합니다. 상태와 관계를 구별하는 색은 유지합니다.
 
+[현재 앱 화면](features/visual-guide.ko.md)에서 워크벤치, 태스크, Vault를 확인할 수 있습니다.
+
 Capture는 의도적으로 작고 가볍습니다. Workbench는 현재 Task를 보여주고 진행 중인 작업을 별도
 강조합니다. 상세·검증·완료 제어는 현재 결정에 필요할 때만 나타납니다.
-
-![Capture는 가볍게 유지하고 현재 Task를 바로 이어서 할 수 있게 하는 Workbench](features/images/integrated-workbench.ko.jpg)
-
-> 화면 캡처: 2026-10-21 전체 App·공통 CSS·글꼴·실제 runtime을 비영구 WKWebView에서 합성 데이터로 렌더링했습니다. 설치 앱 캡처가 아닙니다. [캡처 조사](testing/documentation-image-audit.md)를 참고하세요.
 
 ## 3. 멈춘 곳에서 다시 이어갑니다.
 
@@ -38,10 +36,6 @@ Task Work Log는 텍스트·스크린샷·댓글·검증 체크를 지원합니�
 유지합니다. 앱이 관리하는 Knowledge의 한국어 열람은 별도 명시 동작이며 영문 canonical Markdown을
 바꾸지 않습니다.
 
-![최신 Work Log와 검증 맥락을 보존하는 Task 상세](features/images/integrated-task.ko.jpg)
-
-![작업 초안과 대화를 함께 보여주는 Task 다듬기](features/images/integrated-preview.ko.jpg)
-
 ## 4. 과정은 비공개로 유지하고, Knowledge는 자유롭게 옮깁니다.
 
 대화·초안·Refinement·진행 기록·완료 결정은 개인 로컬 과정으로 남습니다. 독립 Task의 완료와 발행은 서로 다른
@@ -51,8 +45,6 @@ Knowledge로 검색할 수 있습니다.
 앱이 관리하는 Knowledge는 영문 Markdown을 휴대 가능한 canonical 원본으로 사용합니다. 한국어
 열람본은 요청할 때 파생하며, 정확히 같은 현재 원본에 대해서만 재사용합니다. 한국어 열람본이
 canonical 파일을 대체하거나 다시 쓰는 일은 없습니다.
-
-![별도 발행 승인 전 비공개로 유지되는 수정된 Knowledge 초안](features/images/integrated-knowledge-applied.ko.jpg)
 
 ## 5. 작업을 이해하되, 사용자를 점수화하지 않습니다.
 

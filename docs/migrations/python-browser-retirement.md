@@ -1,5 +1,7 @@
 # Python browser delivery retirement
 
+> Historical planning, migration, or verification record. For the current interface, see the [feature guides](../features/README.md).
+
 The FastAPI browser delivery was intentionally retired after native command parity was verified.
 Its final source and 196 passing characterization tests remain available in Git at `caef236`.
 

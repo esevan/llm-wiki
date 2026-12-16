@@ -1,6 +1,8 @@
 # Shipping interactive coverage inventory
 
-> **Current UI/UX release:** The generated 32-scenario packaged suite passed 32/32. Its final
+> Snapshot evidence only: this does not describe the current interface or certify the latest release.
+
+> **Recorded UI/UX release:** The generated 32-scenario packaged suite passed 32/32. Its final
 > artifact inventory records 188 scanned source controls and 175 rendered/exercised/asserted controls,
 > with all six gap arrays empty. This document's detailed
 > ledger below is the **historical 2026-09-08 audit baseline**, including its source scans, family

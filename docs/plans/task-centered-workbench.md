@@ -1,5 +1,7 @@
 # Task 중심 Workbench 전환 계획
 
+> 당시의 계획·전환·검증 기록입니다. 현재 화면은 [기능 문서](../features/README.ko.md)를 참고하세요.
+
 상태: 역사적 전환 계획 — Task 기준선 구현 완료 (`de01ff4`)
 작성일: 2026-09-05
 범위: 데이터 모델, 네이티브 API와 MCP, Workbench/Refinement/Conflict/Completion/Knowledge UX, 마이그레이션, 자동화 검증
