@@ -6,8 +6,7 @@
   place-items: center;
   padding: var(--space-5);
   overflow-y: auto;
-  background: color-mix(in srgb, var(--color-status-info) 72%, transparent);
-  backdrop-filter: blur(8px);
+  background: var(--color-bg-muted);
 }
 
 .vault-setup-card {
@@ -29,8 +28,8 @@
   height: 58px;
   margin: 0 auto var(--space-4);
   border-radius: var(--radius-panel);
-  background: var(--color-positive-surface);
-  color: var(--color-status-success);
+  background: var(--color-bg-accent-subtle);
+  color: var(--color-accent-strong);
   font-size: 28px;
 }
 

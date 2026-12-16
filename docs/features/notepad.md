@@ -2,6 +2,8 @@
 
 [한국어](notepad.ko.md)
 
+The editor uses a white canvas, with a lightly shaded active tab and thin dividers between the list and editor.
+
 Open **Notepad** in the sidebar, type, and press **Enter** to organize with AI and save. Use **Shift+Enter** for a new line.
 
 New and existing notes use the same title, body, and **Save** controls. **Enter** or **Cmd/Ctrl+S** saves either; **Shift+Enter** inserts a new line. Leave the title blank on a new note to have AI title it. Existing notes save manual edits in place without AI.

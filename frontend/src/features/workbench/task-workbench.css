@@ -1080,7 +1080,7 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
   padding: var(--space-3);
   border: 1px solid var(--color-border-positive);
   border-radius: var(--radius-panel);
-  background: var(--color-bg-positive-subtle);
+  background: var(--color-bg-elevated);
 }
 .workbench-active > .workbench-active-header {
   flex-direction: row;
@@ -1179,7 +1179,7 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
   background: var(--color-bg-neutral);
 }
 .workbench-lane-refining { background: var(--color-bg-accent-subtle); }
-.workbench-lane-tasks { background: var(--color-bg-positive-subtle); }
+.workbench-lane-tasks { background: var(--color-bg-elevated); }
 .workbench-lane-header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .workbench-lane-header h3 { margin: 0; font-size: 18px; overflow-wrap: anywhere; }
 .workbench-lane-hint { margin: var(--space-2) 0 var(--space-5); font-size: var(--font-size-sm); color: var(--color-text-secondary); line-height: 1.5; }

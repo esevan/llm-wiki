@@ -20,6 +20,8 @@ inspectable; it does not create or advance workflow records.
 
 ## 2. Reduce cognitive load.
 
+The workspace uses white surfaces, thin gray dividers, and restrained navy accents; status and relationship colors still carry meaning.
+
 Capture remains deliberately small. The Workbench keeps current Tasks visible and gives in-progress
 work a dedicated highlight. Detail, validation, and completion controls
 appear only when the current decision needs them.
