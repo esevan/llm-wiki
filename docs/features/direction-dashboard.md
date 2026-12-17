@@ -4,7 +4,7 @@
 
 > **Understand the work, never score the worker.**
 
-![Compass records direction without turning activity into a worker score](images/white-compass.en.jpg)
+![Compass records direction without turning activity into a worker score](images/accent-compass.en.jpg)
 
 > Current interface rendered with synthetic data in macOS WebKit; not an installed-app capture.
 

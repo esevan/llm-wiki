@@ -79,7 +79,7 @@ semantic runtime is absent, embedding work completes with lexical fallback and z
 coverage. AI output remains a proposal or derived representation: workflow
 state, approval, completion, and Knowledge decisions remain under user control.
 
-![AI setup with synthetic endpoint and model routing; the API key field is empty](images/white-settings.en.jpg)
+![AI setup with synthetic model routing, an empty API key field, and Save configuration](images/accent-settings.en.jpg)
 
 See [feature specification](../../specs/009-background-ai-queue/spec.md) and
 [worker contract](../../specs/009-background-ai-queue/contracts/worker-contract.md). The

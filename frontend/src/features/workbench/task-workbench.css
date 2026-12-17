@@ -86,6 +86,15 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 }
 .task-capture .primary {
   padding: 0 18px;
+  background: var(--color-action-save);
+}
+.task-capture .primary:hover:not(:disabled) { background: var(--color-action-save-hover); }
+.task-capture .primary:active:not(:disabled) { background: var(--color-action-save-pressed); }
+.task-capture .primary:focus-visible { outline-color: var(--color-action-save); }
+.task-capture .primary:disabled {
+  background: var(--color-bg-neutral);
+  color: var(--color-text-muted);
+  opacity: 1;
 }
 .workbench-error {
   display: flex;
@@ -1078,7 +1087,7 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 .workbench-main { container-type: inline-size; }
 .workbench-active {
   padding: var(--space-3);
-  border: 1px solid var(--color-border-positive);
+  border: var(--border-default);
   border-radius: var(--radius-panel);
   background: var(--color-bg-elevated);
 }
@@ -1257,7 +1266,11 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 .completed-task-list button:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; }
 .completed-task-list small { display: block; color: var(--color-text-secondary); margin-top: var(--space-1); }
 .compass-tabs { display: flex; gap: var(--space-2); margin-bottom: var(--space-5); }
-.compass-tabs [aria-pressed="true"] { background: var(--color-bg-accent-subtle); border-color: var(--color-accent-strong); }
+.compass-tabs button[aria-pressed="true"] {
+  background: var(--color-accent-teal-subtle);
+  border-color: var(--color-accent-teal);
+  color: var(--color-accent-teal);
+}
 @container (max-width: 760px) {
   .workbench-current { grid-template-columns: minmax(0, 1fr); height: auto; }
   .workbench-current > .workbench-active { height: calc(var(--workbench-card-height) + 96px); }
@@ -1420,6 +1433,35 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 .canonical-card .canonical-card-title { border: 0; background: transparent; color: inherit; font: inherit; text-align: left; padding: 0; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
 .canonical-card .canonical-card-title:hover { color: var(--color-accent-strong); }
 .canonical-card button:focus-visible, .item-actions-popover button:focus-visible, .workbench-held summary:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 3px; }
+
+/* Only the live Workbench cards are dark. Surrounding lanes and menus stay light. */
+.workbench-active-cards > .canonical-card {
+  background: var(--color-task-active-surface);
+  border-color: var(--color-task-active-border);
+  color: var(--color-task-active-text);
+}
+.workbench-active-cards > .canonical-card:hover {
+  background: var(--color-task-active-surface-hover);
+}
+.workbench-active-cards > .canonical-card.selected {
+  border-color: var(--color-task-active-accent);
+  box-shadow: inset 4px 0 0 var(--color-task-active-accent);
+}
+.workbench-active-cards .canonical-card-body > small,
+.workbench-active-cards .canonical-card .canonical-card-title,
+.workbench-active-cards .canonical-card .canonical-card-title:hover {
+  color: var(--color-task-active-accent);
+}
+.workbench-active-cards .canonical-card .canonical-card-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.workbench-active-cards .canonical-card-body p {
+  color: var(--color-task-active-muted);
+}
+.workbench-active-cards > .canonical-card button:focus-visible {
+  outline-color: var(--color-task-active-accent);
+}
 .canonical-card footer .item-actions-trigger { margin-left: auto; color: var(--color-text-secondary); min-width: 40px; }
 .item-actions-popover { max-height: calc(100dvh - 16px); overflow-y: auto; position: fixed; z-index: 10000; width: min(248px, calc(100vw - 16px)); box-sizing: border-box; padding: var(--space-2); border: var(--border-default); border-radius: var(--radius-card); background: var(--color-bg-surface); box-shadow: var(--shadow-card); }
 .item-actions-popover button { display: block; width: 100%; text-align: left; white-space: normal; padding: var(--space-3); background: transparent; border: 0; border-radius: var(--radius-button); font: inherit; color: var(--color-text-primary); min-height: 42px; }

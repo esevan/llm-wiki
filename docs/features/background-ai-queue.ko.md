@@ -73,7 +73,7 @@ Coverage 0과 어휘 검색 Fallback 결과로 완료됩니다. AI 결과는 제
 상태, 승인, 완료, Knowledge 결정 권한은
 사용자에게 있습니다.
 
-![합성 endpoint와 model routing을 표시하며 API key 입력은 비어 있는 AI 설정](images/white-settings.ko.jpg)
+![합성 모델 설정, 비어 있는 API 키 입력, 설정 저장 버튼](images/accent-settings.ko.jpg)
 
 [기능 명세](../../specs/009-background-ai-queue/spec.md)와
 [Worker 계약](../../specs/009-background-ai-queue/contracts/worker-contract.md)을 참고하세요. 모든 지속

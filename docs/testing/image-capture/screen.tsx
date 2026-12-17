@@ -65,10 +65,17 @@ window.llmWikiApplication = {request: async ({path,method,body:requestBody}) => 
 flushSync(()=>createRoot(document.getElementById('root')!).render(<App />));
 window.llmWikiFormatSystemTime=(value)=>value;
 for(const name of ['foundation','jobs','workbench','conflicts','explore','work-tracking','manual','search-settings','solution-work','archive','transitions','completed-workspace']){const script=document.createElement('script');script.textContent=runtime['../../../frontend/public/runtime/'+name+'.js'] as string;document.body.append(script);}
-setTimeout(()=>{const view=new URLSearchParams(location.search).get('view');if(view)document.querySelector<HTMLButtonElement>('[data-view="'+view+'"]')?.click();if(view==='ai-setup')setTimeout(()=>{document.querySelector('#provider-url')?.scrollIntoView({block:'start'});window.scrollBy(0,-70)},250);if(view==='queue')document.querySelector<HTMLButtonElement>('#queue-toggle')?.click();if(view==='search')void(async()=>{(await waitFor('#vault-tab-folders')).click();(await waitFor('[data-control=vault-folder-select]')).click();(await waitFor('[data-control=vault-note-open]')).click();})().catch(e=>window.fixtureErrors.push(String(e)));if(view==='notepad')void waitFor('[data-control=notepad-open]').then(button=>button.click()).catch(e=>window.fixtureErrors.push(String(e)));},1000);
+setTimeout(()=>{const view=new URLSearchParams(location.search).get('view');if(view)document.querySelector<HTMLButtonElement>('[data-view="'+view+'"]')?.click();if(view==='ai-setup')setTimeout(()=>{const accentPreview=new URLSearchParams(location.search).get('accentPreview')==='1'; const target=accentPreview?document.querySelector('#provider-model')?.closest('fieldset'):document.querySelector('#provider-url');target?.scrollIntoView({block:'start'});window.scrollBy(0,-70)},250);if(view==='queue')document.querySelector<HTMLButtonElement>('#queue-toggle')?.click();if(view==='search')void(async()=>{(await waitFor('#vault-tab-folders')).click();(await waitFor('[data-control=vault-folder-select]')).click();(await waitFor('[data-control=vault-note-open]')).click();})().catch(e=>window.fixtureErrors.push(String(e)));if(view==='notepad')void waitFor('[data-control=notepad-open]').then(button=>button.click()).catch(e=>window.fixtureErrors.push(String(e)));},1000);
 
 const waitFor=async(selector:string)=>{for(let i=0;i<80;i++){const el=document.querySelector<HTMLElement>(selector);if(el)return el;await new Promise(r=>setTimeout(r,50));}throw Error('Capture target missing: '+selector);};
 const mode=new URLSearchParams(location.search).get('view');
+if (mode === 'workbench' && new URLSearchParams(location.search).get('accentPreview') === '1') {
+  void waitFor('[data-control=task-entry-text]').then(element => {
+    const text = label('Check that saved source links still open offline.', '저장한 출처 링크가 오프라인에서도 열리는지 확인.');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(element, text);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  }).catch(error => window.fixtureErrors.push(String(error)));
+}
 if(['task','preview','knowledge','knowledge-compare','knowledge-applied'].includes(mode??''))void(async()=>{
  (await waitFor('[data-control="workbench-completed-open"]')).click();
  (await waitFor('[data-control="task-detail-tab-'+(mode==='task'?'work':mode==='preview'?'details':'review')+'"]')).click();

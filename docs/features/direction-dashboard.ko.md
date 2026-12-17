@@ -4,7 +4,7 @@
 
 > **Understand the work, never score the worker.**
 
-![활동을 사람 점수로 바꾸지 않고 방향을 기록하는 Compass](images/white-compass.ko.jpg)
+![활동을 사람 점수로 바꾸지 않고 방향을 기록하는 Compass](images/accent-compass.ko.jpg)
 
 > 현재 UI를 macOS WebKit에서 샘플 데이터로 렌더링했습니다. 설치 앱 캡처는 아닙니다.
 

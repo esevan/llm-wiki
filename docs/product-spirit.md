@@ -20,7 +20,7 @@ inspectable; it does not create or advance workflow records.
 
 ## 2. Reduce cognitive load.
 
-The workspace uses white surfaces, thin gray dividers, and restrained navy accents; status and relationship colors still carry meaning.
+The workspace uses white surfaces and thin gray dividers. Rose highlights Capture’s Save button; charcoal and amber identify active Task cards. Other tabs tint only the current selection or primary action. Status and relationship colors retain their meaning.
 
 See the [current visual guide](features/visual-guide.md) for Workbench, Task, and Vault screenshots.
 

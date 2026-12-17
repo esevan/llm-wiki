@@ -2,7 +2,7 @@
 
 [English](visual-guide.md) | **한국어**
 
-2026-12-16 기준 소스 `3898f3f`의 화이트 UI입니다. 실제 App을 macOS WKWebView에서 합성 데이터로 렌더링했습니다. 설치 앱이나 실제 AI 서비스에서 촬영한 화면은 아닙니다.
+주요 탭 캡처에는 포인트 컬러를 반영했습니다. Task 및 Knowledge 상세 화면은 2026-12-16 기준 소스 `3898f3f`의 화이트 UI입니다. 실제 App을 macOS WKWebView에서 합성 데이터로 렌더링했습니다. 설치 앱이나 실제 AI 서비스에서 촬영한 화면은 아닙니다.
 
 [화면 재현 방법](../testing/current-ui-capture.md)
 
@@ -12,9 +12,9 @@
 
 Workbench 입력은 Capture로 저장하거나 Task로 등록할 수 있습니다. 진행 중·최근 완료·보류 작업은 보드에서 확인합니다. **진행 중인 작업에 Focus**로 현재 작업 공간을 넓힙니다.
 
-![합성 진행 중·완료·보류 Task가 있는 전체 App Workbench](images/white-workbench.ko.jpg)
+![합성 진행 중·완료·보류 Task가 있는 전체 App Workbench](images/accent-workbench.ko.jpg)
 
-*입력 아래에는 진행 중 작업과 최근 완료가 표시되고 보류 영역은 접혀 있습니다.*
+*화이트 바탕에 핑크 로고 점과 로즈색 저장 버튼을 뒀습니다. 진행 중인 Task 카드만 짙은 회색 바탕에 노란 제목과 상태를 표시합니다.*
 
 [Task 중심 Workbench](conflict-gated-workflow.ko.md)와
 [Capture 자동 정리](capture-auto-distillation.ko.md)를 참고하세요.
@@ -76,11 +76,11 @@ Task 완료 후 검토에는 비공개 Knowledge 초안과 별도의 수정 대�
 
 **Vault 검색 → 폴더**에서 폴더 트리 옆으로 Markdown 원문을 엽니다. **메모장** 왼쪽에는 날짜로 묶은 최근 메모가, 위에는 편집 탭이 있습니다. **보고서**는 창이 넓으면 작성 조건과 최근 보고서를 나란히 표시합니다.
 
-![Vault 폴더 트리와 Markdown 읽기 창](images/white-search.ko.jpg)
+![Vault 폴더 트리와 Markdown 읽기 창](images/accent-search.ko.jpg)
 
-![날짜별 최근 메모와 기존 메모 편집 탭](images/white-notepad.ko.jpg)
+![날짜별 최근 메모와 기존 메모 편집 탭](images/accent-notepad.ko.jpg)
 
-![작성 조건과 최근 보고서 목록](images/white-reports.ko.jpg)
+![작성 조건과 최근 보고서 목록](images/accent-reports.ko.jpg)
 
 ## 역사적 화면 기록
 

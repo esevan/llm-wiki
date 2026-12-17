@@ -20,7 +20,7 @@
 .quick-notepad-tabs button { flex: 0 0 auto; max-width: min(16rem, 80%); }
 .quick-notepad-tabs button:hover, .quick-notepad-library li button:hover { background: var(--color-bg-elevated); }
 .quick-notepad-tabs [aria-selected="true"], .quick-notepad-library [aria-current="true"] {
-  background: var(--color-bg-accent-subtle); border-color: var(--color-border-default); color: var(--color-accent-strong); font-weight: 700;
+  background: var(--color-accent-rose-subtle); border-color: var(--color-border-default); color: var(--color-action-save-hover); font-weight: 700;
 }
 .quick-notepad-editor:not([hidden]) { flex: 1; display: flex; flex-direction: column; min-width: 0; padding-block-start: var(--space-3); }
 .quick-notepad textarea, .quick-notepad-title, .quick-notepad-library input {
@@ -36,6 +36,19 @@
 .quick-notepad-images figure { margin: 0; max-width: 8rem; }
 .quick-notepad-images img { display: block; width: 8rem; height: 5rem; object-fit: contain; border-radius: var(--radius-control); }
 .quick-notepad-action { align-self: flex-start; margin-block-start: var(--space-2); }
+.quick-notepad [data-control="notepad-edit-save"]:enabled {
+  background: var(--color-action-save);
+  border-color: var(--color-action-save);
+  color: white;
+}
+.quick-notepad [data-control="notepad-edit-save"]:enabled:hover {
+  background: var(--color-action-save-hover);
+  border-color: var(--color-action-save-hover);
+}
+.quick-notepad [data-control="notepad-edit-save"]:enabled:focus-visible {
+  outline-color: var(--color-action-save);
+  outline-offset: 2px;
+}
 @container (max-width: 38rem) {
   .quick-notepad-layout { grid-template-columns: 1fr; gap: var(--space-3); }
   .quick-notepad-library { border-inline-end: 0; border-bottom: var(--border-default); padding-inline-end: 0; padding-block-end: var(--space-2); }

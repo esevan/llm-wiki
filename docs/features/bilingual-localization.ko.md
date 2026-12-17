@@ -5,7 +5,7 @@
 > **Resume where you left off.** 언어를 바꿔도 현재 화면, 입력 내용, workflow 계보를 유지해
 > 사용자가 처음부터 다시 시작하지 않게 합니다.
 
-![선택한 시스템 언어로 표시하면서 작성한 콘텐츠는 원문으로 보존하는 Workbench](images/white-workbench.ko.jpg)
+![선택한 시스템 언어로 표시하면서 작성한 콘텐츠는 원문으로 보존하는 Workbench](images/accent-workbench.ko.jpg)
 
 > 현재 UI를 macOS WebKit에서 샘플 데이터로 렌더링했습니다. 설치 앱 캡처는 아닙니다.
 

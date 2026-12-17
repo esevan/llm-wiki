@@ -2,7 +2,7 @@
 
 **English** | [한국어](visual-guide.ko.md)
 
-These captures show the white-theme interface from source `3898f3f` (2026-12-16). They use the real App in an isolated macOS WKWebView with synthetic data, not the installed app or a real AI service.
+The main workspace captures show the point-color update; Task and Knowledge captures show the white-theme interface from `3898f3f` (2026-12-16). They use the real App in an isolated macOS WKWebView with synthetic data, not the installed app or a real AI service.
 
 [Reproduce the captures](../testing/current-ui-capture.md)
 
@@ -12,9 +12,9 @@ The sidebar opens **Workbench**, **Compass**, **Search vault**, **Notepad**, **R
 Active Tasks, recent completions and held work remain accessible from the board.
 **Focus active work** gives current work more space.
 
-![Full App Workbench with synthetic active, completed and held Tasks](images/white-workbench.en.jpg)
+![Full App Workbench with synthetic active, completed and held Tasks](images/accent-workbench.en.jpg)
 
-*The input sits above active work and recent completions. The held section is collapsed.*
+*The pink logo dot and rose Save button accent the white workspace. Only active Task cards are charcoal with amber titles and status labels.*
 
 See [Task-centered Workbench](conflict-gated-workflow.md) and
 [Automatic Capture organization](capture-auto-distillation.md).
@@ -78,11 +78,11 @@ See [Evidence-bound Knowledge drafts](knowledge-distillation.md),
 
 **Search vault → Folders** opens saved Markdown next to the folder tree. **Notepad** puts date-grouped notes on the left and editable tabs above the writing area. **Reports** keeps drafting and recent reports side by side when the window is wide enough.
 
-![Vault folder tree beside the Markdown reader](images/white-search.en.jpg)
+![Vault folder tree beside the Markdown reader](images/accent-search.en.jpg)
 
-![Notepad with date-grouped notes and an existing note open for editing](images/white-notepad.en.jpg)
+![Notepad with date-grouped notes and an existing note open for editing](images/accent-notepad.en.jpg)
 
-![Report setup beside the recent reports list](images/white-reports.en.jpg)
+![Report setup beside the recent reports list](images/accent-reports.en.jpg)
 
 ## Historical evidence
 

@@ -4,7 +4,7 @@
 
 > **Resume where you left off.** Search brings prior Knowledge back into the current decision.
 
-![Vault folder tree and the white Markdown reading pane](images/white-search.en.jpg)
+![Vault folder tree and the white Markdown reading pane](images/accent-search.en.jpg)
 
 > Current interface rendered with synthetic data in macOS WebKit; not an installed-app capture.
 

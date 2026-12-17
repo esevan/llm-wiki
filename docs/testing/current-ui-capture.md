@@ -7,6 +7,11 @@ a nonpersistent macOS WKWebView. They do not verify native installation,
 persistence, indexing, or AI output. Earlier captures and their hashes remain
 in the [historical audit](documentation-image-audit.md).
 
+The newer `docs/features/images/accent-*.jpg` captures show the
+main workspace tabs with point colors at the same size. Add `&accentPreview=1` to the
+Workbench URL to fill the Capture input with synthetic text and enable Save.
+Use the same flag on `ai-setup` to show model routing and the save controls.
+
 ## Reproduce on macOS
 
 From the repository root, with dependencies and the frontend built:

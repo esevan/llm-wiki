@@ -6,7 +6,7 @@
 
 > **Resume where you left off.** 검색은 이전 Knowledge를 현재 결정으로 다시 가져옵니다.
 
-![Vault 폴더 트리와 흰색 Markdown 읽기 화면](images/white-search.ko.jpg)
+![Vault 폴더 트리와 흰색 Markdown 읽기 화면](images/accent-search.ko.jpg)
 
 > 현재 UI를 macOS WebKit에서 샘플 데이터로 렌더링했습니다. 설치 앱 캡처는 아닙니다.
 
