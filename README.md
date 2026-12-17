@@ -4,7 +4,7 @@
 
 LLM Wiki is a local-first desktop workbench. Capture an idea, turn it into a Task, resume with the same context, and publish the result as portable Markdown when you're ready.
 
-![Current white-theme Workbench with Capture and active Tasks](docs/features/images/white-workbench.en.jpg)
+![Workbench with a pink logo dot, rose Capture save button, and amber-on-charcoal active tasks](docs/features/images/accent-workbench.en.jpg)
 
 [Current interface and screenshots](docs/features/visual-guide.md) · [All feature guides](docs/features/README.md) · [Product principles](docs/product-spirit.md)
 

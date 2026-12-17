@@ -4,7 +4,7 @@
 
 LLM Wiki는 로컬 중심 데스크톱 작업 공간입니다. 생각을 기록하고 태스크로 다듬고, 작업 맥락을 이어가다가 준비된 결과를 휴대 가능한 Markdown으로 발행합니다.
 
-![Capture와 진행 중인 태스크가 있는 현재 화이트 테마 워크벤치](docs/features/images/white-workbench.ko.jpg)
+![분홍색 로고 점과 캡처 저장 버튼, 짙은 배경에 노란 제목이 표시된 진행 중 태스크가 있는 워크벤치](docs/features/images/accent-workbench.ko.jpg)
 
 [현재 인터페이스와 화면 캡처](docs/features/visual-guide.ko.md) · [전체 기능 안내](docs/features/README.ko.md) · [제품 원칙](docs/product-spirit.ko.md)
 
