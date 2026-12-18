@@ -8,6 +8,39 @@ LLM Wiki is a local-first desktop workbench. Capture an idea, turn it into a Tas
 
 [Current interface and screenshots](docs/features/visual-guide.md) · [All feature guides](docs/features/README.md) · [Product principles](docs/product-spirit.md)
 
+## From a screenshot to a weekly report
+
+Follow one example: **verify that an offline search opens the exact saved source**.
+The screenshots use the app’s UI with sample Tasks, Vault notes, and AI results.
+
+1. **Capture.** Paste a QA screenshot and a rough note into Workbench. Save it as a Capture.
+
+   ![Workbench with a QA screenshot attached to a Capture and other Tasks visible](docs/features/images/tour-capture.en.jpg)
+2. **Organize and refine.** After automatic organization produces a readable Capture, ask AI to add a completion criterion: verify the document version, not just that the link opens. Review the result and start work.
+
+   ![Task preview with completion criteria, the refinement conversation, and Start work](docs/features/images/tour-refine.en.jpg)
+3. **Record the work.** Add the offline check and its screenshot to Work Log. Then run Codex from Sessions to check version matching. The run leaves a linked Work Log entry you can inspect.
+
+   ![Task Work Log with a manually added QA result and attached screenshot](docs/features/images/tour-work.en.jpg)
+4. **Complete and report.** Record the final result in Review and complete the Task. In Reports, select the completed Task and generate a draft. Edit a section or review an AI cleanup before saving.
+
+   ![Reports section editor with the saved draft open for revision](docs/features/images/tour-edit.en.jpg)
+5. **Reopen the result.** Open the saved report under Recent reports. To retain the reusable verification procedure, separately publish it as Knowledge and open it under Vault search → Folders. The private report draft is saved to `Reports/Drafts/`, not indexed as Knowledge.
+
+   ![Populated Vault folder tree with the published procedure open in the reader](docs/features/images/tour-vault.en.jpg)
+
+<details>
+<summary>See automatic organization, Codex's log, completion, and report generation</summary>
+
+| Checkpoint | App screen |
+| --- | --- |
+| The Capture has been organized; the original is preserved. | ![Organized Capture in Workbench](docs/features/images/tour-distill.en.jpg) |
+| The saved Codex run has a linked Work Log entry. | ![Codex result in the Task Work Log](docs/features/images/tour-codex.en.jpg) |
+| Enter final evidence before completing the Task. | ![Task Review with final evidence entered](docs/features/images/tour-complete.en.jpg) |
+| Select the completed Task and create the weekly draft. | ![Report builder and the generated draft](docs/features/images/tour-report.en.jpg) |
+
+</details>
+
 ## Find your way around
 
 | Sidebar | What you can do |

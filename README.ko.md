@@ -8,6 +8,39 @@ LLM Wiki는 로컬 중심 데스크톱 작업 공간입니다. 생각을 기록�
 
 [현재 인터페이스와 화면 캡처](docs/features/visual-guide.ko.md) · [전체 기능 안내](docs/features/README.ko.md) · [제품 원칙](docs/product-spirit.ko.md)
 
+## 스크린샷 한 장에서 주간보고까지
+
+**오프라인 검색에서 정확한 저장 원문이 열리는지 확인**하는 일을 예로 듭니다.
+화면은 예시 태스크·Vault 문서·AI 결과를 실제 앱 UI에 표시한 것입니다.
+
+1. **캡처.** 워크벤치에 QA 스크린샷과 짧은 메모를 붙여넣고 Capture로 저장합니다.
+
+   ![다른 태스크가 채워진 워크벤치와 QA 이미지가 첨부된 캡처](docs/features/images/tour-capture.ko.jpg)
+2. **자동 정리와 AI 다듬기.** Capture가 읽기 쉽게 정리되면 AI에게 ‘링크가 열리는 것뿐 아니라 버전까지 확인’하도록 완료 기준을 추가해 달라고 합니다. 제안을 검토하고 작업을 시작합니다.
+
+   ![완료 기준, 다듬기 대화와 작업 시작 버튼이 있는 태스크 초안](docs/features/images/tour-refine.ko.jpg)
+3. **작업 기록.** 오프라인에서 확인한 결과와 스크린샷을 작업 로그에 직접 남깁니다. 세션에서 Codex로 버전 검증을 실행하면 같은 태스크에 실행 로그가 연결됩니다.
+
+   ![직접 기록한 검증 결과와 스크린샷이 있는 작업 로그](docs/features/images/tour-work.ko.jpg)
+4. **작업 완료와 보고서.** 검토 탭에서 최종 결과를 남기고 태스크를 완료합니다. 보고서에서 이 태스크를 선택해 초안을 만들고, 섹션을 직접 수정하거나 AI 정리 제안을 비교한 뒤 저장합니다.
+
+   ![생성한 초안을 열고 섹션을 수정하는 보고서 화면](docs/features/images/tour-edit.ko.jpg)
+5. **결과 다시 확인.** 저장한 보고서는 최근 보고서에서 엽니다. 나중에 재사용할 검증 절차는 별도로 Knowledge로 발행하고, Vault 검색 → 폴더에서 확인합니다. 비공개 보고서 초안은 `Reports/Drafts/`에 저장되며 Knowledge 검색에는 포함되지 않습니다.
+
+   ![여러 문서가 채워진 Vault 폴더와 발행한 검증 절차](docs/features/images/tour-vault.ko.jpg)
+
+<details>
+<summary>자동 정리, Codex 실행 로그, 작업 완료, 보고서 생성 화면 더 보기</summary>
+
+| 단계 | 앱 화면 |
+| --- | --- |
+| 원본을 보존하면서 Capture가 정리됩니다. | ![워크벤치에 표시된 자동 정리 결과](docs/features/images/tour-distill.ko.jpg) |
+| Codex 실행 결과가 작업 기록에 남습니다. | ![태스크 작업 로그의 Codex 실행 결과](docs/features/images/tour-codex.ko.jpg) |
+| 완료 전에 최종 근거를 적습니다. | ![최종 근거를 입력한 태스크 검토 화면](docs/features/images/tour-complete.ko.jpg) |
+| 완료 태스크를 골라 주간보고 초안을 생성합니다. | ![보고서 작성 조건과 생성한 초안](docs/features/images/tour-report.ko.jpg) |
+
+</details>
+
 ## 화면별 기능
 
 | 사이드바 | 할 수 있는 일 |

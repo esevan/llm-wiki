@@ -36,3 +36,19 @@ Use `lang=en` or `lang=ko` and one of: `workbench`, `compass`, `search`,
 converting it to JPEG. Two legacy bootstraps can report missing
 `.workbench-context` in this fixture; evaluate active screen content separately
 and do not treat the fixture as an end-to-end application test.
+
+## Reproduce the README workflow
+
+Use the same local server and renderer at 1440 by 960. Set `lang=en` or
+`lang=ko`, and the following `view` and `tour`:
+
+| View | Tour steps |
+| --- | --- |
+| `workbench` | `capture`, `distill`, `refine`, `work`, `codex`, `complete` |
+| `reports` | `report`, `edit` |
+| `search` | `vault` |
+
+Save JPEGs as `docs/features/images/tour-<step>.<locale>.jpg`.
+The captures are independent snapshots of one synthetic scenario
+rendered by the actual React UI. No AI provider, Codex process, real Vault,
+or native workflow persistence is exercised.
