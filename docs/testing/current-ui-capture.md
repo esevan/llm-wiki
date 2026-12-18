@@ -49,6 +49,6 @@ Use the same local server and renderer at 1440 by 960. Set `lang=en` or
 | `search` | `vault` |
 
 Save JPEGs as `docs/features/images/tour-<step>.<locale>.jpg`.
-The captures are independent snapshots of one synthetic scenario
+The captures are independent snapshots of a synthetic team lunch scenario
 rendered by the actual React UI. No AI provider, Codex process, real Vault,
 or native workflow persistence is exercised.

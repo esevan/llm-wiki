@@ -10,24 +10,24 @@ LLM Wiki is a local-first desktop workbench. Capture an idea, turn it into a Tas
 
 ## From a screenshot to a weekly report
 
-Follow one example: **verify that an offline search opens the exact saved source**.
+Follow one example: **arrange lunch for a 30-person team workshop**.
 The screenshots use the app’s UI with sample Tasks, Vault notes, and AI results.
 
-1. **Capture.** Paste a QA screenshot and a rough note into Workbench. Save it as a Capture.
+1. **Capture.** Paste a screenshot of the lunch request and a rough note into Workbench. Save it as a Capture.
 
-   ![Workbench with a QA screenshot attached to a Capture and other Tasks visible](docs/features/images/tour-capture.en.jpg)
-2. **Organize and refine.** After automatic organization produces a readable Capture, ask AI to add a completion criterion: verify the document version, not just that the link opens. Review the result and start work.
+   ![Workbench with the lunch request screenshot attached to a Capture and other Tasks visible](docs/features/images/tour-capture.en.jpg)
+2. **Organize and refine.** After automatic organization produces a readable Capture, ask AI to add the headcount, two delivery times, and dietary requests to the completion criteria. Review the result and start work.
 
    ![Task preview with completion criteria, the refinement conversation, and Start work](docs/features/images/tour-refine.en.jpg)
-3. **Record the work.** Add the offline check and its screenshot to Work Log. Then run Codex from Sessions to check version matching. The run leaves a linked Work Log entry you can inspect.
+3. **Record the work.** Add the organizer’s delivery confirmation and screenshot to Work Log. Then use Codex from Sessions to compare two catering quotes without placing an order. The run leaves a linked Work Log entry you can inspect.
 
-   ![Task Work Log with a manually added QA result and attached screenshot](docs/features/images/tour-work.en.jpg)
+   ![Task Work Log with a manually added delivery confirmation and attached screenshot](docs/features/images/tour-work.en.jpg)
 4. **Complete and report.** Record the final result in Review and complete the Task. In Reports, select the completed Task and generate a draft. Edit a section or review an AI cleanup before saving.
 
    ![Reports section editor with the saved draft open for revision](docs/features/images/tour-edit.en.jpg)
-5. **Reopen the result.** Open the saved report under Recent reports. To retain the reusable verification procedure, separately publish it as Knowledge and open it under Vault search → Folders. The private report draft is saved to `Reports/Drafts/`, not indexed as Knowledge.
+5. **Reopen the result.** Open the saved report under Recent reports. To retain the reusable lunch ordering checklist, separately publish it as Knowledge and open it under Vault search → Folders. The private report draft is saved to `Reports/Drafts/`, not indexed as Knowledge.
 
-   ![Populated Vault folder tree with the published procedure open in the reader](docs/features/images/tour-vault.en.jpg)
+   ![Populated Vault folder tree with the published lunch checklist open in the reader](docs/features/images/tour-vault.en.jpg)
 
 <details>
 <summary>See automatic organization, Codex's log, completion, and report generation</summary>
