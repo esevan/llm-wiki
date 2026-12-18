@@ -43,19 +43,48 @@ const demoVault={folders:['Knowledge','Knowledge/Notes'],notes:[{path:demoPath,t
 // README tour: all records and provider results are synthetic.
 const lunchResult=label('Confirmed: 15 lunches at noon and 15 at 12:30.','도시락 30개 확정: 12시와 12시 30분에 각각 15개.');
 const lunchGuide=label('Event lunch ordering checklist','행사 도시락 주문 체크리스트');
+const lunchCompletion=label(
+  lunchResult+' The organizer approved the split. Codex reported that only quote B covers both times. No order was placed.',
+  lunchResult+' 행사 담당자가 분할 배송을 승인했습니다. Codex 견적 비교에서는 B안만 두 차례 배송이 가능했습니다. 실제 주문은 하지 않았습니다.');
+
 if(tour){
   const title=label('Arrange 30 lunch boxes for a team workshop','팀 워크숍 도시락 30개 준비');
   const detail=label('Confirm quantity, delivery times, and dietary needs with the organizer.','행사 담당자와 수량, 배송 시간, 식단 요청을 확인합니다.');
   const outcome=label('Confirm both deliveries before placing the order.','주문 전에 두 차례 배송을 모두 확정합니다.');
   const criteria=[label('Confirm all 30 meals and both delivery times.','총 30개 수량과 두 차례 배송 시간을 확인합니다.'),label('Record dietary requests and organizer approval.','식단 요청과 행사 담당자 승인을 기록합니다.')];
-  Object.assign(task,{title,detail,outcome,completion:{id:'completed-review',evidence:lunchResult}});
+  Object.assign(task,{title,detail,outcome,completion:{id:'completed-review',evidence:lunchCompletion}});
   task.checklist=criteria.map((body,i)=>({id:'lunch-check-'+i,body,checked:true}));
   Object.assign(workspace.preview!.current!.fields,{title,description:detail,goal:outcome,background:label('The team workshop has 30 attendees eating in two groups.','팀 워크숍 참석자 30명이 두 조로 나눠 식사합니다.'),scope:label('Lunch order and delivery','도시락 주문과 배송'),nonGoals:label('Venue and room setup','장소 예약과 행사장 준비'),constraints:[label('Total: 30 lunches. Confirm dietary needs.','도시락 총 30개. 식단 요청 확인.')],completionCriteria:criteria,initialApproach:[label('Confirm the meal schedule, then compare delivery options.','식사 시간을 확인한 뒤 배송 옵션을 비교합니다.')],assumptions:[]});
   for(const ref of workspace.preview!.current!.references){ref.title=label('Workshop lunch request','워크숍 도시락 요청');ref.excerpt=label('30 attendees; check the meal schedule with the organizer.','참석자 30명. 식사 시간은 행사 담당자에게 확인.');}
-  source.quote=lunchResult;
-  const guide='# '+lunchGuide+'\n\n'+label('## Before ordering\n\n- Confirm headcount and dietary requirements.\n- Ask whether everyone eats at the same time.\n- If delivery is split, record quantity and time for each group.\n\n## Example confirmed order\n\n15 at noon and 15 at 12:30, with organizer approval.','## 주문 전 확인\n\n- 전체 인원과 식단 요청을 확인합니다.\n- 참석자가 모두 같은 시간에 식사하는지 확인합니다.\n- 나눠 배송한다면 회차별 시간과 수량을 기록합니다.\n\n## 이번 주문 예시\n\n행사 담당자 확인 후 12시와 12시 30분에 각각 15개로 확정했습니다.');
-  Object.assign(version,{title:lunchGuide,bodyMarkdown:guide});
-  Object.assign(version.result.article,{title:lunchGuide,bodyMarkdown:guide,finalOutcomes:[{topicKey:'source',statement:lunchResult,claimIds:['claim']}],claimBindings:[{claimId:'claim',statement:lunchResult,epistemicState:'verified',sourceRefs:[source]}]});
+  const organizerSource = {
+    type:'task_work_log',id:'demo-log',revision:'sample-log-hash',locator:'record',
+    quote:label('The organizer confirmed two lunch breaks: noon and 12:30. Attached the confirmation.','행사 담당자가 12시와 12시 30분 두 차례 점심 시간을 확인했습니다. 확인 화면을 첨부했습니다.')
+  };
+  const quoteSource = {
+    type:'run_final_report',id:'demo-run',revision:'1',locator:'final_report',
+    quote:label('Quote B supports both times. Quote A only offers noon delivery. No order was placed.','B안은 두 차례 배송이 가능하고 A안은 12시 한 차례만 가능합니다. 주문은 하지 않았습니다.')
+  };
+  const scope = {
+    summary:label('Use this when arranging one meal order for groups on different schedules.','한 번의 식사 주문에서 조마다 식사 시간이 다를 때 참고할 수 있습니다.'),
+    representativeQuestions:[label('What should I confirm before comparing split-delivery quotes?','분할 배송 견적을 비교하기 전에 무엇을 확인해야 하나요?')],
+    helpsWith:[label('Confirming quantities and times for each delivery','배송 회차별 수량과 시간 정리')],
+    conditions:[label('The organizer can confirm each group’s schedule.','행사 담당자가 조별 식사 시간을 확정할 수 있어야 합니다.')],
+    exclusions:[label('Order placement and actual delivery','실제 주문 및 배송')],
+    sourceRefs:[organizerSource,quoteSource],
+  };
+  // Match the current KnowledgeDraft contract: a first-person account, not
+  // a generic checklist. Bind only recorded decisions and reported results.
+  const guide=label(
+    '## Why I checked the schedule first\n\nI was arranging lunch for 30 people at a team workshop. The organizer approved 15 lunches at noon and 15 at 12:30. I saved the confirmation in the task log so the quantities and times would stay together.\n\n## What the quotes showed\n\nI asked Codex to compare two quotes without ordering. The run reported that quote A could deliver only at noon and quote B could cover both slots. That made B the only workable option on timing. I finished confirming the plan; I did not place an order.\n\n## What I’d reuse\n\nNext time I’d confirm the headcount, dietary requests, and quantities per slot before asking for quotes. Otherwise, a vendor can cover all 30 meals on paper and still miss half the schedule.',
+    '## 식사 시간을 먼저 확인한 이유\n\n팀 워크숍 도시락 30개를 준비했다. 행사 담당자가 12시와 12시 30분에 각각 15개씩 받는 안을 승인했다. 수량과 시간이 따로 흩어지지 않도록 확인 화면을 작업 로그에 남겼다.\n\n## 견적을 비교해 보니\n\nCodex에 주문 없이 두 견적을 비교해 달라고 했다. 실행 로그에는 A안은 12시에만, B안은 두 시간 모두 배송할 수 있다고 나왔다. 시간 조건을 충족한 건 B안뿐이었다. 이번에는 배송 계획을 확정하는 데까지 진행했고, 실제 주문은 하지 않았다.\n\n## 다음 행사에 가져갈 것\n\n다음에는 견적을 받기 전에 전체 인원과 식단 요청, 회차별 시간과 수량부터 정리하겠다. 업체가 30개를 준비할 수 있다고 해서 두 조의 식사 시간을 다 맞출 수 있는 건 아니었다.');
+  Object.assign(version,{title:lunchGuide,bodyMarkdown:guide,articleType:'concept',applicability:scope,createdAt:'2026-12-18T15:34:00Z'});
+  Object.assign(version.result.article,{type:'concept',title:lunchGuide,bodyMarkdown:guide,applicability:scope,
+    finalOutcomes:[{topicKey:'delivery-split',statement:lunchResult,claimIds:['delivery-schedule']}],
+    claimBindings:[
+      {claimId:'delivery-schedule',statement:lunchResult,epistemicState:'reported',sourceRefs:[organizerSource]},
+      {claimId:'quote-comparison',statement:quoteSource.quote,epistemicState:'reported',sourceRefs:[quoteSource]},
+    ]});
+
 }
 const notePath=tour?'Knowledge/Event lunch ordering.md':demoPath;
 
@@ -131,6 +160,15 @@ const report={reportId:'lunch-report',title:reportTitle,stage:'saved',audience:l
   markdown:'# '+reportTitle+'\n\n'+reportSections.map(x=>'## '+x.title+'\n\n'+x.body).join('\n\n')};
 
 let archivePublished=false;
+const lunchRevisionTurn = {
+  id:'dietary-evidence',state:'needs_evidence',createdAt:'2026-12-18T15:35:00Z',
+  userMessage:label('Can we say the dietary requests were confirmed too?','식단 요청도 확인했다고 적어도 될까?'),
+  reply:{id:'dietary-evidence',baseRevision:version.revision,candidate:null,diagnostics:[],
+    message:label('The organizer confirmed the delivery times and quantities. I’d leave dietary requests as a check for next time.','담당자 기록에서 확인된 건 배송 시간과 수량이에요. 식단은 다음 행사 때 확인할 항목으로 남기는 게 맞아요.'),
+    missingEvidence:[label('A record of the dietary requests received','실제로 접수된 식단 요청 기록')]},
+};
+const lunchReviewNote={id:'lunch-review-note',knowledgeRevision:version.revision,contentHash:version.contentHash,createdAt:'2026-12-18T15:36:00Z',
+  body:label('Keep the 15/15 split as an example, not a rule. The quotes cover timing only; no order was placed.','15개씩 나눈 건 이번 행사 예시로만 남깁니다. 견적은 배송 시간만 비교했고, 주문하지 않았습니다.')};
 window.llmWikiApplication = {request: async ({path,method,body:requestBody}) => {
   const input=JSON.parse(requestBody??'{}');
   let mutation:unknown;
@@ -155,8 +193,8 @@ window.llmWikiApplication = {request: async ({path,method,body:requestBody}) => 
     : path==='/vault/browse' ? (tour?{folders:['Knowledge','Knowledge/Notes','Projects','Decisions','Runbooks'],notes:tourNotes}:demoVault)
     : path.startsWith('/knowledge?') ? {path:notePath,markdown:tour==='vault'?version.bodyMarkdown:label('# Offline source review\n\nCompare the saved document and its exact version.','# 오프라인 출처 검토\n\n저장된 문서와 정확한 버전을 대조합니다.'),canonical_locale:en?'en':'ko',served_locale:en?'en':'ko',translated:false,tasks:tour==='vault'?[{id:task.id,title:task.title,state:'completed'}]:undefined}
     : path.startsWith('/settings/locale') ? {locale:en?'en':'ko'} : path==='/i18n/en' ? english : path==='/i18n/ko' ? korean : path==='/provider/config' ? {base_url:'http://127.0.0.1:11434/v1',model:'local-demo',advanced_model:'local-review',api_key_configured:false,advanced_tasks:{},async_worker_count:2,request_timeout_seconds:180} : path==='/settings/vault' ? {path:'synthetic-vault'} : path==='/dashboard' ? {goals:[{title:en?'Keep decisions traceable':'결정의 근거를 보존하기'}],events:[]} : path==='/notifications' ? {notifications:[],unread_count:0} : path==='/jobs' ? {jobs:[{id:'demo-failed',task_kind:'embedding_refresh',entity_type:'vault',entity_id:'demo-vault',status:'failed',result_interface:'none',created_at:'2026-10-21T12:00:00Z',error:{message:en?'Synthetic indexing failure. Retry after checking the local source.':'합성 색인 실패입니다. 로컬 출처를 확인한 뒤 재시도하세요.'}}]} : path==='/transitions' ? {transitions:[]} : path.startsWith('/search?') ? {results:[{path:'knowledge/offline-search.md',title:en?'Verify sources offline':'오프라인 출처 확인',snippet:en?'Compare the saved document and its exact version.':'저장된 문서와 정확한 버전을 대조합니다.'}]} : path === '/workbench' ? {revision:1,activeShortcuts:[],refiningShortcuts:[],categories:[{id:'general',label:en?'General':'일반',items:tour?[...(tour==='distill'?[organized]:[]),...(!['capture','distill'].includes(tour)?[task]:[]),...extraTasks]:[task,{...task,id:'active',state:'in_progress',title:en?'Verify offline source links':'오프라인 출처 링크 검증',completion:undefined},{...task,id:'held',state:'on_hold',title:en?'Review export format':'내보내기 형식 검토',completion:undefined}]}]}
-    : path.endsWith('/knowledge') ? {taskId:task.id,pointers:{currentPrivateRevision:version.revision,...(archivePublished?{publishedRevision:version.revision,publicationDocumentId:'lunch-checklist',publicationContentHash:version.contentHash,publicationPath:notePath}:{})},versions:[version],ideas:[],reviewNotes:[]}
-    : path.endsWith('/revision-chat') ? {baseRevision:version.revision,diagnostics:[],turns} : path.endsWith('/reference-workspace') ? workspace
+    : path.endsWith('/knowledge') ? {taskId:task.id,pointers:{currentPrivateRevision:tour==='complete'?undefined:version.revision,...(archivePublished?{publishedRevision:version.revision,publicationDocumentId:'lunch-checklist',publicationContentHash:version.contentHash,publicationPath:notePath}:{})},versions:tour==='complete'?[]:[version],ideas:[],reviewNotes:tour==='archive'?[lunchReviewNote]:[]}
+    : path.endsWith('/revision-chat') ? {baseRevision:version.revision,diagnostics:[],turns:tour==='archive'?[lunchRevisionTurn]:turns} : path.endsWith('/reference-workspace') ? workspace
     : path.endsWith('/refinement') ? {id:'layout-session',subjectKind:'task',subjectId:task.id,draftRevision:1,messages:[{id:'question',role:'user',body:tour?label('Add both delivery times and dietary requests to the checklist.','두 차례 배송 시간과 식단 요청을 체크리스트에 넣어줘.'):label('I want to verify exact sources offline.','인터넷이 끊겨도 검색 결과의 원문을 확인하고 싶어.')},{id:'answer',role:'assistant',body:tour?label('Added 30 meals, both times, and dietary requests.','완료 기준에 30개 수량, 두 차례 배송 시간, 식단 요청을 넣었습니다.'):label('I included document and version checks in the completion criteria.','정확한 문서와 버전 확인을 완료 기준에 넣었습니다.')}]}
     : path.endsWith('/lineage') ? {nodes:[],edges:[],unresolved:[]}
     : path.endsWith('/proposals') ? []
@@ -215,7 +253,7 @@ async function showTour(){
     card.click();
     const tab=tour==='refine'?'details':tour==='complete'?'review':'work';
     (await control('task-detail-tab-'+tab)).click();
-    if(tour==='complete')setText(await control('task-completion-evidence'),lunchResult);
+    if(tour==='complete')setText(await control('task-completion-evidence'),lunchCompletion);
     if(tour==='work'){const shot=await waitFor('.work-log-image');await new Promise(r=>setTimeout(r,180));shot.scrollIntoView({block:'center'});}
     if(tour==='codex'){const details=await waitFor('.work-log-execution');(details as HTMLDetailsElement).open=true;(await waitFor('.work-log-execution-summary')).scrollIntoView({block:'center'});}
   }
@@ -225,9 +263,17 @@ async function showTour(){
     const publish=await control('knowledge-archive-prepare');
     publish.click();
     await waitFor('.knowledge-publication-state.is-complete');
-    const manage=await control('knowledge-archive-organize') as HTMLDetailsElement;
-    manage.open=true;
-    document.querySelector('.knowledge-publication')?.scrollIntoView({block:'end'});
+    await control('knowledge-archive-organize');
+    const article=await waitFor('.knowledge-article .knowledge-markdown');
+    const reviewNote=await waitFor('.knowledge-review-notes li');
+    if(!article.textContent?.includes(label('quote A','A안')) || reviewNote.textContent?.includes(lunchReviewNote.body)!==true) throw new Error('Missing grounded Knowledge review content');
+    const reading=await waitFor('.knowledge-reading');
+    const controls=await waitFor('.knowledge-controls');
+    reading.scrollTop=0;
+    controls.scrollTop=0;
+    await waitFor('.knowledge-revision-turn');
+    const detail=await waitFor('.task-detail');
+    detail.scrollTop=0;
   }
   if(tour==='report'){
     await new Promise(r=>setTimeout(r,1200));
@@ -244,7 +290,7 @@ async function showTour(){
     field.scrollIntoView({block:'center'});
   }
   await new Promise(r=>setTimeout(r,200));
-  window.workspaceDiagnostics={tour,title:task.title,archivePublished,media:!!document.querySelector('img[src^="data:image/png"]'),vaultSelected:document.querySelector('[data-control=vault-note-open][aria-current]')?.textContent,active:document.querySelector('.view.active')?.id};
+  window.workspaceDiagnostics={tour,title:task.title,archivePublished,reviewArticle:!!document.querySelector('.knowledge-article .knowledge-markdown'),reviewNotes:document.querySelectorAll('.knowledge-review-notes li').length,media:!!document.querySelector('img[src^="data:image/png"]'),vaultSelected:document.querySelector('[data-control=vault-note-open][aria-current]')?.textContent,active:document.querySelector('.view.active')?.id};
 }
 if(tour && tour!=='distill')void showTour().catch(e=>window.fixtureErrors.push(String(e)));
 

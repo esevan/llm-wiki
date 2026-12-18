@@ -21,9 +21,9 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 
    ![Task Work Log with a manually added delivery confirmation and attached screenshot](docs/features/images/tour-lunch-work.en.jpg)
 4. **Complete the Task.** Record the confirmed delivery times in Review and mark the task complete.
-5. **Archive as Knowledge.** In Review, check the Knowledge draft and publish the reusable lunch ordering checklist. Open **Vault search → Folders** to find the published note linked to the completed Task.
+5. **Archive as Knowledge.** In Review, generate a private Knowledge draft from the completed task. Check how the draft describes the decision, what Codex reported, and what is still unconfirmed. Publish the reusable lunch ordering note. Open **Vault search → Folders** to find the published note linked to the completed Task.
 
-   ![Knowledge publication complete with the checklist path in the Vault](docs/features/images/tour-lunch-archive.en.jpg)
+   ![Published Knowledge in Review, with the decision, quote comparison, and an AI reply asking for missing dietary evidence](docs/features/images/tour-lunch-archive.en.jpg)
 
    ![Published lunch ordering checklist open in the Vault](docs/features/images/tour-lunch-vault.en.jpg)
 6. **Generate and edit the report.** In Reports, select the completed Task and create a weekly draft. Edit a section or review an AI cleanup before saving. Reopen it under Recent reports. The private draft is saved to `Reports/Drafts/`, not indexed as Knowledge.

@@ -51,4 +51,9 @@ Use the same local server and renderer at 1440 by 960. Set `lang=en` or
 Save JPEGs as `docs/features/images/tour-lunch-<step>.<locale>.jpg`.
 The captures are independent snapshots of a synthetic team lunch scenario
 rendered by the actual React UI. No AI provider, Codex process, real Vault,
-or native workflow persistence is exercised.
+or native workflow persistence is exercised. The `complete` capture has
+completion evidence but no Knowledge draft yet. The `archive` capture
+shows a first-person Knowledge article based on the organizer’s work log
+and the Codex quote comparison, plus an example revision conversation
+that requests missing evidence rather than asserting it. The published
+body shown in `vault` matches the article in `archive`.

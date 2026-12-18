@@ -21,9 +21,9 @@ LLM Wiki는 로컬 중심 데스크톱 작업 공간입니다. 생각을 기록�
 
    ![직접 기록한 배송 확인과 스크린샷이 있는 작업 로그](docs/features/images/tour-lunch-work.ko.jpg)
 4. **태스크 완료.** 검토 탭에 확정된 배송 시간을 적고 태스크를 완료합니다.
-5. **Knowledge 아카이빙.** 검토 탭에서 Knowledge 초안을 확인하고, 재사용할 도시락 주문 체크리스트를 발행합니다. **Vault 검색 → 폴더**에서 완료 태스크와 연결된 발행 문서를 엽니다.
+5. **Knowledge 아카이빙.** 검토 탭에서 완료 태스크를 바탕으로 비공개 Knowledge 초안을 생성합니다. 어떤 결정을 했는지, Codex가 무엇을 확인했는지, 무엇이 아직 확인되지 않았는지 검토하고 다음 행사에 참고할 글을 발행합니다. **Vault 검색 → 폴더**에서 완료 태스크와 연결된 발행 문서를 엽니다.
 
-   ![Knowledge 발행이 완료되고 Vault 내 체크리스트 경로가 표시된 화면](docs/features/images/tour-lunch-archive.ko.jpg)
+   ![배송 결정과 견적 비교 기록, 식단 요청에 대한 추가 근거를 묻는 AI 대화가 담긴 Knowledge 검토 화면](docs/features/images/tour-lunch-archive.ko.jpg)
 
    ![Vault에서 발행한 도시락 주문 체크리스트를 연 화면](docs/features/images/tour-lunch-vault.ko.jpg)
 6. **보고서 생성과 수정.** 보고서에서 완료 태스크를 선택해 주간보고 초안을 만듭니다. 섹션을 직접 수정하거나 AI 정리 제안을 확인한 뒤 저장하고, 최근 보고서에서 다시 엽니다. 비공개 초안은 `Reports/Drafts/`에 저장되며 Knowledge 검색에는 포함되지 않습니다.
