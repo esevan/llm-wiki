@@ -130,6 +130,7 @@ const report={reportId:'lunch-report',title:reportTitle,stage:'saved',audience:l
   relativePath:reportPath,fileHash:'synthetic-report',sections:reportSections,
   markdown:'# '+reportTitle+'\n\n'+reportSections.map(x=>'## '+x.title+'\n\n'+x.body).join('\n\n')};
 
+let archivePublished=false;
 window.llmWikiApplication = {request: async ({path,method,body:requestBody}) => {
   const input=JSON.parse(requestBody??'{}');
   let mutation:unknown;
@@ -138,6 +139,13 @@ window.llmWikiApplication = {request: async ({path,method,body:requestBody}) => 
     const reply={id:input.operationId,baseRevision:version.revision,message:replyText(),missingEvidence:[],candidate:proposed,qualityState:'valid',diagnostics:[]};
     turns.push({id:input.operationId,userMessage:input.message,reply,state:'proposed',createdAt:'2026-10-21T10:00:00Z'});mutation=reply;
   }else if(path.includes('/revision-chat/')&&path.endsWith('/apply')&&proposed){version={...version,revision:2,bodyMarkdown:proposed.article.bodyMarkdown,result:proposed,contentHash:'layout-content-2'};Object.assign(turns[0],{state:'applied',appliedRevision:2});mutation={draftRevision:2};}
+  if(tour==='archive' && method==='POST'){
+    if(path==='/knowledge/archive/prepare') mutation={proposalId:'lunch-archive',proposalVersion:1,proposalHash:'lunch-archive-hash',outcome:'ready',state:'review_needed',rationale:label('Publish the reusable ordering checklist.','재사용할 도시락 주문 체크리스트를 발행합니다.'),artifacts:[{documentId:'lunch-checklist',path:notePath,kind:'knowledge',bytes:version.bodyMarkdown}],mocPatches:[],referenceLinks:[]};
+    if(path==='/knowledge/archive/publish'){
+      archivePublished=true;
+      mutation={state:'complete',operationId:'lunch-publication'};
+    }
+  }
   if(mutation!==undefined)return {ok:true,status:200,json:async <T,>()=>mutation as T,text:async()=>'',body:null};
   const body = path.startsWith('/notepad/notes?') ? {notes:demoNotes,nextCursor:null}
     : path.startsWith('/notepad/note?') ? {...demoNotes[0],text:label('Check rollout scope before release.','배포 전에 적용 범위를 확인합니다.'),hash:'synthetic-memo'}
@@ -147,7 +155,7 @@ window.llmWikiApplication = {request: async ({path,method,body:requestBody}) => 
     : path==='/vault/browse' ? (tour?{folders:['Knowledge','Knowledge/Notes','Projects','Decisions','Runbooks'],notes:tourNotes}:demoVault)
     : path.startsWith('/knowledge?') ? {path:notePath,markdown:tour==='vault'?version.bodyMarkdown:label('# Offline source review\n\nCompare the saved document and its exact version.','# 오프라인 출처 검토\n\n저장된 문서와 정확한 버전을 대조합니다.'),canonical_locale:en?'en':'ko',served_locale:en?'en':'ko',translated:false,tasks:tour==='vault'?[{id:task.id,title:task.title,state:'completed'}]:undefined}
     : path.startsWith('/settings/locale') ? {locale:en?'en':'ko'} : path==='/i18n/en' ? english : path==='/i18n/ko' ? korean : path==='/provider/config' ? {base_url:'http://127.0.0.1:11434/v1',model:'local-demo',advanced_model:'local-review',api_key_configured:false,advanced_tasks:{},async_worker_count:2,request_timeout_seconds:180} : path==='/settings/vault' ? {path:'synthetic-vault'} : path==='/dashboard' ? {goals:[{title:en?'Keep decisions traceable':'결정의 근거를 보존하기'}],events:[]} : path==='/notifications' ? {notifications:[],unread_count:0} : path==='/jobs' ? {jobs:[{id:'demo-failed',task_kind:'embedding_refresh',entity_type:'vault',entity_id:'demo-vault',status:'failed',result_interface:'none',created_at:'2026-10-21T12:00:00Z',error:{message:en?'Synthetic indexing failure. Retry after checking the local source.':'합성 색인 실패입니다. 로컬 출처를 확인한 뒤 재시도하세요.'}}]} : path==='/transitions' ? {transitions:[]} : path.startsWith('/search?') ? {results:[{path:'knowledge/offline-search.md',title:en?'Verify sources offline':'오프라인 출처 확인',snippet:en?'Compare the saved document and its exact version.':'저장된 문서와 정확한 버전을 대조합니다.'}]} : path === '/workbench' ? {revision:1,activeShortcuts:[],refiningShortcuts:[],categories:[{id:'general',label:en?'General':'일반',items:tour?[...(tour==='distill'?[organized]:[]),...(!['capture','distill'].includes(tour)?[task]:[]),...extraTasks]:[task,{...task,id:'active',state:'in_progress',title:en?'Verify offline source links':'오프라인 출처 링크 검증',completion:undefined},{...task,id:'held',state:'on_hold',title:en?'Review export format':'내보내기 형식 검토',completion:undefined}]}]}
-    : path.endsWith('/knowledge') ? {taskId:task.id,pointers:{currentPrivateRevision:version.revision},versions:[version],ideas:[],reviewNotes:[]}
+    : path.endsWith('/knowledge') ? {taskId:task.id,pointers:{currentPrivateRevision:version.revision,...(archivePublished?{publishedRevision:version.revision,publicationDocumentId:'lunch-checklist',publicationContentHash:version.contentHash,publicationPath:notePath}:{})},versions:[version],ideas:[],reviewNotes:[]}
     : path.endsWith('/revision-chat') ? {baseRevision:version.revision,diagnostics:[],turns} : path.endsWith('/reference-workspace') ? workspace
     : path.endsWith('/refinement') ? {id:'layout-session',subjectKind:'task',subjectId:task.id,draftRevision:1,messages:[{id:'question',role:'user',body:tour?label('Add both delivery times and dietary requests to the checklist.','두 차례 배송 시간과 식단 요청을 체크리스트에 넣어줘.'):label('I want to verify exact sources offline.','인터넷이 끊겨도 검색 결과의 원문을 확인하고 싶어.')},{id:'answer',role:'assistant',body:tour?label('Added 30 meals, both times, and dietary requests.','완료 기준에 30개 수량, 두 차례 배송 시간, 식단 요청을 넣었습니다.'):label('I included document and version checks in the completion criteria.','정확한 문서와 버전 확인을 완료 기준에 넣었습니다.')}]}
     : path.endsWith('/lineage') ? {nodes:[],edges:[],unresolved:[]}
@@ -211,6 +219,16 @@ async function showTour(){
     if(tour==='work'){const shot=await waitFor('.work-log-image');await new Promise(r=>setTimeout(r,180));shot.scrollIntoView({block:'center'});}
     if(tour==='codex'){const details=await waitFor('.work-log-execution');(details as HTMLDetailsElement).open=true;(await waitFor('.work-log-execution-summary')).scrollIntoView({block:'center'});}
   }
+  if(tour==='archive'){
+    (await control('workbench-completed-open')).click();
+    (await control('task-detail-tab-review')).click();
+    const publish=await control('knowledge-archive-prepare');
+    publish.click();
+    await waitFor('.knowledge-publication-state.is-complete');
+    const manage=await control('knowledge-archive-organize') as HTMLDetailsElement;
+    manage.open=true;
+    document.querySelector('.knowledge-publication')?.scrollIntoView({block:'end'});
+  }
   if(tour==='report'){
     await new Promise(r=>setTimeout(r,1200));
     const checkbox=await control('report-task-choose');checkbox.click();
@@ -226,7 +244,7 @@ async function showTour(){
     field.scrollIntoView({block:'center'});
   }
   await new Promise(r=>setTimeout(r,200));
-  window.workspaceDiagnostics={tour,title:task.title,media:!!document.querySelector('img[src^="data:image/png"]'),vaultSelected:document.querySelector('[data-control=vault-note-open][aria-current]')?.textContent,active:document.querySelector('.view.active')?.id};
+  window.workspaceDiagnostics={tour,title:task.title,archivePublished,media:!!document.querySelector('img[src^="data:image/png"]'),vaultSelected:document.querySelector('[data-control=vault-note-open][aria-current]')?.textContent,active:document.querySelector('.view.active')?.id};
 }
 if(tour && tour!=='distill')void showTour().catch(e=>window.fixtureErrors.push(String(e)));
 

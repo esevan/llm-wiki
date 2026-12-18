@@ -20,12 +20,15 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 3. **Record the work.** Add the organizer’s delivery confirmation and screenshot to Work Log. Then use Codex from Sessions to compare two catering quotes without placing an order. The run leaves a linked Work Log entry you can inspect.
 
    ![Task Work Log with a manually added delivery confirmation and attached screenshot](docs/features/images/tour-lunch-work.en.jpg)
-4. **Complete and report.** Record the final result in Review and complete the Task. In Reports, select the completed Task and generate a draft. Edit a section or review an AI cleanup before saving.
+4. **Complete the Task.** Record the confirmed delivery times in Review and mark the task complete.
+5. **Archive as Knowledge.** In Review, check the Knowledge draft and publish the reusable lunch ordering checklist. Open **Vault search → Folders** to find the published note linked to the completed Task.
+
+   ![Knowledge publication complete with the checklist path in the Vault](docs/features/images/tour-lunch-archive.en.jpg)
+
+   ![Published lunch ordering checklist open in the Vault](docs/features/images/tour-lunch-vault.en.jpg)
+6. **Generate and edit the report.** In Reports, select the completed Task and create a weekly draft. Edit a section or review an AI cleanup before saving. Reopen it under Recent reports. The private draft is saved to `Reports/Drafts/`, not indexed as Knowledge.
 
    ![Reports section editor with the saved draft open for revision](docs/features/images/tour-lunch-edit.en.jpg)
-5. **Reopen the result.** Open the saved report under Recent reports. To retain the reusable lunch ordering checklist, separately publish it as Knowledge and open it under Vault search → Folders. The private report draft is saved to `Reports/Drafts/`, not indexed as Knowledge.
-
-   ![Populated Vault folder tree with the published lunch checklist open in the reader](docs/features/images/tour-lunch-vault.en.jpg)
 
 <details>
 <summary>See automatic organization, Codex's log, completion, and report generation</summary>

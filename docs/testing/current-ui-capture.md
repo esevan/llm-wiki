@@ -44,7 +44,7 @@ Use the same local server and renderer at 1440 by 960. Set `lang=en` or
 
 | View | Tour steps |
 | --- | --- |
-| `workbench` | `capture`, `distill`, `refine`, `work`, `codex`, `complete` |
+| `workbench` | `capture`, `distill`, `refine`, `work`, `codex`, `complete`, `archive` |
 | `reports` | `report`, `edit` |
 | `search` | `vault` |
 
