@@ -1,0 +1,163 @@
+name: Desktop installers
+
+on:
+  push:
+    branches: [release/desktop-installers]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-linux:
+    name: Package ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, platform: windows-x64, bundles: 'msi nsis' }
+          - { os: ubuntu-22.04, platform: linux-x64, bundles: deb }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: npm ci
+      - name: Build installers
+        run: npm run tauri:build -- --ci --bundles ${{ matrix.bundles }}
+      - name: Verify Linux package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(src-tauri/target/release/bundle/deb/*.deb)
+          test -f "${files[0]}"
+          test "$(dpkg-deb -f "${files[0]}" Architecture)" = amd64
+          dpkg-deb --contents "${files[0]}" > deb-contents.txt
+          grep -q 'llm-wiki-desktop$' deb-contents.txt
+          grep -q 'embedding-model/model.onnx$' deb-contents.txt
+          mkdir -p release-installers
+          cp -- "${files[@]}" release-installers/
+      - name: Verify Windows packaging output
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release-installers | Out-Null
+          foreach ($pattern in @('msi/*.msi', 'nsis/*-setup.exe')) {
+            $packages = @(Get-ChildItem -Path "src-tauri/target/release/bundle/$pattern" -File)
+            if ($packages.Count -ne 1 -or $packages[0].Length -lt 1MB) {
+              throw "Missing or unexpectedly small installer: $pattern"
+            }
+            Copy-Item -LiteralPath $packages[0].FullName -Destination release-installers
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}
+          compression-level: 0
+          if-no-files-found: error
+          path: release-installers/*
+
+  macos:
+    name: Package macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, arch: arm64 }
+          - { os: macos-15-intel, arch: x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require distribution credentials
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_BASE64; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing macOS distribution secrets: ${missing[*]}"
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - if: matrix.arch == 'x64'
+        run: brew install onnxruntime
+      - run: npm ci
+      - name: Sign, notarize and verify the disk image
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/package_macos_release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-macos-${{ matrix.arch }}
+          if-no-files-found: error
+          compression-level: 0
+          path: release-installers/*.dmg
+
+  release:
+    name: Draft verified GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows-linux, macos]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Verify tag and frontend regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          test "$GITHUB_REF_NAME" = "v$version"
+          npm ci
+          npm test
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify checklist and create a draft without replacing assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          dmg=(*.dmg); deb=(*.deb); msi=(*.msi); nsis=(*-setup.exe)
+          test "${#dmg[@]}" -eq 2
+          test "${#deb[@]}" -eq 1
+          test "${#msi[@]}" -eq 1
+          test "${#nsis[@]}" -eq 1
+          sha256sum -- "${dmg[@]}" "${deb[@]}" "${msi[@]}" "${nsis[@]}" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "LLM Wiki $GITHUB_REF_NAME" \
+            --notes "macOS: notarized DMGs for Apple silicon and Intel. Linux: Debian/Ubuntu x64. Windows: x64 MSI and NSIS installers, not Authenticode-signed." \
+            "${dmg[@]}" "${deb[@]}" "${msi[@]}" "${nsis[@]}" SHA256SUMS.txt
