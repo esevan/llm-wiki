@@ -7,7 +7,8 @@ import { completedTasksNewestFirst } from "./completedTasks";
 import { InputImageAttachment } from "./InputImageAttachment";
 import { useInputImage } from "./useInputImage";
 import type { InputImage } from "../../types/taskWorkbench";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { workbenchSearchMatches } from "./workbenchSearch";
 import { taskClient } from "../../services/taskClient";
 import type {
   CaptureCard,
@@ -40,6 +41,7 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
   const text = useTaskWorkbenchText(),
     [storedSnapshot, setSnapshot] = useState<WorkbenchSnapshot>(),
     [input, setInput] = useState(""),
+    [cardQuery, setCardQuery] = useState(""),
     [mode, setMode] = useState<"capture" | "task">("capture"),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -56,6 +58,9 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
   const snapshot = storedSnapshot && { ...storedSnapshot, categories: storedSnapshot.categories.map(category => ({
     ...category, items: category.items.map(item => item.kind === "task" ? localizedTask(item) : item),
   })) };
+  const searching = cardQuery.trim().length > 0;
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchKeys = useMemo(() => workbenchSearchMatches(storedSnapshot?.categories ?? [], cardQuery), [storedSnapshot, cardQuery]);
   const captureImage = useInputImage();
   const refinementImages = useRef(new Map<string, InputImage[]>());
   const [movingTask, setMovingTask] = useState<string>();
@@ -291,6 +296,7 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
     }
   };
   const items = snapshot?.categories.flatMap((category) => category.items) ?? [];
+  const searchResults = searching ? items.filter(item => searchKeys.has(`${item.kind}:${item.id}`)) : [];
   const categoryLabels = new Map(snapshot?.categories.flatMap((category) =>
     category.items.map((item) => [`${item.kind}:${item.id}`, category.label] as const)));
   const refiningIds = new Set(snapshot?.refiningShortcuts.map((item) => `${item.kind}:${item.id}`));
@@ -443,6 +449,16 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
           <div className="eyebrow">{text.workspace}</div>
           <h1 tabIndex={-1}>{text.heading}</h1>
         </div>
+        <div className="workbench-search" role="search" aria-label={text.cardSearch}>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4 4" /></svg>
+          <input ref={searchInputRef} type="search" data-control="workbench-card-search" aria-label={text.cardSearch}
+            placeholder={text.cardSearchPlaceholder} value={cardQuery} onChange={event => setCardQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Escape" && cardQuery) { event.preventDefault(); event.stopPropagation(); setCardQuery(""); }
+            }} />
+          {cardQuery && <button type="button" className="workbench-search-clear" aria-label={text.clearCardSearch}
+            onClick={() => { setCardQuery(""); searchInputRef.current?.focus(); }}>×</button>}
+        </div>
         <div className="status">{text.vaultStatus}</div>
       </header>
       <div className="workbench-main">
@@ -514,7 +530,17 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
           </div>
         )}
       </section>
-      {snapshot && (
+      {snapshot && searching && (
+        <section className="workbench-board workbench-search-results" aria-labelledby="workbench-search-results-title">
+          <header className="workbench-search-results-header">
+            <h2 id="workbench-search-results-title">{text.cardSearchResults}</h2>
+            <span className="workbench-count" role="status">{text.cardSearchCount.replace("{count}", String(searchResults.length))}</span>
+          </header>
+          {searchResults.length ? <div className="workbench-lane-cards workbench-search-grid">{searchResults.map(renderCard)}</div>
+            : <p className="region-empty">{text.noCardMatches}</p>}
+        </section>
+      )}
+      {snapshot && !searching && (
         <div className="workbench-current">
         <section className="workbench-active shortcut-region" aria-labelledby="workbench-active-title">
           <header className="workbench-active-header">
@@ -536,7 +562,7 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
         </aside>
         </div>
       )}
-      {snapshot && (
+      {snapshot && !searching && (
         <section className="workbench-board" aria-label={text.categories}>
           {trackedTitle && <p className="region-empty">{trackedTitle}</p>}
           {categories.map((category, categoryIndex) => {

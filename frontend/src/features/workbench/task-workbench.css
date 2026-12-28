@@ -1216,7 +1216,7 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 .workbench-main { display: flex; flex-direction: column; }
 
 .workbench-active > header button { margin-left: auto; }
-.task-workbench[data-focus-active="true"] .workbench-main > :not(.workbench-current) { display: none; }
+.task-workbench[data-focus-active="true"] .workbench-main > :not(.workbench-current, .workbench-search-results) { display: none; }
 .refined-status { color: var(--color-status-success); font-family: var(--font-family-mono); font-size: var(--font-size-sm); }
 .task-hierarchy-summary summary, .refinement-boundaries summary { cursor: pointer; min-height: var(--control-height); padding: var(--space-2) 0; font-weight: 700; }
 .task-hierarchy-summary { padding: 0 var(--space-5); }
@@ -1570,3 +1570,34 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 .task-stop-complete-dialog button:focus-visible { outline: 3px solid var(--color-accent-primary); outline-offset: 2px; }
 
 .refinement-card-progress { display: block; color: var(--color-text-secondary); overflow-wrap: anywhere; line-height: 1.6; }
+
+/* Card search is a temporary, read-only projection over every loaded category. */
+.task-workbench > .top { flex-wrap: wrap; gap: var(--space-3); }
+.workbench-search {
+  display: flex; flex: 1 1 240px; align-items: center; gap: var(--space-2);
+  max-width: 360px; min-width: 0; margin-left: auto;
+  padding: 0 var(--space-3); border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-control); background: var(--color-bg-surface); color: var(--color-text-secondary);
+}
+.workbench-search:focus-within { outline: var(--focus-ring); outline-offset: 2px; }
+.workbench-search > svg { flex: none; }
+.workbench-search > input {
+  flex: 1; min-width: 0; width: 100%; min-height: 40px; padding: 0;
+  border: 0; background: transparent; color: var(--color-text-primary); font: inherit;
+  outline: none;
+}
+.workbench-search > input:focus-visible { outline: none; }
+.workbench-search > input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.workbench-search-clear {
+  flex: none; min-width: 32px; min-height: 32px; padding: 0; border: 0;
+  border-radius: var(--radius-control); background: transparent; color: var(--color-text-secondary);
+  font-size: 20px; cursor: pointer;
+}
+.workbench-search-clear:hover { background: var(--color-bg-muted); }
+.workbench-search-clear:active { background: var(--color-bg-neutral); }
+.workbench-search-results-header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
+.workbench-search-results-header h2 { margin: 0; font-size: var(--font-size-lg); }
+.workbench-search-results .workbench-search-grid { max-height: none; overflow: visible; scrollbar-gutter: auto; }
+@media (max-width: 640px) {
+  .workbench-search { flex-basis: 100%; max-width: none; margin-left: 0; }
+}

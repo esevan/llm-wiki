@@ -58,6 +58,54 @@ const response = (body: unknown, ok = true, status = ok ? 200 : 500) => ({
 });
 
 describe("Task Workbench", () => {
+  it("searches every loaded card locally, including held, old completed and nested tasks", async () => {
+    const items = [
+      {kind:"task", id:"parent", taskRevision:1, state:"task", title:"Workshop"},
+      {kind:"task", id:"child", taskRevision:1, state:"task", title:"Arrange catering", parentTaskId:"parent", detail:"Confirm dietary restrictions"},
+      {kind:"task", id:"held", taskRevision:1, state:"on_hold", title:"Dietary requirements"},
+      {kind:"task", id:"active", taskRevision:1, state:"in_progress", title:"Active dietary plan"},
+      {kind:"task", id:"old-completed", taskRevision:1, state:"completed", title:"Archived meal", completedAt:"2020-01-01", originCaptureText:"Dietary notes"},
+      ...Array.from({length:6}, (_, index) => ({kind:"task", id:`completed-${index}`, taskRevision:1, state:"completed", title:`Other completed ${index}`, completedAt:"2025-01-01"})),
+      {kind:"capture", id:"capture", text:"Original dietary thought"},
+      {kind:"refinement", id:"legacy", problemId:"legacy-problem", problemRevision:1, sourceKind:"legacy_problem", title:"Dietary clarification"},
+    ];
+    const board = {...snapshot, activeShortcuts:[], refiningShortcuts:[], categories:[{id:"general",label:"General",items}]};
+    const request = vi.fn().mockImplementation(({path}:{path:string}) => Promise.resolve(response(path === "/workbench" ? board
+      : {...items[1], workLog:[], checklist:[]})));
+    window.llmWikiApplication = {request};
+    render(<WorkbenchView active />);
+    await screen.findByText("Active dietary plan");
+    expect(screen.queryByText("Archived meal")).not.toBeInTheDocument();
+    expect(screen.queryByText("Arrange catering")).not.toBeInTheDocument();
+    const input = screen.getByRole("searchbox", {name:"Search Workbench cards"});
+    const before = request.mock.calls.length;
+    fireEvent.change(input, {target:{value:"  DIETARY   "}});
+    const result = screen.getByRole("region", {name:"Search results"});
+    expect(within(result).getByRole("status")).toHaveTextContent("6 matches");
+    for (const title of ["Arrange catering","Dietary requirements","Active dietary plan","Archived meal","Original dietary thought","Dietary clarification"]) {
+      expect(within(result).getByRole("button",{name:title})).toBeInTheDocument();
+    }
+    expect(within(result).queryByText("Workshop")).not.toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(before);
+    fireEvent.change(input,{target:{value:"dietary general"}});
+    expect(within(result).getByRole("status")).toHaveTextContent("6 matches");
+    fireEvent.change(input,{target:{value:"unmatched text"}});
+    expect(within(result).getByText("No matching cards. Try a different term.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Clear card search"}));
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("");
+    expect(screen.getByText("Workshop")).toBeInTheDocument();
+    expect(screen.queryByText("Archived meal")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Focus active work"}));
+    fireEvent.change(input,{target:{value:"restrictions"}});
+    fireEvent.click(screen.getByRole("button",{name:"Arrange catering"}));
+    expect(await screen.findByRole("dialog",{name:"Arrange catering"})).toBeInTheDocument();
+    fireEvent.click(document.querySelector('[data-control="task-detail-close"]')!);
+    fireEvent.keyDown(input,{key:"Escape"});
+    expect(input).toHaveValue("");
+    expect(screen.getByRole("button",{name:"Show all work"})).toHaveAttribute("aria-pressed","true");
+  });
+
   it("animates a Task title only for the exact preview adoption event", async () => {
     let board = { ...snapshot, categories: [{ ...snapshot.categories[0], items: snapshot.categories[0].items.map(item => item.kind === "task" && item.id === "ready" ? { ...item, title: "Draft release", taskRevision: 1 } : item) }] };
     window.llmWikiApplication = { request: vi.fn().mockImplementation(() => Promise.resolve(response(board))) };

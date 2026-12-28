@@ -26,6 +26,8 @@ prerequisites retain their direction.
 
 Below Capture, **Active tasks** lists in-progress Tasks, **Recently completed** shows the latest five completions, and **On hold** opens a separate list. Use Compass → **Completed tasks** for full history. The category board separates **Inbox**, **Refining**, and **Refined Tasks**, and each item appears once. In-progress Tasks stay in the active panel even if they have a refinement session. Cards keep their category name and available actions; narrow windows stack the lanes.
 
+Use the search bar at the top of Workbench to find cards by title, available description, original Capture text, distilled Capture text, or category. It searches the loaded board locally (case-insensitive, all typed words must match), including active, held, nested and older completed Tasks. Results open the same Task or refinement; clearing the search returns to the normal board without changing workflow state. Work Logs and Vault documents are not searched by this bar.
+
 A Task is distinct from a Task in progress. Start work explicitly, then complete it with evidence;
 a completed Task can be reopened. Refinement readiness shows which preparation fields are filled
 and which still need attention. A field can be marked not applicable with a reason. Readiness helps
