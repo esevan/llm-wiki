@@ -746,6 +746,9 @@ mod tests {
             "all six complete resulting Task fields",
             "do not overlap sibling work",
             "preserve it as the starting Task draft",
+            "self-contained, substantive account of the work",
+            "short checklist of independently verifiable outcomes",
+            "preserve every explicit independent acceptance criterion",
         ] {
             assert!(preview.contains(clause));
         }
@@ -887,7 +890,7 @@ mod tests {
                 if id == PromptId::KnowledgeDraft {
                     11
                 } else {
-                    5
+                    6
                 }
             );
             assert!(prompt
@@ -927,6 +930,38 @@ mod tests {
                     .content
                     .contains("not permission to clear existing Task fields"));
             }
+        }
+    }
+
+    #[test]
+    fn refinement_drafts_carry_detailed_context_and_outcome_level_criteria() {
+        let context = json!({"session":{"messages":[{"body":"Lunch for 30 at noon; kitchen can serve 15 at a time. Customer agreed to two batches 30 minutes apart."}]}});
+        for (id, version) in [
+            (PromptId::RefinementPreview, 2),
+            (PromptId::WorkPreviewFinalizer, 6),
+        ] {
+            let prompt = build_prompt(id, &json!({"context":context})).unwrap();
+            assert_eq!(prompt.version, version);
+            for instruction in [
+                "self-contained, substantive account of the work",
+                "concrete recorded context",
+                "relevant decisions",
+                "short checklist of independently verifiable outcomes",
+                "usually zero to three items",
+                "Combine related substeps under their shared outcome",
+                "not a hard limit",
+                "preserve every explicit independent acceptance criterion",
+                "existing Task fields",
+                "not generic advice or padding",
+            ] {
+                assert!(prompt.content.contains(instruction), "{id:?}: {instruction}");
+            }
+            assert!(prompt.content.contains("kitchen can serve 15 at a time"));
+            assert!(prompt.content.contains("Customer agreed to two batches 30 minutes apart"));
+            let request =
+                structured_output::request_body(id, &context, "fixture", json!(prompt.content))
+                    .unwrap();
+            assert_eq!(request["response_format"]["json_schema"]["strict"], true);
         }
     }
 
