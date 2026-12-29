@@ -27,3 +27,21 @@ BENCH_SOURCE_REF=1ca03d7 python3 scripts/benchmark_native_workflows.py \
   --output .tmp/workflow-benchmark/gemma-note-report.log
 ```
 [기능 평가 데이터](../../tests/evals/feature-complex-v1.json)에는 메모 정리 및 저장, 보고서 문장 정리 미리보기 입력이 고정돼 있다. `FEATUREBENCH` 레코드에는 다시 열어 확인한 메모 또는 실제 미리보기 결과가 저장되며, 원본 보고서 변경 여부를 별도로 확인한다. 이전 저장 보고서 생성은 측정 시간에서 제외한다. 과거 소스 체크아웃에서도 `BENCH_FEATURE_CORPUS`로 동일한 평가 데이터를 지정할 수 있다.
+
+## 자연스러운 기능 평가 v2 및 합성 데이터 I/O 감사
+
+별도 버전의 [자연스러운 워크플로 기능 평가 데이터](../../tests/evals/feature-complex-v2-workflow.json)는 초안 생성, 다듬기 대화, 참조 조사, 비공개 Knowledge 초안, 다중 작업 보고서 생성, 메모 정리 저장, 보고서 문장 정리 미리보기 7개 사용자 행동을 정의한다. 입력은 사용자 행동, 실제 저장되는 합성 기록, 자산으로 분리되며, 기대 사실·중요 제약·출력 선택자·불변 조건은 모델 프롬프트와 분리된 평가 전용 데이터다. v1 결과는 과거 기준으로 보존하고 결과에 맞춰 수정하지 않는다.
+
+보고서 케이스에는 서로 다른 상태의 선택 작업 4개, 미선택 관련 없는 작업, 기간 내외 로그, 완료 근거, 연결된 저장 Run 최종 보고(맥락만 제공), 과거 공개 Knowledge, 사용자 프로필, 추가 섹션 범위·작업별 보고/결정 의도·목차가 포함된 한국어 보고서 요청이 있다. 오프라인 사전 검증에서는 실제 근거 수집기가 평가에 필요한 핵심 사실을 보존하는지, 미선택 작업을 제외하는지 확인한다. 모델 품질 검증은 아니다.
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --lib feature_workflow_v2_preflight -- --nocapture
+cargo test --manifest-path src-tauri/Cargo.toml --lib live_feature_workflow_v2_benchmark --no-run
+BENCH_SOURCE_REF=<exact-tested-revision> python3 scripts/benchmark_native_workflows.py \
+  --binary /path/to/copied-test-binary --provider http://127.0.0.1:11435/v1 \
+  --model gemma4:latest --test-name live_feature_workflow_v2_benchmark \
+  --profiles default --cases report_generation --capture-io \
+  --output .tmp/workflow-benchmark/gemma-v2-report.log
+```
+
+`--capture-io`는 격리된 합성 테스트에만 사용한다. 권한 제한된 별도 `.io.jsonl` 파일에 실제 모델 요청, 성공 응답 선택지, 호출 번호, 프로바이더 대기시간, HTTP 상태, 실행 시간 및 토큰 사용량을 기록한다. 인증 헤더나 자격 증명 필드를 기록하지 않으며 이미지 원본은 SHA-256, 바이트 수, 미디어 유형으로 대체한다. 원본 오류 응답은 기록하지 않는다. 공개 전 별도 검토가 필요하며 사용자 실제 작업 기록에는 사용하지 않는다. 타임아웃 측정에서는 케이스별 실행 후 프로바이더가 유휴 상태인지 확인해 이전 요청이 다음 측정을 오염시키지 않게 한다.

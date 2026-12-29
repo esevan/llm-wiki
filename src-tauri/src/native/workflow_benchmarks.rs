@@ -80,7 +80,7 @@ fn emit(
 fn start() -> (Instant, u128) {
     (Instant::now(), epoch())
 }
-fn deadline() -> Duration {
+pub(super) fn deadline() -> Duration {
     Duration::from_secs(
         std::env::var("BENCH_WORKFLOW_TIMEOUT")
             .ok()
@@ -160,7 +160,11 @@ async fn native(app: &NativeApplication, name: &str, input: Value) -> Result<Val
         Err(format!("native_http_{}: {}", r.status, r.body))
     }
 }
-async fn refine(app: &NativeApplication, name: &str, input: Value) -> Result<Value, String> {
+pub(super) async fn refine(
+    app: &NativeApplication,
+    name: &str,
+    input: Value,
+) -> Result<Value, String> {
     task_assistance::execute_with_registry(
         &app.db_path,
         &app.settings_path,
@@ -185,7 +189,7 @@ async fn open(app: &NativeApplication) -> String {
         .unwrap()
         .into()
 }
-async fn wait_job(app: &NativeApplication, id: &str) -> Result<Value, String> {
+pub(super) async fn wait_job(app: &NativeApplication, id: &str) -> Result<Value, String> {
     let t = Instant::now();
     loop {
         let job = jobs::get(&app.db_path, id)?;
@@ -202,7 +206,7 @@ async fn wait_job(app: &NativeApplication, id: &str) -> Result<Value, String> {
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
 }
-async fn workspace(app: &NativeApplication, id: &str) -> Value {
+pub(super) async fn workspace(app: &NativeApplication, id: &str) -> Value {
     refine(
         app,
         "task-refinement.reference-workspace",
@@ -216,7 +220,10 @@ async fn generate(app: &NativeApplication, session: &str) -> Result<Value, Strin
     let job = wait_job(app, q["jobId"].as_str().ok_or("missing_job")?).await?;
     Ok(json!({"job":job,"workspace":workspace(app,session).await}))
 }
-async fn wait_investigation(app: &NativeApplication, session: &str) -> Result<Value, String> {
+pub(super) async fn wait_investigation(
+    app: &NativeApplication,
+    session: &str,
+) -> Result<Value, String> {
     let t = Instant::now();
     loop {
         let w = workspace(app, session).await;
@@ -266,7 +273,10 @@ fn report_request() -> Value {
     request["operationId"] = json!(uuid::Uuid::new_v4());
     request
 }
-async fn report_generation(app: &NativeApplication, request: Value) -> Result<Value, String> {
+pub(super) async fn report_generation(
+    app: &NativeApplication,
+    request: Value,
+) -> Result<Value, String> {
     let id = request["operationId"]
         .as_str()
         .ok_or("invalid_operation_id")?;

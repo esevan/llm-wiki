@@ -1197,3 +1197,6 @@ mod feature_note_report_benchmarks;
 
 #[cfg(test)]
 mod feature_benchmarks;
+
+#[cfg(test)]
+mod feature_workflow_v2;

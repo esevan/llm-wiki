@@ -3168,3 +3168,14 @@ pub(super) fn bench_seed_cleanup_report(
     save(&app.db_path,&app.vault,&app.semantic,&id,Some("bench-worker"))?;
     status(&connection,&app.vault,&id)
 }
+
+/// Inspect the exact production evidence collector output for a synthetic report
+/// request without contacting a model or altering its sources.
+#[cfg(test)]
+pub(super) fn bench_collect_report_sources(app: &NativeApplication, request: &Value) -> Result<Value, String> {
+    let request: Request = serde_json::from_value(request.clone()).map_err(err)?;
+    request.validate()?;
+    let connection = database::open(&app.db_path)?;
+    let sources = WikiEvidenceCollector.collect(&connection, &request, settings::context_size_bytes(&app.settings_path)?)?;
+    Ok(json!(sources))
+}

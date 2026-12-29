@@ -53,7 +53,7 @@ async fn native(app: &NativeApplication, name: &str, input: Value) -> Result<Val
         ))
     }
 }
-async fn notepad(app: &NativeApplication, spec: &Value) -> Result<Value, String> {
+pub(super) async fn notepad(app: &NativeApplication, spec: &Value) -> Result<Value, String> {
     let mut input = spec.clone();
     let id = uuid::Uuid::new_v4();
     input["operationId"] = json!(id);
@@ -61,7 +61,11 @@ async fn notepad(app: &NativeApplication, spec: &Value) -> Result<Value, String>
     let reopened = native(app, "notepad.open", json!({"id":id})).await?;
     Ok(json!({"saved":saved,"note":reopened}))
 }
-async fn cleanup(app: &NativeApplication, spec: &Value, before: Value) -> Result<Value, String> {
+pub(super) async fn cleanup(
+    app: &NativeApplication,
+    spec: &Value,
+    before: Value,
+) -> Result<Value, String> {
     let report_id = before["id"]
         .as_str()
         .or_else(|| before["reportId"].as_str())

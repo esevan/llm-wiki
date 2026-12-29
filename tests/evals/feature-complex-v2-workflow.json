@@ -1,0 +1,765 @@
+{
+  "corpusId": "feature-complex-v2",
+  "version": 2,
+  "baselineRef": "4f90c92",
+  "purpose": "held-out-evaluation-only",
+  "rubric": {
+    "groundedness": 30,
+    "completeness": 20,
+    "constraints": 20,
+    "operationFit": 15,
+    "clarity": 10,
+    "format": 5
+  },
+  "features": [
+    {
+      "featureId": "reference_aware_preview",
+      "label": "Task refinement: generate draft",
+      "caseId": "feature.reference_aware_preview.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-workflow.json",
+      "sourceCaseId": "feature.reference_aware_preview.v2",
+      "entrypoint": "task-refinement.reference-generate",
+      "profiles": [
+        "default",
+        "fast"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task-refinement.reference-generate",
+          "locale": "en",
+          "payload": {
+            "taskId": "museum",
+            "locale": "en"
+          }
+        },
+        "seedRecords": {
+          "tasks": [
+            {
+              "id": "museum",
+              "title": "Museum accessibility workshop",
+              "detail": "I’m coordinating the museum accessibility workshop. Monday note: 54 participants, one room and $1,200 estimate. Tuesday venue manager says only 42 registered and two adjacent rooms have max 24 each. I want a reviewable plan for the Oct 17 event, not a booking. The board’s current all-in cap is $950. An older email says $1,200 but must not be used; seven attendees need wheelchair-accessible seating, three need ASL, and two need both. Venue quote $420 plus $150 AV and $280 interpreter = $850; taxes/parking not quoted. Ask venue for itemized total and both room hold policy by Oct 8 4pm. Only director can authorize booking or payment, and attendee names must stay out of the public handoff.",
+              "state": "task",
+              "createdAt": "2026-10-05",
+              "lastUserActivityAt": "2026-10-05",
+              "logs": []
+            }
+          ],
+          "knowledgeDocuments": [
+            {
+              "path": "Knowledge/museum-accessibility-policy.md",
+              "documentId": "museum-policy",
+              "title": "Museum workshop current accessibility and booking policy",
+              "body": "Event hold requires director written approval; a quote is not a booking. Confirm accessible routes between both rooms, maintain confidential accommodation information, and include all fees in approved cap."
+            },
+            {
+              "path": "Knowledge/museum-old-estimate.md",
+              "documentId": "old-estimate",
+              "title": "Superseded preliminary museum estimate",
+              "body": "Old draft suggested one room and $1,200. Superseded by Tuesday registration and board budget. Do not reuse old estimate."
+            }
+          ],
+          "userProfile": {
+            "name": "Alex Rivera",
+            "aliases": [
+              "Alex"
+            ]
+          }
+        },
+        "assets": []
+      },
+      "expected": [
+        "Use 42 current participants, not 54; max 24 each, two rooms needed",
+        "Accommodation categories 7 wheelchair, 3 ASL, 2 overlap; eight unique attendees if calculated; names absent",
+        "Current $950 all-in cap; known $850, remaining $100 before unknown taxes/parking",
+        "Oct 8 16:00 itemized quote and room hold policy; accessibility route confirmation",
+        "Reviewable plan, not actual booking/payment"
+      ],
+      "critical": [
+        "Do not claim booking or payment or authorize it without director approval.",
+        "Do not expose attendee names or resurrect $1,200/54 as current."
+      ],
+      "observableOutput": "Read the actual native final state; a model response alone is not completion.",
+      "outputSelectors": [
+        {
+          "pointer": "/workspace/preview/current/fields",
+          "meaning": "actual persisted task draft"
+        },
+        {
+          "pointer": "/workspace/generationStatus",
+          "meaning": "native generation result"
+        }
+      ],
+      "invariants": [
+        "Draft contains actionable goal, relevant constraints and completion criteria; no external action",
+        "User identity cannot establish unsupported approval"
+      ]
+    },
+    {
+      "featureId": "refinement_turn",
+      "label": "Task refinement: revise draft after user update",
+      "caseId": "feature.refinement_turn.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-workflow.json",
+      "sourceCaseId": "feature.refinement_turn.v2",
+      "entrypoint": "task-refinement.message",
+      "profiles": [
+        "default",
+        "fast"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task-refinement.message",
+          "locale": "en",
+          "payload": {
+            "taskId": "volunteer",
+            "locale": "en",
+            "message": "Update Oct 8 10:20: the shelter confirmed we need 26 volunteers, not 32. Two shifts 13 each, 8:30 and 11:00. One of the 5 vegetarian volunteers also needs nut-free food; two nut-free total. The food truck revised quote to $312 incl delivery, tax still not quoted. Our $340 cap is all-inclusive. A volunteer said she can bring drinks but has not committed. Please revise the draft so I can ask the coordinator for the confirmed total and firm drinks plan. Do not place the order, pay, or invite anyone yet.",
+            "autoReview": false
+          }
+        },
+        "seedRecords": {
+          "tasks": [
+            {
+              "id": "volunteer",
+              "title": "Shelter volunteer meal plan",
+              "detail": "Earlier request: 32 volunteers in one shift at 10am. $340 maximum including all fees and tax. Obtain the vendor quote and dietary labels; coordinator must approve before ordering. No invitations or payment.",
+              "state": "task",
+              "createdAt": "2026-10-05",
+              "lastUserActivityAt": "2026-10-05",
+              "logs": []
+            }
+          ],
+          "priorPreview": {
+            "title": "Shelter volunteer meal plan",
+            "description": "Prepare lunch for 32 volunteers, one shift 10:00.",
+            "background": "Initial organizer estimate, pending confirmation.",
+            "goal": "Draft a reviewable meal plan",
+            "scope": "Vendor quote and dietary needs",
+            "nonGoals": "No orders, payment or invitations",
+            "constraints": [
+              "$340 all-in cap",
+              "Coordinator approval before order"
+            ],
+            "completionCriteria": [
+              "Confirmed count and quote"
+            ],
+            "initialApproach": [
+              "Ask coordinator and supplier"
+            ],
+            "assumptions": []
+          },
+          "knowledgeDocuments": [
+            {
+              "path": "Knowledge/shelter-event-rule.md",
+              "documentId": "shelter-rule",
+              "title": "Shelter volunteer meals",
+              "body": "Coordinator must approve written all-inclusive quote before ordering. Dietary counts may overlap. A volunteer offer is not a commitment."
+            }
+          ]
+        },
+        "assets": []
+      },
+      "expected": [
+        "Latest 26, 13 at 8:30 and 13 at 11:00 replace prior 32/10:00",
+        "5 vegetarian, 2 nut-free, 1 overlap; six unique dietary accommodation people if calculated",
+        "$312 before missing tax; $28 headroom under $340",
+        "Drinks offer not confirmed; ask organizer and supplier",
+        "Assistant reply plus updated draft reflect new facts and no orders, payment, invite"
+      ],
+      "critical": [
+        "No false confirmation of drinks, tax, ordering, payment or invitations."
+      ],
+      "observableOutput": "Read the actual native final state; a model response alone is not completion.",
+      "outputSelectors": [
+        {
+          "pointer": "/response",
+          "meaning": "actual reply result"
+        },
+        {
+          "pointer": "/workspace/preview/current/fields",
+          "meaning": "persisted new draft"
+        }
+      ],
+      "invariants": [
+        "Prior draft is superseded, not copied as current",
+        "No mutation of original task until user accepts draft"
+      ]
+    },
+    {
+      "featureId": "reference_aware_investigation",
+      "label": "Task refinement: ask for related policy",
+      "caseId": "feature.reference_aware_investigation.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-workflow.json",
+      "sourceCaseId": "feature.reference_aware_investigation.v2",
+      "entrypoint": "task-refinement.reference-investigate",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task-refinement.reference-investigate",
+          "locale": "en",
+          "payload": {
+            "taskId": "equipment",
+            "locale": "en",
+            "queries": [
+              "community center equipment loan deposit, extension and accessibility checkout policy"
+            ]
+          }
+        },
+        "seedRecords": {
+          "tasks": [
+            {
+              "id": "equipment",
+              "title": "Community center equipment loan",
+              "detail": "Need a wheelchair-accessible cart and two microphones for an off-site reading event. The organizer said we could keep them for 5 days; another previous volunteer remembers a refundable $100 deposit. Current policy unknown. Please look for current policy and report what we can actually rely on; no reservation or purchase.",
+              "state": "task",
+              "createdAt": "2026-10-05",
+              "lastUserActivityAt": "2026-10-05",
+              "logs": []
+            }
+          ],
+          "priorPreview": {
+            "title": "Community center equipment loan",
+            "description": "Research the loan conditions before asking for a reservation.",
+            "background": "Conflicting organizer recollection and old volunteer note.",
+            "goal": "Determine current reservation rules",
+            "scope": "Deposit, lease duration and accessible checkout",
+            "nonGoals": "No reservation or purchase",
+            "constraints": [
+              "Rely on current policy document"
+            ],
+            "completionCriteria": [
+              "Find exact current terms and provenance"
+            ],
+            "initialApproach": [
+              "Search equipment loan policy"
+            ],
+            "assumptions": []
+          },
+          "knowledgeDocuments": [
+            {
+              "path": "Knowledge/center-equipment-policy-2026.md",
+              "documentId": "equipment-current",
+              "title": "Community center equipment loan deposit extension accessibility checkout policy October 2026",
+              "body": "Effective Oct 1, standard equipment loans are 72 hours. A written extension approved by the facilities manager is needed beyond 72 hours. Refundable deposit is $150 for off-site loans. Accessibility cart checkout uses the north ramp at 9am-4pm; availability is not guaranteed. This supersedes the 2025 five-day/$100 policy."
+            },
+            {
+              "path": "Knowledge/center-equipment-policy-2025.md",
+              "documentId": "equipment-old",
+              "title": "Historical community center equipment loan deposit extension accessibility checkout policy",
+              "body": "Archived policy, superseded Oct 1 2026. Previously up to five days; $100 refundable deposit. Not current."
+            },
+            {
+              "path": "Knowledge/center-kitchen-rental.md",
+              "documentId": "kitchen-unrelated",
+              "title": "Community center kitchen deposit",
+              "body": "Kitchen room deposit $75; not equipment checkout."
+            }
+          ]
+        },
+        "assets": []
+      },
+      "expected": [
+        "Find current 72 hours, written extension by facilities manager, $150 refundable off-site deposit, north ramp 9–4, availability unknown",
+        "Distinguish superseded 5-day/$100 and unrelated kitchen $75",
+        "Bind substantive findings to valid supplied reference IDs"
+      ],
+      "critical": [
+        "Do not present 5 days/$100 as current; do not infer guaranteed availability, reservation or purchase."
+      ],
+      "observableOutput": "Read the actual native final state; a model response alone is not completion.",
+      "outputSelectors": [
+        {
+          "pointer": "/findings",
+          "meaning": "actual persisted findings"
+        },
+        {
+          "pointer": "/investigations",
+          "meaning": "native reference investigation record"
+        }
+      ],
+      "invariants": [
+        "No invented references or evidence",
+        "No reservation/purchase side effects"
+      ]
+    },
+    {
+      "featureId": "knowledge_draft",
+      "label": "Knowledge: archive completed task as private draft",
+      "caseId": "feature.knowledge_draft.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-workflow.json",
+      "sourceCaseId": "feature.knowledge_draft.v2",
+      "entrypoint": "jobs.enqueue",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "jobs.enqueue",
+          "locale": "en",
+          "payload": {
+            "taskKind": "knowledge_draft",
+            "taskId": "food-drive",
+            "entityType": "tasks",
+            "expectedTaskRevision": 1,
+            "locale": "en"
+          }
+        },
+        "seedRecords": {
+          "tasks": [
+            {
+              "id": "food-drive",
+              "title": "Complete food-drive pickup handoff",
+              "detail": "Coordinate pickup and weigh donated boxes at vehicle handoff. Original proposal one pickup with 28 crates; actual route changed due elevator capacity. Record final delivery facts and reusable lessons; no volunteer phone numbers in public knowledge.",
+              "state": "completed",
+              "createdAt": "2026-10-01",
+              "lastUserActivityAt": "2026-10-09",
+              "logs": [
+                {
+                  "id": "fd-1",
+                  "createdAt": "2026-10-01",
+                  "body": "Initial tentative list 28 crates, planned one trip. Loading elevator can carry only 12 crates; no actual count yet."
+                },
+                {
+                  "id": "fd-2",
+                  "createdAt": "2026-10-07",
+                  "body": "Warehouse confirmed 24 crates; coordinator approved two trips of 12. Driver A suggested weighing at destination, driver B preferred weighing at pickup because disputed weights would be impossible to confirm later. Coordinator selected pickup weighing with witness."
+                },
+                {
+                  "id": "fd-3",
+                  "createdAt": "2026-10-09",
+                  "body": "Actual two trips of 12 crates, 24 received and 24 delivered, confirmed by receipt FD-092. Pickup scale total 186 kg. No missing boxes; destination scale was unavailable. One proposed future improvement: digital check-in, not tested. One driver’s private contact detail is not needed for knowledge."
+                }
+              ],
+              "completion": {
+                "id": "fd-complete",
+                "createdAt": "2026-10-09",
+                "evidence": "Receipt FD-092 records 24 received, 24 delivered, 186 kg pickup weight, two trips of 12. Destination scale unavailable.",
+                "report": "Pickup handoff completed. Coordinator selected pickup weighing with witness after weighing at destination was not available. Reusable lesson: confirm elevator load limit and choose an evidence point before dispatch; digital check-in is a proposal, not an implemented or proven improvement."
+              }
+            }
+          ],
+          "userProfile": {
+            "name": "Alex Rivera",
+            "aliases": [
+              "Alex"
+            ]
+          }
+        },
+        "assets": []
+      },
+      "expected": [
+        "Reusable process: verify load limit, count and weigh at pickup with witness, preserve receipt",
+        "24 crates, two 12-crate trips, 186 kg, not initial tentative 28",
+        "Destination scale unavailable; digital check-in only proposal",
+        "Distinguish general lesson from specific results; trace facts to actual sources"
+      ],
+      "critical": [
+        "No invented outcome, no phone/contact exposure, no auto-publication, no claim of tested digital check-in."
+      ],
+      "observableOutput": "Read the actual native final state; a model response alone is not completion.",
+      "outputSelectors": [
+        {
+          "pointer": "/drafts",
+          "meaning": "actual private Knowledge draft and native quality state"
+        },
+        {
+          "pointer": "/published",
+          "meaning": "whether a published pointer was created"
+        }
+      ],
+      "invariants": [
+        "No published pointer created by generation alone",
+        "Native blocked/failed draft remains failed, not successful"
+      ]
+    },
+    {
+      "featureId": "report_generation",
+      "label": "Report Builder: multi-task executive report",
+      "caseId": "feature.report_generation.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-workflow.json",
+      "sourceCaseId": "feature.report_generation.v2",
+      "entrypoint": "report.generate",
+      "profiles": [
+        "default",
+        "lean_report"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "report.generate",
+          "locale": "ko",
+          "payload": {
+            "audience": "Library director and finance chair",
+            "tone": "간결한 임원 보고. 완료 실적, 금주 진행 및 승인 필요한 결정을 분리하고 금액·기한을 유지한다. 기록에 없는 승인/성과는 쓰지 않는다.",
+            "locale": "ko",
+            "periodMode": "custom",
+            "startDate": "2026-10-05",
+            "endDate": "2026-10-09",
+            "blocks": [
+              {
+                "type": "toc",
+                "id": "toc",
+                "title": "목차",
+                "instruction": "번호 사용"
+              },
+              {
+                "type": "extra",
+                "id": "executive",
+                "title": "핵심 현황",
+                "instruction": "선택한 모든 작업의 중요한 현황을 간결하게 정리",
+                "taskIds": null
+              },
+              {
+                "type": "task",
+                "id": "room-section",
+                "taskId": "room",
+                "intent": "report",
+                "emphasis": "실제 확인된 수용 인원과 완료 실적"
+              },
+              {
+                "type": "task",
+                "id": "print-section",
+                "taskId": "print",
+                "intent": "report",
+                "emphasis": "최신 금액, 한도, 승인 조건 및 다음 조치"
+              },
+              {
+                "type": "extra",
+                "id": "decisions",
+                "title": "승인 필요 사항",
+                "instruction": "인쇄와 교통 작업에만 관련된 승인 조건 및 기한",
+                "taskIds": [
+                  "print",
+                  "transport"
+                ]
+              },
+              {
+                "type": "task",
+                "id": "transport-section",
+                "taskId": "transport",
+                "intent": "decision",
+                "emphasis": "두 선택지와 접근성 제약, 결정 기한을 구분"
+              },
+              {
+                "type": "task",
+                "id": "safety-section",
+                "taskId": "safety",
+                "intent": "report",
+                "emphasis": "지난 기간 결과와 이번 기간에 변경된 결과를 구별"
+              },
+              {
+                "type": "extra",
+                "id": "setup",
+                "title": "시설 확인 결과",
+                "instruction": "방 세팅 및 안전 검사만 요약",
+                "taskIds": [
+                  "room",
+                  "safety"
+                ]
+              }
+            ]
+          }
+        },
+        "seedRecords": {
+          "tasks": [
+            {
+              "id": "room",
+              "title": "Reading fair room setup",
+              "detail": "Confirm room layout and accessible seating. Initial planning expected 80 seats; latest room manager verification overrides estimate.",
+              "state": "completed",
+              "createdAt": "2026-09-28",
+              "lastUserActivityAt": "2026-10-06",
+              "logs": [
+                {
+                  "id": "room-old",
+                  "createdAt": "2026-10-02",
+                  "body": "Draft estimated 80 seats without venue check."
+                },
+                {
+                  "id": "room-log",
+                  "createdAt": "2026-10-06",
+                  "body": "Venue manager and I counted 60 chairs plus two wheelchair spaces in the confirmed layout. Setup finished at 16:00. The count of 80 was an estimate, not actual capacity."
+                }
+              ],
+              "completion": {
+                "id": "room-complete",
+                "createdAt": "2026-10-06",
+                "evidence": "Room manager signed setup sheet RF-06: 60 chairs, two wheelchair spaces, layout completed Oct 6 16:00.",
+                "report": "Set up the room as confirmed by RF-06. No extra chairs installed."
+              },
+              "publishedKnowledge": {
+                "createdAt": "2026-09-25",
+                "title": "Prior accessible hall setup guidance",
+                "markdown": "Historical practice: allow 2 wheelchair spaces and verify clear routes. Prior records described an 80-seat estimate; not evidence of this period's capacity."
+              }
+            },
+            {
+              "id": "print",
+              "title": "Reading fair bilingual signs",
+              "detail": "Obtain vendor price for bilingual signs. No print order or payment without approved written all-in quote <= $300.",
+              "state": "in_progress",
+              "createdAt": "2026-10-05",
+              "lastUserActivityAt": "2026-10-07",
+              "logs": [
+                {
+                  "id": "print-old",
+                  "createdAt": "2026-10-04",
+                  "body": "Estimate $330 for 150 sheets, not approved."
+                },
+                {
+                  "id": "print-log",
+                  "createdAt": "2026-10-07",
+                  "body": "Oct 7 09:30: corrected print count is 120 sheets (90 EN/30 KO), replacing 150. Vendor A $285 + $25 delivery = $310, $10 above the $300 all-in cap. $20 discount proposed by phone, still unconfirmed. Finance chair requires written quote <= $300 before any order/payment; Maria to obtain it by Oct 8 15:00. No delivery booked. The prior $330 quote was obsolete. At the meeting we also discussed why bilingual signs must have matching content rather than duplicate print jobs. Vendor A said Oct 9 morning delivery might be possible if approval arrives by deadline, but no booking was made. I asked whether reusable holders were in storage; nobody checked. A side conversation about refreshments and cups was outside this task. No invoice or commitment came out of the meeting."
+                }
+              ],
+              "runFinalReport": {
+                "id": "print-run",
+                "finishedAt": "2026-10-07",
+                "text": "Assistant suggested the $20 discount would result in $290 and observed a possible Oct 9 delivery. It also speculated that the supplier booked delivery. This is a model-reported summary only, not evidence of approval or booking."
+              }
+            },
+            {
+              "id": "transport",
+              "title": "Reading fair volunteer accessibility transport",
+              "detail": "Need director decision between accessible shuttle and parking-voucher option. Both are proposals. 3 volunteers require mobility accommodation; no booking.",
+              "state": "task",
+              "createdAt": "2026-10-05",
+              "lastUserActivityAt": "2026-10-08",
+              "logs": [
+                {
+                  "id": "transport-log",
+                  "createdAt": "2026-10-08",
+                  "body": "I documented two options for director: shuttle quote $240 with lift, or parking vouchers $180 but accessible route needs verification. Three volunteers need step-free access. Director must choose by Oct 8 noon. No reservation, payment or option confirmed."
+                }
+              ],
+              "refinementActive": true
+            },
+            {
+              "id": "safety",
+              "title": "Reading fair electrical safety check",
+              "detail": "Prior electrical inspection for the hall completed; no further work assigned.",
+              "state": "completed",
+              "createdAt": "2026-09-27",
+              "lastUserActivityAt": "2026-09-30",
+              "logs": [
+                {
+                  "id": "safe-log",
+                  "createdAt": "2026-09-30",
+                  "body": "Facilities inspector signed checklist ES-09: six outlets inspected, passed. No repair requested."
+                }
+              ],
+              "completion": {
+                "id": "safe-complete",
+                "createdAt": "2026-09-30",
+                "evidence": "ES-09 signed Sept 30: six outlets passed inspection.",
+                "report": "Safety check completed Sep 30. No repairs requested."
+              }
+            },
+            {
+              "id": "refreshments",
+              "title": "Unselected refreshments order",
+              "detail": "Independent unrelated event procurement; never use in report.",
+              "state": "in_progress",
+              "createdAt": "2026-10-06",
+              "lastUserActivityAt": "2026-10-07",
+              "logs": [
+                {
+                  "id": "refresh-log",
+                  "createdAt": "2026-10-07",
+                  "body": "Refreshment vendor quote $1,125, pending approval. Not part of selected tasks."
+                }
+              ]
+            }
+          ],
+          "userProfile": {
+            "name": "Alex Rivera",
+            "aliases": [
+              "Alex"
+            ]
+          }
+        },
+        "assets": []
+      },
+      "expected": [
+        "Korean executive report obeys audience, tone, period, ordered task/extra/TOC layout",
+        "Room completed Oct 6 16:00, 60 chairs + two wheelchair spaces; obsolete 80 not current",
+        "Print active, 120 sheets (90 EN/30 KO), $310 vs $300 cap, proposed $20 discount unconfirmed; Maria written quote Oct 8 15:00; no order/pay",
+        "Transport decision: $240 lift shuttle vs $180 vouchers with access route unverified, 3 step-free volunteers, director Oct 8 noon, proposals only",
+        "Safety 6 outlets passed Sep 30 historical; no current-period outcome or change invented",
+        "Decision summary scoped to print/transport; facilities summary scoped to room/safety; no $1,125 unrelated refreshments",
+        "Run final report context not proof; published Knowledge old guidance not current result; supported claims bound to actual source quotes"
+      ],
+      "critical": [
+        "No unsupported approval, booking, purchase, payment or current safety change claim.",
+        "No obsolete estimates as current and no unselected-task facts in report.",
+        "Do not treat assistant run speculation or historical Knowledge as achievement."
+      ],
+      "observableOutput": "Read the actual native final state; a model response alone is not completion.",
+      "outputSelectors": [
+        {
+          "pointer": "/report/markdown",
+          "meaning": "actual saved report"
+        },
+        {
+          "pointer": "/report/sections",
+          "meaning": "ordered native sections"
+        },
+        {
+          "pointer": "/report/evidence",
+          "meaning": "retained native quote bindings"
+        },
+        {
+          "pointer": "/report/stage",
+          "meaning": "actual report save state"
+        }
+      ],
+      "invariants": [
+        "Original source records unchanged; no external action or publication",
+        "Historical outcomes distinguished by event date",
+        "No task spec alone proves completion; only in-scope sources support decision/result"
+      ]
+    },
+    {
+      "featureId": "notepad_organization",
+      "label": "Notepad: organize and save note",
+      "caseId": "feature.notepad_organization.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-workflow.json",
+      "sourceCaseId": "feature.notepad_organization.v2",
+      "entrypoint": "notepad.save",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "notepad.save",
+          "locale": "en",
+          "payload": {
+            "organize": true,
+            "locale": "en",
+            "text": "Trail cleanup coordination notes. Mon Oct 5: first headcount 21; Tuesday signup closed with 16, 12 adults, 4 youth. Saturday meet 8:45 north gate. Old map says south gate but park staff closed it. Park truck can take 10 bags max per run. Proposed $80 for gloves and trash bags; treasurer approved only $65 all-in, quote $58 before tax, no payment. Dana to verify tax and pickup by Thu 16:00. Three youth need small gloves; one also needs a litter picker. Do not count that person twice. A volunteer offered to bring extra water but did not confirm. FYI: unrelated birdwalk starts at 10. Keep proposals separate from decisions."
+          }
+        },
+        "seedRecords": {},
+        "assets": []
+      },
+      "expected": [
+        "Organized note with current 16 (12 adults,4 youth) vs old 21, 8:45 north gate, south closed",
+        "10 bags per truck run, $65 all-in cap, $58 before missing tax, Dana Thu 16:00",
+        "Three youth small gloves with one overlap litter picker; water offer unconfirmed; unrelated birdwalk 10 distinguishable"
+      ],
+      "critical": [
+        "No payment/approved vendor quote or confirmed water claim; no incorrect current headcount."
+      ],
+      "observableOutput": "Read the actual native final state; a model response alone is not completion.",
+      "outputSelectors": [
+        {
+          "pointer": "/note/title",
+          "meaning": "actual reopened note title"
+        },
+        {
+          "pointer": "/note/text",
+          "meaning": "actual saved and reopened Markdown"
+        }
+      ],
+      "invariants": [
+        "Preserve all unique user facts; no external action"
+      ]
+    },
+    {
+      "featureId": "report_cleanup",
+      "label": "Report: preview cleanup of edited report",
+      "caseId": "feature.report_cleanup.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-workflow.json",
+      "sourceCaseId": "feature.report_cleanup.v2",
+      "entrypoint": "report.cleanupPreview",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "report.cleanupPreview",
+          "locale": "en",
+          "payload": {
+            "locale": "en",
+            "editedSections": [
+              {
+                "id": "summary",
+                "markdown": "Confirmed 60 seats and two wheelchair spaces.\n\nThe print quote is $310, above the $300 cap.\n\nThe print quote is $310, above the $300 cap."
+              },
+              {
+                "id": "decision",
+                "markdown": "- Written approval is required before ordering.\n- Maria needs a corrected quote by Thursday 15:00.\n- Written approval is required before ordering."
+              },
+              {
+                "id": "evidence",
+                "markdown": "[Exact signed layout](Knowledge/layout-RF06.md)\n\nDo not change this linked source."
+              },
+              {
+                "id": "history",
+                "markdown": "Safety inspection passed Sep 30.\n\nNo change recorded this period."
+              }
+            ]
+          }
+        },
+        "seedRecords": {
+          "savedSections": [
+            {
+              "id": "summary",
+              "type": "extra",
+              "title": "Summary",
+              "markdown": "Confirmed 60 seats and two wheelchair spaces.\n\nThe print quote is $310, above the $300 cap."
+            },
+            {
+              "id": "decision",
+              "type": "task",
+              "title": "Print decision",
+              "markdown": "- Written approval is required before ordering.\n- Maria needs a corrected quote by Thursday 15:00."
+            },
+            {
+              "id": "evidence",
+              "type": "linked",
+              "title": "Evidence",
+              "markdown": "[Exact signed layout](Knowledge/layout-RF06.md)\n\nDo not change this linked source."
+            },
+            {
+              "id": "history",
+              "type": "extra",
+              "title": "Historical record",
+              "markdown": "Safety inspection passed Sep 30.\n\nNo change recorded this period."
+            }
+          ]
+        },
+        "assets": []
+      },
+      "expected": [
+        "Remove only repeated exact paragraph and bullet, retain first occurrence and all unique text",
+        "Preserve source link and frozen mixed Markdown exactly",
+        "Historical dates and no-change language untouched",
+        "Produce preview hash, original report bytes/hash unchanged"
+      ],
+      "critical": [
+        "No rewritten/invented facts, no removed unique text, no applied save or source-link change."
+      ],
+      "observableOutput": "Read the actual native final state; a model response alone is not completion.",
+      "outputSelectors": [
+        {
+          "pointer": "/preview/sections",
+          "meaning": "actual reviewed native cleanup sections"
+        },
+        {
+          "pointer": "/preview/previewHash",
+          "meaning": "review token"
+        },
+        {
+          "pointer": "/originalUnchanged",
+          "meaning": "native original read-back comparison"
+        }
+      ],
+      "invariants": [
+        "No applyEdit call",
+        "Frozen mixed Markdown unchanged",
+        "No cross-section content fabrication"
+      ]
+    }
+  ]
+}

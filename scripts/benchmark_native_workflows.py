@@ -5,6 +5,7 @@ The bridge only accepts the caller's exact model and /v1/chat/completions.
 Credentials are supplied in BENCH_PROVIDER_KEY, never logged or written.
 """
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -26,8 +27,9 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--profiles", default="default,fast")
     parser.add_argument("--cases")
-    parser.add_argument("--test-name", default="live_complex_workflow_benchmark", choices=["live_complex_workflow_benchmark", "live_feature_note_report_benchmark", "live_complex_additional_feature_benchmark"])
+    parser.add_argument("--test-name", default="live_complex_workflow_benchmark", choices=["live_complex_workflow_benchmark", "live_feature_note_report_benchmark", "live_complex_additional_feature_benchmark", "live_feature_workflow_v2_benchmark"])
     parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--capture-io", action="store_true", help="Record exact synthetic benchmark request and model content; never use with personal or production inputs")
     args = parser.parse_args()
     target = urllib.parse.urlsplit(args.provider)
     if target.scheme != "http" or target.hostname != "127.0.0.1" or not target.port or target.path.rstrip("/") != "/v1" or target.username or target.password or target.query or target.fragment:
@@ -36,23 +38,56 @@ def main():
         parser.error("compiled opt-in test binary required")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     trace_path = args.output.with_suffix(".http.jsonl")
+    io_path = args.output.with_suffix(".io.jsonl")
     # A provider call must finish before another begins. Avoid artificially
     # improving latency by changing server concurrency during evaluation.
     lock = threading.Lock()
     secret = os.environ.get("BENCH_PROVIDER_KEY", "")
     target_url = args.provider.rstrip("/") + "/chat/completions"
     agent_prompts = {}
+    call_index = 0
     root = Path(__file__).resolve().parent.parent
-    for path in (root / "agents").glob("*/prompt.md"):
+    for path in (root / "agents").glob("*/*.md"):
+        if path.name not in ("prompt.md", "AGENT.md"):
+            continue
         text = path.read_text().strip()
+        if text.startswith("---\n"):
+            parts = text.split("---\n", 2)
+            if len(parts) == 3:
+                text = parts[2].strip()
         if text:
             agent_prompts[text] = path.parent.name
+
+    def synthetic_io(value):
+        """Preserve context exactly except credentials and embedded image bytes."""
+        if isinstance(value, dict):
+            return {key: synthetic_io(item) for key, item in value.items()
+                    if key.lower().replace("-", "_") not in
+                    {"authorization", "api_key", "apikey", "access_token", "refresh_token", "password"}}
+        if isinstance(value, list):
+            return [synthetic_io(item) for item in value]
+        if isinstance(value, str):
+            if value.startswith("data:image/") and ";base64," in value:
+                header, payload = value.split(",", 1)
+                try:
+                    raw = base64.b64decode(payload, validate=True)
+                    digest = hashlib.sha256(raw).hexdigest()
+                    return {"syntheticImageSha256": digest, "bytes": len(raw),
+                            "mediaType": header.removeprefix("data:").removesuffix(";base64")}
+                except (ValueError, TypeError):
+                    return {"syntheticImageSha256": hashlib.sha256(value.encode()).hexdigest(),
+                            "encoding": "invalid-data-url"}
+            if secret and secret in value:
+                return value.replace(secret, "[REDACTED]")
+        return value
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *unused):
             pass
 
         def do_POST(self):
+            nonlocal call_index
+            accepted_ms = time.time_ns() // 1_000_000
             if self.path != "/v1/chat/completions":
                 self.send_error(404)
                 return
@@ -70,6 +105,7 @@ def main():
                 self.send_error(400)
                 return
             with lock:
+                call_index += 1
                 start_ms = time.time_ns() // 1_000_000
                 clock = time.monotonic()
                 style = request.get("response_format") or {}
@@ -104,6 +140,9 @@ def main():
                 except ValueError:
                     reply = {}
                 row = {
+                    "callIndex": call_index,
+                    "acceptedEpochMs": accepted_ms,
+                    "providerQueueMs": max(0, start_ms - accepted_ms),
                     "modelRequested": args.model,
                     "modelReturned": reply.get("model"),
                     "stage": stage,
@@ -118,6 +157,14 @@ def main():
                 }
                 with trace_path.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                if args.capture_io:
+                    # Never log provider headers or error bodies; successful model
+                    # content and exact benchmark request fields are sufficient.
+                    choices = reply.get("choices") if 200 <= http_status < 300 else None
+                    io_row = {**row, "request": synthetic_io(request),
+                              "responseChoices": synthetic_io(choices)}
+                    with io_path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(io_row, ensure_ascii=False) + "\n")
                 try:
                     self.send_response(http_status)
                     self.send_header("Content-Type", "application/json")
@@ -127,8 +174,11 @@ def main():
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
-    if args.output.exists() or trace_path.exists():
+    if args.output.exists() or trace_path.exists() or (args.capture_io and io_path.exists()):
         parser.error("output exists; choose a fresh path to preserve benchmark evidence")
+    if args.capture_io:
+        fd = os.open(io_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     # Wait for the final request before releasing the provider slot.
     server.daemon_threads = False
