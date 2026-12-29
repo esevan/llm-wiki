@@ -65,14 +65,15 @@ describe("Reference-aware preview", () => {
     expect(current.contentHash).toBe(fixtureVersion(2).contentHash);
     expect(current.fields.title).toBeUndefined();
   });
-  it("labels partial results and unverified retrieval without claiming reference success", () => {
+  it("keeps retrieval diagnostics in details while exposing partial generation", () => {
     const props = callbacks();
     props.workspace = { ...props.workspace, generationStatus: "partial", generationDiagnostics: ["retrieval.needed missing"], retrievalOutcome: "unverified" };
     render(<ReferenceAwarePreview {...props} />);
     expect(screen.getByText("Partial preview — review missing fields before applying.")).toBeVisible();
-    expect(screen.getAllByText("Reference search is unverified.")[0]).toBeVisible();
+    expect(screen.getByText("Reference search is unverified.")).not.toBeVisible();
     expect(screen.getByText("retrieval.needed missing")).not.toBeVisible();
     fireEvent.click(screen.getByText("Reference search details"));
+    expect(screen.getByText("Reference search is unverified.")).toBeVisible();
     expect(screen.getByText("retrieval.needed missing")).toBeVisible();
     expect(props.onGenerate).not.toHaveBeenCalled();
   });

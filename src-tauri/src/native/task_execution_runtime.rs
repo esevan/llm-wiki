@@ -935,7 +935,7 @@ impl TaskExecutionRuntime {
         self.inner.service.mark_dispatch_recorded(&run_id)?;
         let instruction = required(input, "instruction")?;
         let mut turn_input = format!(
-            "{instruction}\n\n{FILESYSTEM_SCOPE_INSTRUCTIONS}\n\nWhen this turn finishes, include a concise final report covering work performed, files or artifacts changed, checks actually run, and unresolved issues. Do not mark the owning LLM Wiki Task complete."
+            "{instruction}\n\n{FILESYSTEM_SCOPE_INSTRUCTIONS}\n\nWhen this turn finishes, include a concise final report covering work performed, files or artifacts changed, checks actually run, and recorded failures or blockers relevant to the requested work, if any. Omit absent context rather than listing checks not requested or performed. Do not mark the owning LLM Wiki Task complete."
         );
         let initial_context = input.get("initialContext").filter(|value| !value.is_null());
         if let Some(context) = initial_context {

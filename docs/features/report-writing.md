@@ -20,3 +20,5 @@ Open **Reports**. Choose the recipient, language, tone, period, and Tasks. For e
 - **Reuse settings** restores Tasks, their intent and emphasis, and layout with the other settings. Relative periods recalculate; custom dates require confirmation. Remove unavailable Tasks explicitly. Previous report text isn't used as input.
 - **Edit sections** changes titles and bodies, with undo for deletions. **Preview AI cleanup** compares a proposal with the current edit; save your edits or apply the reviewed proposal. An external change is never overwritten. If the original is missing or changed, the last saved snapshot can be edited as a separate copy without AI cleanup.
 - Reports are separate from Task Knowledge publication and search. HTTP and HTTPS links open in the system browser.
+
+The application does not turn absent context into a report claim or a checklist action. It omits unsupported facts while preserving actual recorded failures and explicit open issues.

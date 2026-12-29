@@ -491,7 +491,7 @@ async fn queue_reference_preview(
     let response_id = id();
     let job_id = id();
     let job_input = json!({"referenceAware":true,"sessionId":session_id,"responseJobId":response_id,"expectedPreviewVersion":super::reference_aware_workbench::head(&tx,session_id)?,"taskBinding":context["taskSnapshot"],"hierarchyContextHash":digest(&context["hierarchyContext"].to_string()),"promptContext":image_context(&context).0,"modelTask":task_kind,"locale":input["locale"].as_str().unwrap_or("en"),"images":image_context(&context).1});
-    tx.execute("INSERT INTO task_assistance_jobs(id,kind,subject_id,status,input_json,created_at,prompt_id,prompt_version) VALUES(?,'refinement_response',?,'completed',?,?,?,1)",params![response_id,session_id,input.to_string(),now(),PromptId::WorkPreviewPlanner.as_str()]).map_err(|e|e.to_string())?;
+    tx.execute("INSERT INTO task_assistance_jobs(id,kind,subject_id,status,input_json,created_at,prompt_id,prompt_version) VALUES(?,'refinement_response',?,'completed',?,?,?,?)",params![response_id,session_id,input.to_string(),now(),PromptId::WorkPreviewPlanner.as_str(),crate::workflow_foundation::prompt_definition(PromptId::WorkPreviewPlanner).version]).map_err(|e|e.to_string())?;
     tx.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,execution_mode,idempotency_key,result_interface,progress_total,available_at,created_at,prompt_id,prompt_version,execution_outcome,application_disposition) VALUES(?,'refinement_preview','refinement_sessions',?,'queued',?,'native',?,'inline_preview',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,?,'pending','pending')",params![job_id,session_id,job_input.to_string(),format!("reference-preview:{}",required(input,"operationId")?),PromptId::WorkPreviewFinalizer.as_str(),crate::workflow_foundation::prompt_definition(PromptId::WorkPreviewFinalizer).version]).map_err(|e|e.to_string())?;
     let result = json!({"jobId":job_id,"status":"queued","contextRevision":context_revision});
     record_operation(&tx, input, &result)?;
@@ -1085,8 +1085,8 @@ async fn refinement_message(
     let mut response_input = input.clone();
     response_input["previousFindings"] = previous_findings;
     tx.execute(
-        "INSERT INTO task_assistance_jobs(id,kind,subject_id,status,input_json,created_at,prompt_id,prompt_version) VALUES(?,'refinement_response',?,'queued',?,?,?,1)",
-        params![job_id, session_id, response_input.to_string(), timestamp,PromptId::WorkPreviewReply.as_str()],
+        "INSERT INTO task_assistance_jobs(id,kind,subject_id,status,input_json,created_at,prompt_id,prompt_version) VALUES(?,'refinement_response',?,'queued',?,?,?,?)",
+        params![job_id, session_id, response_input.to_string(), timestamp,PromptId::WorkPreviewReply.as_str(),crate::workflow_foundation::prompt_definition(PromptId::WorkPreviewReply).version],
     )
     .map_err(|error| error.to_string())?;
     tx.execute(

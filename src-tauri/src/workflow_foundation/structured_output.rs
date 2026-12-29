@@ -219,20 +219,7 @@ fn ids(context: &Value, key: &str) -> BTreeSet<String> {
 /// Wire schemas are complete; legacy omission recovery still runs only after type checks.
 pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
     let value = match id {
-        PromptId::WorkPreviewPlanner => object(&[
-            ("retrieval", intent()),
-            (
-                "preliminaryAssumptions",
-                list(object(&[
-                    ("id", text()),
-                    ("text", text()),
-                    (
-                        "basis",
-                        json!({"type":"string","enum":["user_context","source","model_inference"]}),
-                    ),
-                ])),
-            ),
-        ]),
+        PromptId::WorkPreviewPlanner => object(&[("retrieval", intent())]),
         PromptId::WorkPreviewFinalizer => {
             let mut fields = vec![
                 (
@@ -682,6 +669,19 @@ pub(crate) fn parse_completion(
     // complete. Repair it before shape validation, retaining rejected values as
     // warnings; all core/schema and domain authority checks still run below.
     super::output_defaults::normalize_knowledge_metadata(id, &mut parsed);
+    // Legacy providers may echo the retired planner field. Validate its old
+    // shape, but discard it rather than sending speculative assumptions to
+    // the finalizer or treating them as a new task action.
+    if id == PromptId::WorkPreviewPlanner {
+        if let Some(old) = parsed.as_object_mut().and_then(|o| o.remove("preliminaryAssumptions")) {
+            let legacy = list(object(&[
+                ("id", text()),
+                ("text", text()),
+                ("basis", json!({"type":"string","enum":["user_context","source","model_inference"]})),
+            ]));
+            validate_shape(&legacy, &legacy, &old, ".preliminaryAssumptions", true)?;
+        }
+    }
     let mut schema = schema(id, context)?;
     // Keep rejected revision ideas as inspectable, repairable proposals. The
     // strict provider contract remains unchanged; the domain preparation gate
@@ -844,6 +844,16 @@ fn validate_shape(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn planner_requests_only_retrieval_and_discards_legacy_speculation() {
+        let request = schema(PromptId::WorkPreviewPlanner, &json!({})).unwrap();
+        assert!(request["properties"].get("preliminaryAssumptions").is_none());
+        let output = json!({"retrieval":{"needed":false,"reason":"No search needed","queries":[],"aspects":[],"filters":{},"requery":null},
+            "preliminaryAssumptions":[{"id":"speculation","text":"Unknown deadline","basis":"model_inference"}]});
+        let parsed = parse_completion(PromptId::WorkPreviewPlanner, &json!({}), &completion(output)).unwrap();
+        assert!(parsed.get("preliminaryAssumptions").is_none());
+        assert_eq!(parsed["retrieval"]["needed"], false);
+    }
     #[test]
     fn planner_wire_rejects_runtime_invalid_intents_before_dispatch() {
         let base = json!({"needed":false,"reason":"No search needed","queries":[],"aspects":[],"filters":{"informationTypes":[],"statuses":[]},"requery":null});

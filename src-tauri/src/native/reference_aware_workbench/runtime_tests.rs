@@ -257,9 +257,9 @@ async fn command_job_provider_retrieves_before_preview_and_explicit_apply_is_ato
             |r| r.get::<_, i64>(0)
         )
         .unwrap(),
-        4
+        i64::from(crate::workflow_foundation::prompt_definition(crate::workflow_foundation::PromptId::WorkPreviewFinalizer).version)
     );
-    assert_eq!(c.query_row("SELECT prompt_version FROM work_preview_versions WHERE derivation_kind='generated' LIMIT 1", [], |r| r.get::<_,i64>(0)).unwrap(),4);
+    assert_eq!(c.query_row("SELECT prompt_version FROM work_preview_versions WHERE derivation_kind='generated' LIMIT 1", [], |r| r.get::<_,i64>(0)).unwrap(),i64::from(crate::workflow_foundation::prompt_definition(crate::workflow_foundation::PromptId::WorkPreviewFinalizer).version));
     assert_eq!(
         c.query_row(
             "SELECT current_revision FROM tasks WHERE id=?",

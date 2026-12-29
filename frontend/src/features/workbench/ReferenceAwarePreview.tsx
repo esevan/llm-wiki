@@ -269,7 +269,6 @@ export function ReferenceAwarePreview(props: ReferenceAwarePreviewProps) {
         <p role="alert">{text.failed}</p>
       )}
       {workspace?.generationStatus === "partial" && <p className="reference-status" data-control="reference-preview-partial">{text.partial}</p>}
-      {workspace?.retrievalOutcome === "unverified" && <p className="reference-status" role="alert">{text.unverifiedRetrieval}</p>}
       {investigation && !["no_suitable_result", "not_needed"].includes(investigation.state) && (
         <p role={investigation.state === "failed" ? "alert" : "status"} className="reference-status">
           {busy(investigation.state) ? text.optionalRunning : investigation.state === "failed" ? text.optionalFailed : investigation.state === "changed_context" ? text.changed : text.optionalDone}

@@ -67,6 +67,7 @@ pub(crate) fn normalize_response(id: PromptId, value: &mut Value, context: &Valu
         }
     }
     if id == PromptId::WorkPreviewPlanner {
+        // Preserve legacy field shape for validation; the provider parser discards it.
         fill(value, "preliminaryAssumptions", json!([]));
         if value.get("retrieval").is_none() {
             value["retrieval"] = json!({});
@@ -125,13 +126,11 @@ pub(crate) fn normalize_response(id: PromptId, value: &mut Value, context: &Valu
                 }
             }
         }
-        if fill(
+        fill(
             value,
             "optionalInvestigation",
-            json!({"needed":false,"reason":"Optional investigation not supplied; skipped","queries":[],"aspects":[],"filters":{},"requery":null}),
-        ) {
-            diagnostics.push("optionalInvestigation omitted; skipped".into());
-        }
+            json!({"needed":false,"reason":"No optional investigation requested","queries":[],"aspects":[],"filters":{},"requery":null}),
+        );
         normalize_intent(
             &mut value["optionalInvestigation"],
             &mut diagnostics,
@@ -193,8 +192,11 @@ pub(crate) fn validate_planner_output(v: &Value) -> Result<(), String> {
         ],
     )?;
     validate_planner(v)?;
+    let Some(legacy) = v.get("preliminaryAssumptions") else {
+        return Ok(());
+    };
     let mut ids = std::collections::HashSet::new();
-    for assumption in list(&v["preliminaryAssumptions"])? {
+    for assumption in list(legacy)? {
         keys(assumption, &["id", "text", "basis"])?;
         if !ids.insert(string(assumption, "id")?)
             || string(assumption, "text")?.chars().take(12001).count() > 12000
@@ -520,16 +522,17 @@ pub(crate) async fn prepare(
         outcome = "results".into();
     }
     let retrieval_ms = started.elapsed().as_millis() - planner_ms;
-    let output = assistance::provider_json_with_images(
+    let mut output = assistance::provider_json_with_images(
         settings,
         task,
         PromptId::WorkPreviewFinalizer,
-        json!({"context":context,"planner":planner,"retrievalOutcome":outcome,"references":refs}),
+        json!({"context":context,"planner":{"retrieval":planner["retrieval"],"generationStatus":planner["generationStatus"]},"retrievalOutcome":outcome,"references":refs}),
         images,
         None,
     )
     .await?;
     let finalizer_ms = started.elapsed().as_millis() - planner_ms - retrieval_ms;
+    retain_recorded_assumptions(&mut output);
     let fields = finalize(&output, &refs)
         .map_err(|error| format!("preview_reference_membership: {error}"))?;
     // Preserve existing Task/Capture proposal consumers while exposing structured fields.
@@ -545,6 +548,23 @@ pub(crate) async fn prepare(
     Ok(
         json!({"generationStatus":output["generationStatus"],"generationDiagnostics":output["generationDiagnostics"],"omittedPreviewFields":output["omittedPreviewFields"],"stageTimings":{"plannerMs":planner_ms,"retrievalMs":retrieval_ms,"finalizerMs":finalizer_ms},"sourceRoot":vault_root,"proposals":[proposal],"structuredPreview":fields,"claimSources":output["claimSources"],"references":refs,"retrievalOutcome":outcome,"optionalInvestigation":output["optionalInvestigation"]}),
     )
+}
+/// An inferred assumption is not a recorded open question. Keep existing
+/// immutable preview versions unchanged; apply only to new generated fields.
+fn retain_recorded_assumptions(output: &mut Value) {
+    let mut removed = std::collections::HashSet::new();
+    let mut retained = std::collections::HashSet::new();
+    if let Some(assumptions) = output["preview"]["assumptions"].as_array_mut() {
+        assumptions.retain(|a| {
+            let keep = matches!(a["basis"].as_str(), Some("user_context" | "source"));
+            let ids = if keep { &mut retained } else { &mut removed };
+            ids.extend(a["sourceClaimIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+            keep
+        });
+    }
+    if let Some(claims) = output["claimSources"].as_array_mut() {
+        claims.retain(|c| c["claimId"].as_str().is_none_or(|id| !id.starts_with("assumptions:") || !removed.contains(id) || retained.contains(id)));
+    }
 }
 pub(super) fn preserve_omitted_task_fields(patch: &mut Value, omitted: &Value) {
     let absent = |k: &str| {
@@ -710,6 +730,10 @@ pub(crate) fn schedule_investigation(
     p: &Value,
     context: i64,
 ) -> Result<(), String> {
+    let intent = validate_planner(&json!({"retrieval":p["optionalInvestigation"]}))?;
+    if !intent.needed {
+        return Ok(());
+    }
     let preview = database::open(db)?
         .query_row(
             "SELECT id FROM work_previews WHERE session_id=?",
@@ -717,7 +741,6 @@ pub(crate) fn schedule_investigation(
             |r| r.get::<_, String>(0),
         )
         .map_err(|e| e.to_string())?;
-    let intent = validate_planner(&json!({"retrieval":p["optionalInvestigation"]}))?;
     let investigation = start_investigation(
         db,
         &preview,
@@ -725,10 +748,6 @@ pub(crate) fn schedule_investigation(
         "speculative_search",
         &p["optionalInvestigation"],
     )?;
-    if !intent.needed {
-        database::open(db)?.execute("UPDATE work_preview_investigations SET state='not_needed',finished_at=CURRENT_TIMESTAMP WHERE id=?",[investigation]).map_err(|e|e.to_string())?;
-        return Ok(());
-    }
     let (db, settings, vault_root, semantic, input, p) = (
         db.to_owned(),
         settings.to_owned(),
@@ -1288,6 +1307,27 @@ mod exact_error_tests {
     use super::*;
     fn preview() -> Value {
         json!({"preview":{"description":"Review","background":"","goal":"Review offline","scope":"","nonGoals":"","constraints":[],"completionCriteria":[],"initialApproach":[],"assumptions":[]},"claimSources":[],"optionalInvestigation":{"needed":false,"reason":"None","queries":[],"aspects":[],"filters":{},"requery":null}})
+    }
+    #[test]
+    fn absent_optional_investigation_requires_no_database_or_provider() {
+        let nonexistent = Path::new("/nonexistent-preview-investigation");
+        let proposal = json!({"optionalInvestigation":{"needed":false,"reason":"No action","queries":[],"aspects":[],"filters":{},"requery":null}});
+        schedule_investigation(nonexistent, nonexistent, nonexistent, &SemanticEngine::new(None), &json!({}), &proposal, 0).unwrap();
+    }
+    #[test]
+    fn new_preview_omits_inferred_assumptions_and_keeps_recorded_ones() {
+        let mut value = preview();
+        value["preview"]["assumptions"] = json!([
+            {"id":"missing","text":"Date not confirmed","basis":"model_inference","sourceClaimIds":[]},
+            {"id":"user","text":"Owner explicitly asked to confirm date","basis":"user_context","sourceClaimIds":[]},
+            {"id":"source","text":"Recorded dependency pending","basis":"source","sourceClaimIds":["assumptions:source"]}
+        ]);
+        value["claimSources"] = json!([{"claimId":"assumptions:source"}]);
+        retain_recorded_assumptions(&mut value);
+        assert_eq!(value["preview"]["assumptions"].as_array().unwrap().len(), 2);
+        assert_eq!(value["preview"]["assumptions"][0]["id"], "user");
+        assert_eq!(value["preview"]["assumptions"][1]["id"], "source");
+        assert_eq!(value["claimSources"][0]["claimId"], "assumptions:source");
     }
     #[test]
     fn a_title_only_response_changes_the_headline_without_overwriting_the_description() {

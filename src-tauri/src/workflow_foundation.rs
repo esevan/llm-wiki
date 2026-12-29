@@ -769,8 +769,8 @@ mod tests {
     #[test]
     fn distillation_provider_prompt_contains_the_complete_grounding_contract() {
         let prompt=build_prompt(PromptId::RunReportDistillation,&json!({"context":{"distillationInput":{"sources":[]},"existingSemanticGraph":{"nodes":[{"id":"node","revision":4}]}}})).unwrap();
-        assert_eq!(prompt.version, 7);
-        assert_eq!(prompt_definition(PromptId::WorkLogDistillation).version, 7);
+        assert_eq!(prompt.version, 8);
+        assert_eq!(prompt_definition(PromptId::WorkLogDistillation).version, 8);
         for required in [
             "normally 2–3 concise statements",
             "never imply that an email draft was sent",
@@ -796,7 +796,7 @@ mod tests {
             &json!({"context":{"sourceManifest":[{"content":late}]}}),
         )
         .unwrap();
-        assert_eq!(prompt.version, 10);
+        assert_eq!(prompt.version, 11);
         for field in [
             "finalOutcomes",
             "representativeQuestions",
@@ -821,8 +821,8 @@ mod tests {
         }]});
         let context = crate::native::knowledge_distillation::generation_context(&snapshot);
         let prompt = build_prompt(PromptId::KnowledgeDraft, &json!({"context":context})).unwrap();
-        assert_eq!(prompt.version, 10);
-        assert_eq!(prompt_definition(PromptId::KnowledgeDraft).version, 10);
+        assert_eq!(prompt.version, 11);
+        assert_eq!(prompt_definition(PromptId::KnowledgeDraft).version, 11);
         assert!(prompt
             .content
             .contains("Retain available exact source identities and quotes"));
@@ -885,9 +885,9 @@ mod tests {
             assert_eq!(
                 prompt.version,
                 if id == PromptId::KnowledgeDraft {
-                    10
+                    11
                 } else {
-                    4
+                    5
                 }
             );
             assert!(prompt

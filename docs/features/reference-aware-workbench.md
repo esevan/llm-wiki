@@ -15,7 +15,7 @@ retained. Existing stored versions and explicit Apply checks are unchanged.
 Preview planning and final writing each use the shared **AI request timeout (seconds)** in AI setup (default 180; range 1–3600). The deadline includes the complete response body. These stages run sequentially with local retrieval between them, so the whole preview can exceed one request deadline. Queue waiting is outside that deadline. Saving a timeout applies to new requests without restarting. A timeout leaves the job failed and available for an explicit retry; preview generation does not automatically retry.
 
 Refinement now prepares its work proposal through a retrieval plan, relevant local
-Vault evidence, and a structured final preview. When a complete retrieval plan requests necessary search, it finishes before the preview is saved. Missing evidence is represented through assumptions; an
+Vault evidence, and a structured final preview. When a complete retrieval plan requests necessary search, it finishes before the preview is saved. Absent context is omitted instead of creating assumptions; an
 unnecessary search, an empty search and a failed operation remain distinct states.
 The canonical Task changes only after an explicit apply.
 
@@ -99,7 +99,7 @@ After an acknowledged preview edit, the saved version remains current even if re
 
 If Knowledge correction is acknowledged but the subsequent read fails, the UI retains the acknowledged body separately and offers a read-only recovery screen. Editing, restoration, notes, and publication stay unavailable until the canonical Task, revision, content hash and body are confirmed. Retrying recovery only reads; it does not repeat the correction or invent evidence metadata. Responses from an earlier Task cannot update a different Task after navigation.
 
-Routine search decisions, empty search outcomes and technical diagnostics are available in collapsed **Reference search details**. Unverified or failed search, partial-preview guidance and critical missing information remain visible. Title validation appears beside an invalid current title; valid titles have no error guidance.
+Routine search decisions, empty search outcomes and technical diagnostics are available in collapsed **Reference search details**. Search diagnostics, including unverified retrieval, remain in collapsed details; actual partial-generation guidance and evidenced critical findings remain visible. Title validation appears beside an invalid current title; valid titles have no error guidance.
 
 Workbench cards stay 320 px wide on desktop and shrink only when the available lane is narrower. Lanes wrap to fit the workspace. Each lane has its own viewport-bounded, keyboard-focusable vertical card scroller; headings stay outside it, and the page scroll reaches other categories.
 
@@ -107,7 +107,7 @@ Workbench cards use a fixed 320 × 240 px desktop size. Each lane uses its avail
 
 The preview starts with summary, goal and completion criteria. Scope, constraints
 and approach are expandable; editing and comparison retain all existing fields.
-Applying adds nonempty completion criteria as unchecked Task checklist items in the
+New previews do not create completion criteria from missing context. Applying adds nonempty completion criteria as unchecked Task checklist items in the
 same transaction. Generating alone changes no Task. Content-based IDs prevent
 replay/reordering duplicates. Existing checked, manually edited and manually added
 items are never overwritten or deleted. Changed wording adds a new unchecked item
