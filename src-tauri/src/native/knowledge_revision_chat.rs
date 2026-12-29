@@ -402,7 +402,7 @@ pub(crate) async fn send_registered(
     context["request"] = json!(message);
     let scope = format!("knowledge-revision:{task}:{id}");
     let mut tracking = None;
-    let result = async {
+    let result: Result<Value, String> = async {
         let model = super::settings::provider_credentials_for(settings, "completion_report")
             .map(|(_, model, _)| model)
             .unwrap_or_default();
