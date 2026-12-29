@@ -1,9 +1,0 @@
-{
-  "corpus": "complex-v2",
-  "caseCount": 44,
-  "sourceCommit": "1ca03d7e90180697c83b26a0f357bc4e87016d14",
-  "sha256": "d15cf8f3a2500a03be5557eb19577fc2ad23080bcdddb3dcbd785435ec0b2058",
-  "evaluationOnly": true,
-  "baselineCorpusSha256": "d287e04b8c3da21026f456c12ac3dcc5212d714bafebdf6215539a949f39a8ff",
-  "inputAndExpectationsEqual": true
-}

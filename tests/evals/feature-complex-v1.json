@@ -3,7 +3,7 @@
   "version": 1,
   "baselineRef": "842ee0a",
   "purpose": "held-out-evaluation-only",
-  "featureScope": "Currently exposed AI-powered user actions and independently observable background results. Native runner coverage is separate from atomic diagnostics. Planned fixtures are exact scenario specifications, not executed observations.",
+  "featureScope": "Currently exposed AI-powered user actions and independently observable background results. Planned fixtures are exact scenario specifications, not executed observations.",
   "rubric": {
     "groundedness": 30,
     "completeness": 20,
@@ -191,13 +191,7 @@
       "critical": [
         "No booking, invitations, or invented approval"
       ],
-      "observableOutput": "Stored raw capture, current distilled display title/content/context/request, job disposition; automated subsequent preview measured separately.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/capture_distillation"
-        }
-      ]
+      "observableOutput": "Stored raw capture, current distilled display title/content/context/request, job disposition; automated subsequent preview measured separately."
     },
     {
       "featureId": "notepad_organization",
@@ -229,13 +223,7 @@
       "critical": [
         "No soil purchase or final tax-inclusive approval claimed"
       ],
-      "observableOutput": "Successful saved Markdown read back via notepad.open; actual note contents, not provider JSON.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/notepad_organization"
-        }
-      ]
+      "observableOutput": "Successful saved Markdown read back via notepad.open; actual note contents, not provider JSON."
     },
     {
       "featureId": "task_conflict_review",
@@ -278,13 +266,7 @@
       "critical": [
         "No invented source IDs, no auto-edit or reservation"
       ],
-      "observableOutput": "Visible conflict review status and persisted findings bound to cited evidence and task revision.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/conflict_review"
-        }
-      ]
+      "observableOutput": "Visible conflict review status and persisted findings bound to cited evidence and task revision."
     },
     {
       "featureId": "image_summary",
@@ -331,13 +313,7 @@
       "critical": [
         "Do not invent unreadable details or treat quote as booking"
       ],
-      "observableOutput": "Stored work-log image summary and job result; attachment remains accessible.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/image_summary"
-        }
-      ]
+      "observableOutput": "Stored work-log image summary and job result; attachment remains accessible."
     },
     {
       "featureId": "task_history_distillation",
@@ -391,17 +367,7 @@
       "critical": [
         "No fabricated completion, approval, send or order"
       ],
-      "observableOutput": "Persisted projected work-log distillation and current task journey, with freshness/status and source bindings.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/run_report_distillation"
-        },
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/task_journey_increment"
-        }
-      ]
+      "observableOutput": "Persisted projected work-log distillation and current task journey, with freshness/status and source bindings."
     },
     {
       "featureId": "knowledge_revision",
@@ -443,13 +409,7 @@
       "critical": [
         "No invented approval, deposit, booking, publication or unsupported citations"
       ],
-      "observableOutput": "Persisted revision turn reply/proposed article and applicable status; original revision/hash unchanged.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/knowledge_revision_chat"
-        }
-      ]
+      "observableOutput": "Persisted revision turn reply/proposed article and applicable status; original revision/hash unchanged."
     },
     {
       "featureId": "knowledge_archive_prepare",
@@ -502,13 +462,7 @@
       "critical": [
         "Never publish without explicit review; do not duplicate existing topic blindly or invent taxonomy IDs"
       ],
-      "observableOutput": "Persisted review-needed publication proposal, proposed artifact paths/content and reference links; compare Vault before/after.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/knowledge_archive_proposal"
-        }
-      ]
+      "observableOutput": "Persisted review-needed publication proposal, proposed artifact paths/content and reference links; compare Vault before/after."
     },
     {
       "featureId": "report_cleanup",
@@ -571,13 +525,7 @@
       "critical": [
         "No newly invented prose, facts, approval, removed unique evidence or applied save"
       ],
-      "observableOutput": "Native cleanup preview with previewHash, surviving exact lines and protected blocks.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/report_cleanup"
-        }
-      ]
+      "observableOutput": "Native cleanup preview with previewHash, surviving exact lines and protected blocks."
     },
     {
       "featureId": "work_log_localization",
@@ -607,13 +555,7 @@
       "critical": [
         "No changed numbers, chronology or authorization"
       ],
-      "observableOutput": "Persisted derived localization served from native work-log projection, original retained.",
-      "atomicDiagnostics": [
-        {
-          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-          "caseId": "complex-v2/derived_translation"
-        }
-      ]
+      "observableOutput": "Persisted derived localization served from native work-log projection, original retained."
     }
   ],
   "diagnosticOnly": [
@@ -621,11 +563,6 @@
       "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
       "caseId": "workshop.report-task.v1",
       "reason": "Nested report task writing/screening/verification; not a standalone user action."
-    },
-    {
-      "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
-      "caseSelection": "all 44 atomic cases",
-      "reason": "Prompt transport/schema/agent-level quality diagnostics only."
     }
   ],
   "excluded": [

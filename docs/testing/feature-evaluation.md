@@ -30,9 +30,8 @@ until native execution actually validates that route.
 For example, compare a full report generated with and without eligible
 verification/polish only when both runs use the same report request and
 evidence snapshot. Score the final saved candidate, preserve non-LLM safety
-checks and measure end-to-end latency and provider calls. Nested task
-writer/verifier measurements and the [44 atomic operation cases](operation-benchmark.md)
-are diagnostics; they are not headline feature quality measurements.
+checks and measure end-to-end latency and provider calls. Nested task writer/verifier measurements are not feature quality metrics;
+internal atomic-agent benchmark cases are not included in this evaluation set.
 
 Use the 100-point rubric already pinned in the native workflow corpus:
 groundedness 30, completeness 20, constraints 20, operation fit 15, clarity 10,

@@ -41,8 +41,7 @@ class FeatureCorpusTest(unittest.TestCase):
                     self.assertEqual(ROOT / feature["sourceCorpus"], MANIFEST)
                     self.assertIsInstance(feature["input"], dict)
                     self.assertGreater(len(json.dumps(feature["input"])), 250)
-                    for diagnostic in feature["atomicDiagnostics"]:
-                        self.assertTrue(self.read_case(diagnostic["sourceCorpus"], diagnostic["caseId"])["evaluationOnly"])
+                    self.assertNotIn("atomicDiagnostics", feature)
 
     def test_report_nested_diagnostic_not_feature(self):
         report = next(f for f in self.features if f["featureId"] == "report_generation")
