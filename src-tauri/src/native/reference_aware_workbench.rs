@@ -405,3 +405,8 @@ mod tests {
 
 #[cfg(test)]
 mod runtime_tests;
+
+#[cfg(test)]
+pub(crate) fn bench_seed_preview(db: &Path, session: &str, fields: &Value) -> Result<Value, String> {
+    append_generated(db,session,0,Some(1),GeneratedPreview{locale:"en",fields,assumptions:&[],references:&[]},"benchmark-existing-preview")
+}

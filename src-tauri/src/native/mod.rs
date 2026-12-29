@@ -1188,3 +1188,6 @@ mod recovery_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod workflow_benchmarks;

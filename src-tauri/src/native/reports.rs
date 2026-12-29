@@ -3000,3 +3000,15 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+pub(super) async fn bench_report_task(settings:&Path,input:&Value,title:&str,texts:&[&str])->Result<Value,String>{
+    let request:Request=serde_json::from_value(input.clone()).map_err(err)?;
+    let source_days=["2026-09-24","2026-09-24","2026-09-29","2026-09-30","2026-09-30"];
+    let kinds=[SourceKind::Specification,SourceKind::WorkLog,SourceKind::WorkLog,SourceKind::WorkLog,SourceKind::CompletionReport];
+    let sources:Vec<_>=texts.iter().enumerate().map(|(i,text)| Source{id:format!("s{}",i+1),task_id:"workshop".into(),title:title.into(),kind:kinds[i],locator:format!("benchmark:{i}"),event_date:chrono::NaiveDate::parse_from_str(source_days[i],"%Y-%m-%d").ok(),in_period:true,text:text.to_string(),historical_outcome:false,activity:None,compression_budget:None}).collect();
+    // Report-task workflow is called with a single task block by its parent.
+    let mut request=request;request.blocks.retain(|block|matches!(block,Block::Task{..}));
+    let (output,notes)=write_and_verify_task(settings,&request,&sources,&CancellationToken::new()).await?;
+    Ok(json!({"output":output,"reviewNotes":notes,"sources":sources}))
+}
