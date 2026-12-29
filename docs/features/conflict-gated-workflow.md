@@ -47,6 +47,7 @@ tab remain available while the Workbench is open.
 In-progress Tasks initially open Work, Tasks not yet started open Details, and completed Tasks open
 Review. Later openings restore the Task's selected tab. Work shows up to five unfinished checklist
 items initially; expand the list to see all items, including completed ones.
+On macOS, an unhandled Escape outside a dialog suppresses WebKit’s default cancel action so the main window can remain in full screen; native dialogs and IME composition keep their own behavior.
 
 Task detail keeps six editable definition fields—title, detail, outcome, scope, non-goals, and
 validation criteria—beside Work Log entries, attachments, comments, checklists, and decisions.

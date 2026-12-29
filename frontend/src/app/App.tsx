@@ -18,12 +18,14 @@ import {
   type MigrationRecovery,
 } from "../services/vaultSetupClient";
 import { Sidebar } from "./Sidebar";
+import { installMacEscapeGuard } from "./macEscapeGuard";
 import { taskClient } from "../services/taskClient";
 import type { TaskApplicationEvent } from "../types/taskWorkbench";
 
 export type ViewId = "workbench" | "search" | "compass" | "ai-setup" | "reports" | "notepad";
 
 export function App() {
+  useEffect(() => installMacEscapeGuard(), []);
   const [activeView, setActiveView] = useState<ViewId>("workbench");
   const [reportsVisited, setReportsVisited] = useState(false);
   const [reportTarget, setReportTarget] = useState<string>();
