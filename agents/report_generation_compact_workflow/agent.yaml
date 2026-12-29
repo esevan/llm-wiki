@@ -1,0 +1,35 @@
+id: report_generation_compact_workflow
+type: workflow
+contract: report_generation
+contract_version: 1
+version: 1
+subworkflows:
+  report_task: report_task_compact_workflow
+  report_task_fallback: report_task_batch_grounded_workflow
+steps:
+  - id: compress
+    agent: report_compression
+    when: compression_needed
+  - id: batch
+    native: batch_task_workflow
+    depends_on: [compress]
+  - id: tasks
+    native: task_workflows
+    depends_on: [batch]
+    when: batch_fallback_required
+  - id: screen
+    native: screen_approved
+    depends_on: [batch, tasks]
+  - id: extras
+    operation: report_extra_selector
+    agent: report_extra_selector_grounded
+    depends_on: [screen]
+    when: batch_fallback_required
+  - id: assemble
+    native: assemble_candidate
+    depends_on: [screen, extras]
+  - id: polish
+    operation: report_polish
+    agent: null
+    depends_on: [assemble]
+    when: candidate_evidence

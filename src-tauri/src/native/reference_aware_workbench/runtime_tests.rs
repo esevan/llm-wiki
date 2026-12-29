@@ -123,6 +123,11 @@ fn provider_variant(
         &json!({"base_url":format!("http://{address}"),"model":"fixture","api_key":"test"}),
     )
     .unwrap();
+    let alias_profile = crate::agents::profiles::resolve(&f.settings)
+        .unwrap()
+        .workflow("reference_aware_investigation")
+        .unwrap()
+        == "reference_aware_investigation_alias_workflow";
     let seen = Arc::new(Mutex::new(vec![]));
     let log = seen.clone();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -217,6 +222,13 @@ fn provider_variant(
                     "Each referenceIds entry must match a supplied reference's referenceId"
                 ));
                 assert!(!r["referenceId"].as_str().unwrap().is_empty());
+                if alias_profile {
+                    assert_eq!(r["referenceId"], "R1");
+                    assert_ne!(r["documentId"], "R1");
+                    assert!(
+                        prompt.contains("Transport encoding: references use request-local aliases")
+                    );
+                }
                 json!({"findings":[{"priority":"critical","summary":"Approval is required before sending","referenceIds":[r["referenceId"]]}]})
             } else {
                 match i % 3 {
@@ -703,6 +715,41 @@ async fn mention_drafts_lookup_and_sending_preserve_exact_bindings() {
         mention["documentVersion"]
     );
     assert_eq!(mention_draft(&c, &f.session).unwrap()["text"], "");
+}
+
+#[tokio::test]
+async fn alias_profile_preserves_persisted_exact_reference_identity() {
+    let f = Fixture::new().await;
+    // Isolate investigation transport while keeping the original fixture's
+    // reply/planner/finalizer sequence. Fast selects the same alias binding.
+    crate::agents::profiles::import_profile(
+        &f.settings,
+        "alias-only.conf",
+        b"agents: {task_reference_investigation: reference_aware_investigation_alias_workflow}",
+    )
+    .unwrap();
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"alias-only"})).unwrap();
+    let (_, _, _, server) = provider(&f, 1, false, true);
+    f.message("reference-alias").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let c = database::open(&f.db).unwrap();
+    let mut findings = Value::Null;
+    for _ in 0..300 {
+        findings = current_findings(&c, &f.session).unwrap();
+        if !findings.as_array().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let reference = &findings[0]["references"][0];
+    assert_eq!(reference["documentId"], "approval-doc");
+    let exact = format!(
+        "{}:{}:{}",
+        reference["documentId"], reference["documentVersion"], reference["section"]
+    );
+    assert_eq!(reference["referenceId"], exact);
+    assert!(reference["excerpt"].as_str().unwrap().contains("approval"));
 }
 
 #[tokio::test]
@@ -1345,6 +1392,141 @@ async fn queue_profile_preview(f: &Fixture, registry: crate::native::jobs::JobRe
 }
 
 #[tokio::test]
+async fn fused_turn_persists_reply_and_preview_with_one_call_and_exact_provenance() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fast"})).unwrap();
+    let candidate = no_reference_candidate();
+    let (seen, _, _, server) = profile_provider(
+        &f,
+        vec![(
+            "work_preview_turn_fast",
+            json!({
+                "message":"I will prepare the contract draft.","usedFindingIds":[],
+                "decision":{"retrieval":complete_intent(false),"candidate":candidate}
+            }),
+        )],
+        false,
+    );
+    f.message("fused-turn").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+    assert_eq!(workspace["generationMode"], "fast_direct");
+    assert_eq!(
+        workspace["preview"]["current"]["fields"]["title"],
+        "Original contract"
+    );
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row("SELECT prompt_id FROM work_preview_versions", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "work_preview_turn_fast"
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT count(*) FROM refinement_messages WHERE role='assistant'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT prompt_id FROM task_assistance_jobs WHERE kind='refinement_response'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "work_preview_turn_fast"
+    );
+}
+
+#[tokio::test]
+async fn fused_turn_required_retrieval_preserves_finalization() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fast"})).unwrap();
+    let (seen, _, _, server) = profile_provider(
+        &f,
+        vec![
+            (
+                "work_preview_turn_fast",
+                json!({"message":"I will check the local policy.","usedFindingIds":[],"decision":{"retrieval":complete_intent(true),"candidate":null}}),
+            ),
+            ("work_preview_finalizer", no_reference_candidate()),
+        ],
+        false,
+    );
+    f.message("fused-turn-retrieval").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["context"]["planner"]["retrieval"]["needed"], true);
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+    assert_eq!(workspace["generationMode"], "fast_retrieval");
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row("SELECT prompt_id FROM work_preview_versions", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "work_preview_finalizer"
+    );
+}
+
+#[tokio::test]
+async fn fused_turn_invalid_candidate_falls_back_without_persisting_first_reply() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fast"})).unwrap();
+    let (seen, _, _, server) = profile_provider(
+        &f,
+        vec![
+            (
+                "work_preview_turn_fast",
+                json!({"message":"Invalid fused result","usedFindingIds":[],"decision":{"retrieval":complete_intent(false),"candidate":null}}),
+            ),
+            (
+                "work_preview_reply",
+                json!({"message":"Ordinary reply","usedFindingIds":[]}),
+            ),
+            (
+                "work_preview_fast",
+                json!({"retrieval":complete_intent(false),"candidate":no_reference_candidate()}),
+            ),
+        ],
+        false,
+    );
+    f.message("fused-turn-fallback").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row(
+            "SELECT content FROM refinement_messages WHERE role='assistant'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Ordinary reply"
+    );
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+}
+
+#[tokio::test]
 async fn fast_profile_no_search_one_call_preserves_normal_preview_and_concrete_provenance() {
     let candidate = no_reference_candidate();
     let mut results = Vec::new();
@@ -1438,9 +1620,15 @@ async fn fast_profile_no_search_one_call_preserves_normal_preview_and_concrete_p
 }
 
 #[tokio::test]
-async fn fast_profile_chat_keeps_immediate_reply_and_uses_two_calls_without_lookup() {
+async fn imported_preview_only_profile_keeps_immediate_reply_and_uses_two_calls_without_lookup() {
     let f = Fixture::new().await;
-    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fast"})).unwrap();
+    crate::agents::profiles::import_profile(
+        &f.settings,
+        "preview-only.conf",
+        b"agents: {task_refinement_preview: reference_aware_preview_fast_workflow}",
+    )
+    .unwrap();
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"preview-only"})).unwrap();
     let (seen, ready, go, server) = profile_provider(
         &f,
         vec![

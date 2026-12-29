@@ -574,6 +574,18 @@ operations:
     output:
       format: json_schema
       schema_name: knowledge_draft
+      schema_variants:
+        compact_source_ref: &compact_knowledge_source_ref
+          type: object
+          properties:
+            citationId:
+              type: string
+              description: Exact citation ID from the immutable catalog.
+            quote:
+              type: [string, 'null']
+              description: Null copies the full exact catalog quote; a string must be a contiguous exact substring.
+          required: [citationId, quote]
+          additionalProperties: false
       schema:
         $defs:
           Applicability:
@@ -826,6 +838,79 @@ operations:
         - article
         - ideas
         - qualityFindings
+  knowledge_revision_patch_compact:
+    version: 1
+    input:
+      format: context
+      schema: *ref_3
+    output:
+      format: json_object
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          message: {type: string}
+          missingEvidence:
+            type: array
+            items: {type: string}
+          patch:
+            anyOf:
+              - type: 'null'
+              - type: object
+                properties:
+                  baseContentHash: {type: string}
+                  bodyEdits:
+                    type: array
+                    maxItems: 16
+                    items:
+                      type: object
+                      properties:
+                        before: {type: string}
+                        after: {type: string}
+                      required: [before, after]
+                      additionalProperties: false
+                  claimEdits:
+                    type: array
+                    maxItems: 24
+                    items:
+                      type: object
+                      properties:
+                        action: {type: string, enum: [add, replace, remove]}
+                        claimId: {type: string}
+                        binding:
+                          anyOf:
+                            - type: 'null'
+                            - $ref: '#/$defs/ClaimBinding'
+                      required: [action, claimId, binding]
+                      additionalProperties: false
+                required: [baseContentHash, bodyEdits, claimEdits]
+                additionalProperties: false
+        required: [message, missingEvidence, patch]
+        additionalProperties: false
+        $defs:
+          SourceRef:
+            type: object
+            properties:
+              citationId: {type: string}
+              quote:
+                anyOf:
+                  - type: 'null'
+                  - type: string
+            required: [citationId, quote]
+            additionalProperties: false
+          ClaimBinding:
+            type: object
+            properties:
+              claimId: {type: string}
+              bodyLocator: {type: string}
+              statement: {type: string}
+              epistemicState: {type: string}
+              sourceRefs:
+                type: array
+                items:
+                  $ref: '#/$defs/SourceRef'
+            required: [claimId, bodyLocator, statement, epistemicState, sourceRefs]
+            additionalProperties: false
   knowledge_revision_chat:
     version: 1
     operation_kind: user_generation
@@ -2155,6 +2240,61 @@ operations:
         required:
           - sections
         additionalProperties: false
+  report_writer_compact:
+    version: 1
+    input:
+      format: context
+      schema:
+        type: object
+        properties:
+          context:
+            type: object
+            properties:
+              locale: *ref_1
+              audience: *ref_1
+              tone: *ref_1
+              startDate: *ref_1
+              endDate: *ref_1
+              blocks: *ref_4
+              sources: *ref_4
+              quotationCatalog: *ref_4
+              taskAddress: *ref_5
+            required: [locale, audience, tone, startDate, endDate, blocks, sources, quotationCatalog, taskAddress]
+            additionalProperties: true
+        required: [context]
+        additionalProperties: true
+    output:
+      format: json_object
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          sections:
+            type: array
+            items:
+              type: object
+              properties:
+                blockId: *ref_0
+                heading:
+                  type: [string, 'null']
+                claims:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      q: *ref_0
+                      k: {type: string, enum: [fact, plan, background, decision_request]}
+                      t: *ref_0
+                      s: *ref_0
+                    required: [q, k, t]
+                    additionalProperties: false
+                claimIds:
+                  type: array
+                  items: *ref_0
+              required: [blockId, claims, claimIds]
+              additionalProperties: false
+        required: [sections]
+        additionalProperties: false
   run_report_distillation:
     version: 1
     operation_kind: run_report_distillation
@@ -2936,7 +3076,7 @@ operations:
     output:
       format: json_schema
       schema_name: work_preview_fast
-      schema:
+      schema: &fused_fast_decision
         additionalProperties: false
         properties:
           candidate:
@@ -3639,6 +3779,51 @@ operations:
       native_required:
         - message
         - usedFindingIds
+  work_preview_turn_fast:
+    version: 1
+    operation_kind: user_generation
+    input:
+      format: context
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  session: {}
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
+    output:
+      format: json_schema
+      schema_name: work_preview_turn_fast
+      schema:
+        additionalProperties: false
+        type: object
+        required: [message, usedFindingIds, decision]
+        properties:
+          message:
+            type: string
+          usedFindingIds:
+            type: array
+            items:
+              type: string
+          decision: *fused_fast_decision
+      native_required: [message, usedFindingIds, decision]
   workbench_organization:
     version: 1
     operation_kind: user_generation

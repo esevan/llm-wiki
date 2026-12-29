@@ -187,6 +187,176 @@ pub(crate) fn get(db: &Path, input: &Value) -> Result<Value, String> {
     tx.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
+/// Execute the explicitly selected patch workflow. The intermediate output
+/// is never persisted as a canonical candidate, and the fallback remains
+/// the original full-revision Agent and validator.
+async fn try_patch_workflow(
+    settings: &Path,
+    input: &Value,
+    base: &Value,
+    snapshot: &Value,
+    context: &Value,
+    images: &[Value],
+    tracking: &super::foreground_jobs::Tracking,
+    total_deadline: Option<tokio::time::Instant>,
+) -> Result<(Option<Value>, Value), String> {
+    use crate::agents::{self, workflow::Workflow, AgentController};
+    let routes = agents::profiles::resolve(settings)?;
+    let selected = routes.feature_agent("knowledge_revision")?;
+    let patch_agent = "knowledge_revision_patch_compact";
+    let workflow = Workflow::parse_for(
+        agents::workflow_declaration(selected)?,
+        &["reconstruct_review_candidate"],
+        &["patch_eligible", "patch_candidate", "fallback_required"],
+    )?;
+    let eligible = images.is_empty()
+        && input["previousTurnId"].is_null()
+        && context["previousProposal"].is_null()
+        && base["result"]["article"]["bodyMarkdown"].is_string()
+        && base["result"]["article"]["bodyMarkdown"] == base["bodyMarkdown"];
+    let mut flags = std::collections::HashMap::from([
+        ("patch_eligible".into(), eligible),
+        ("patch_candidate".into(), false),
+        ("fallback_required".into(), true),
+    ]);
+    let mut patch = None;
+    let mut prepared = None;
+    let mut attempted = false;
+    let mut reason = if eligible {
+        "patch_not_accepted"
+    } else {
+        "patch_ineligible"
+    };
+    let token = &tracking.token;
+    for step in workflow.steps() {
+        if token.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        if !step.enabled(&flags)? {
+            continue;
+        }
+        if step.native.is_some() {
+            if step.native_id()? != "reconstruct_review_candidate" {
+                return Err("unknown_revision_patch_native_step".into());
+            }
+            let result = super::knowledge_revision_patch::reconstruct(
+                base,
+                patch.take().ok_or("revision_patch_missing_candidate")?,
+            )
+            .and_then(|candidate| {
+                prepare_reply(snapshot, base, candidate, input["locale"] == "ko")
+            });
+            match result {
+                Ok(candidate)
+                    if candidate["prepared"].is_object()
+                        && candidate["qualityState"] == "valid" =>
+                {
+                    prepared = Some(candidate);
+                    flags.insert("fallback_required".into(), false);
+                    reason = "patch_accepted";
+                }
+                _ => reason = "patch_reconstruction_or_validation_failed",
+            }
+            continue;
+        }
+        match step.operation_id()? {
+            "knowledge_revision_patch_compact" => {
+                let patch_context = match super::knowledge_revision_patch::compact_context(context)
+                {
+                    Ok(value) => value,
+                    Err(_) => {
+                        reason = "patch_context_unavailable";
+                        continue;
+                    }
+                };
+                attempted = true;
+                let call = async {
+                    let controller =
+                        AgentController::for_operation(settings, step.operation_id()?)?;
+                    tracking.set_model(controller.model())?;
+                    let body = controller.strict_declarative_json_body(
+                        step.operation_id()?,
+                        patch_context.clone(),
+                    )?;
+                    tracking.call_started()?;
+                    let response = controller
+                        .send(body, Some(token))
+                        .await
+                        .map_err(|_| "revision_patch_transport_failed".to_owned())?;
+                    tracking.call_completed()?;
+                    if !response.status().is_success() {
+                        return Err("revision_patch_provider_rejected".into());
+                    }
+                    let payload: Value = tokio::select! { biased;
+                        _ = token.cancelled() => return Err("cancelled".into()),
+                        result = response.json() => result.map_err(|_|"revision_patch_transport_failed".to_owned())?
+                    };
+                    let raw = payload["choices"][0]["message"]["content"]
+                        .as_str()
+                        .ok_or("revision_patch_missing_content")?;
+                    if raw.len() > 200_000 {
+                        return Err("revision_patch_output_limit".into());
+                    }
+                    let mut value: Value =
+                        serde_json::from_str(raw).map_err(|error| error.to_string())?;
+                    agents::validate_operation_json_output(step.operation_id()?, &value)?;
+                    super::knowledge_revision_patch::restore_compact_citations(
+                        &patch_context,
+                        &mut value,
+                    )?;
+                    serde_json::from_value::<super::knowledge_revision_patch::PatchReply>(value)
+                        .map_err(|error| error.to_string())
+                };
+                let call = if let Some(deadline) = total_deadline {
+                    // Reserve at least half the remaining configured native budget
+                    // for a fast, deterministic invalid/declined-patch fallback.
+                    // A timed-out upstream call may keep running; don't queue
+                    // another request behind it or reset the total deadline.
+                    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    let budget = (remaining / 2).min(std::time::Duration::from_secs(30));
+                    tokio::time::timeout(budget, call)
+                        .await
+                        .map_err(|_| "revision_patch_attempt_timeout_no_fallback".to_owned())?
+                } else {
+                    call.await
+                };
+                if token.is_cancelled() {
+                    return Err("cancelled".into());
+                }
+                match call {
+                    Ok(value) => {
+                        patch = Some(value);
+                        flags.insert("patch_candidate".into(), true);
+                    }
+                    Err(error) if error == "revision_patch_transport_failed" => {
+                        return Err("revision_patch_transport_failed_no_fallback".into())
+                    }
+                    Err(_) => reason = "patch_transport_or_contract_failed",
+                }
+            }
+            "knowledge_revision_chat" => {
+                // This step deliberately delegates to the existing full
+                // revision path in send_registered, preserving its interface.
+                return Ok((
+                    None,
+                    json!({"strategy":"full_fallback","patchAttempted":attempted,"reason":reason,
+                    "canonicalPromptVersion":crate::workflow_foundation::prompt_definition(PromptId::KnowledgeRevisionChat).version,
+                    "patchAgent":if attempted {json!({"id":patch_agent,"version":agents::definition(patch_agent)?.version})} else {Value::Null},
+                    "acceptedAgent":{"id":"knowledge_revision_chat","version":crate::workflow_foundation::prompt_definition(PromptId::KnowledgeRevisionChat).version}}),
+                ));
+            }
+            _ => return Err("unknown_revision_patch_agent_step".into()),
+        }
+    }
+    let result = prepared.ok_or("revision_patch_workflow_missing_finalization")?;
+    Ok((
+        Some(result),
+        json!({"strategy":"exact_patch","patchAttempted":true,"reason":reason,
+        "canonicalPromptVersion":crate::workflow_foundation::prompt_definition(PromptId::KnowledgeRevisionChat).version,
+        "acceptedAgent":{"id":patch_agent,"version":agents::definition(patch_agent)?.version}}),
+    ))
+}
+
 #[cfg(test)]
 async fn send(db: &Path, settings: &Path, input: &Value) -> Result<Value, String> {
     send_registered(db, settings, input, &super::jobs::JobRegistry::default()).await
@@ -289,7 +459,7 @@ pub(crate) async fn send_registered(
     context["request"] = json!(message);
     let scope = format!("knowledge-revision:{task}:{id}");
     let mut tracking = None;
-    let result = async {
+    let result: Result<Value, String> = async {
         let model = super::settings::provider_credentials_for(settings, "completion_report")
             .map(|(_, model, _)| model)
             .unwrap_or_default();
@@ -303,7 +473,36 @@ pub(crate) async fn send_registered(
         let observed = tracking.as_ref().unwrap();
         let token = observed.token.clone();
         let (text_context, images) = task_assistance::image_context(&context);
-        let response = task_assistance::provider_json_with_images_tracked(
+        let routes = crate::agents::profiles::resolve(settings)?;
+        let mut execution_provenance = None;
+        let selected = routes.feature_agent("knowledge_revision")?;
+        let total_deadline = if selected == "knowledge_revision_patch_compact_workflow" {
+            let seconds = super::settings::provider(settings)?["request_timeout_seconds"]
+                .as_u64()
+                .ok_or("revision_patch_timeout_configuration")?;
+            Some(tokio::time::Instant::now() + std::time::Duration::from_secs(seconds))
+        } else {
+            None
+        };
+        if selected == "knowledge_revision_patch_compact_workflow" {
+            let (candidate, provenance) = try_patch_workflow(
+                settings,
+                input,
+                &b,
+                &snapshot,
+                &text_context,
+                &images,
+                observed,
+                total_deadline,
+            )
+            .await?;
+            if let Some(mut candidate) = candidate {
+                candidate["executionProvenance"] = provenance;
+                return Ok(candidate);
+            }
+            execution_provenance = Some(provenance);
+        }
+        let fallback = task_assistance::provider_json_with_images_tracked(
             settings,
             "completion_report",
             PromptId::KnowledgeRevisionChat,
@@ -311,9 +510,19 @@ pub(crate) async fn send_registered(
             &images,
             Some(&token),
             Some(observed),
-        )
-        .await?;
-        prepare_reply(&snapshot, &b, response, input["locale"] == "ko")
+        );
+        let response = if let Some(deadline) = total_deadline {
+            tokio::time::timeout_at(deadline, fallback)
+                .await
+                .map_err(|_| "revision_patch_total_deadline_exceeded".to_owned())??
+        } else {
+            fallback.await?
+        };
+        let mut reply = prepare_reply(&snapshot, &b, response, input["locale"] == "ko")?;
+        if let Some(provenance) = execution_provenance {
+            reply["executionProvenance"] = provenance;
+        }
+        Ok(reply)
     }
     .await;
     registry.cancel(&format!("ephemeral:{scope}"));
@@ -603,6 +812,230 @@ pub(super) mod tests {
             String::from_utf8(bytes).unwrap()
         })
     }
+    async fn sequence_provider(
+        settings_path: &Path,
+        responses: Vec<Value>,
+    ) -> tokio::task::JoinHandle<Vec<Value>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        settings::save_provider(settings_path,&json!({"base_url":format!("http://{}",listener.local_addr().unwrap()),"model":"fixture","api_key":"test-only"})).unwrap();
+        tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for response in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut buf = [0u8; 4096];
+                let (end, len) = loop {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&buf[..n]);
+                    if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let len = String::from_utf8_lossy(&bytes[..end])
+                            .lines()
+                            .find_map(|line| {
+                                line.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap();
+                        if bytes.len() >= end + 4 + len {
+                            break (end, len);
+                        }
+                    }
+                };
+                requests.push(serde_json::from_slice(&bytes[end + 4..end + 4 + len]).unwrap());
+                let body =
+                    json!({"choices":[{"message":{"content":response.to_string()}}]}).to_string();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).as_bytes()).await.unwrap();
+            }
+            requests
+        })
+    }
+
+    #[tokio::test]
+    async fn revision_patch_ambiguous_edit_falls_back_to_full_agent_once() {
+        let (root, db, _, data) = fixture(false);
+        let settings_path = root.path().join("settings.json");
+        settings::save_agent_profile(&settings_path, &json!({"agentProfile":"fast"})).unwrap();
+        let malformed = json!({"message":"Proposed edit","missingEvidence":[],"patch":{
+            "baseContentHash":data["input"]["expectedContentHash"],
+            "bodyEdits":[{"before":"not present anywhere","after":"new"}],"claimEdits":[]
+        }});
+        let fallback =
+            json!({"message":"Full candidate","missingEvidence":[],"candidate":data["good"]});
+        let server = sequence_provider(&settings_path, vec![malformed, fallback]).await;
+        let result = send(&db, &settings_path, &data["input"]).await.unwrap();
+        assert_eq!(result["applicable"], true);
+        assert_eq!(result["executionProvenance"]["strategy"], "full_fallback");
+        assert_eq!(result["executionProvenance"]["patchAttempted"], true);
+        assert_eq!(
+            result["executionProvenance"]["acceptedAgent"]["id"],
+            "knowledge_revision_chat"
+        );
+        let requests = tokio::time::timeout(std::time::Duration::from_secs(3), server)
+            .await
+            .expect("fallback request not received")
+            .unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0]["response_format"]["type"], "json_schema");
+        assert_eq!(
+            requests[0]["response_format"]["json_schema"]["name"],
+            "knowledge_revision_patch_compact"
+        );
+        assert_eq!(requests[1]["response_format"]["type"], "json_schema");
+        assert_eq!(
+            requests[1]["response_format"]["json_schema"]["name"],
+            "knowledge_revision_chat"
+        );
+        let c = database::open(&db).unwrap();
+        let head: i64 = c
+            .query_row(
+                "SELECT current_private_revision FROM knowledge_pointers WHERE task_id='task'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(head, 1);
+    }
+
+    #[tokio::test]
+    async fn compact_revision_timeout_does_not_queue_full_fallback() {
+        let (root, db, _, data) = fixture(false);
+        let settings = root.path().join("settings.json");
+        settings::save_agent_profile(&settings, &json!({"agentProfile":"fast"})).unwrap();
+        let received = std::sync::Arc::new(tokio::sync::Notify::new());
+        let release = std::sync::Arc::new(tokio::sync::Notify::new());
+        let server = controlled_provider(
+            &settings,
+            json!({"message":"Late patch","missingEvidence":[],"patch":null}),
+            Some((received.clone(), release.clone())),
+        )
+        .await;
+        let configured = settings::provider(&settings).unwrap();
+        settings::save_provider(&settings,&json!({"base_url":configured["base_url"],"model":"fixture","api_key":"test-only","request_timeout_seconds":1})).unwrap();
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(3),
+            send(&db, &settings, &data["input"]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result.unwrap_err(),
+            "revision_patch_attempt_timeout_no_fallback"
+        );
+        release.notify_one();
+        let raw = server.await.unwrap();
+        assert!(raw.contains("knowledge_revision_patch_compact"));
+        let c = database::open(&db).unwrap();
+        let calls: i64 = c
+            .query_row(
+                "SELECT json_extract(input_json,'$.callsStarted') FROM ai_jobs_v2 WHERE id=?",
+                [super::super::foreground_jobs::revision_id("chat-1")],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(calls, 1);
+        let (state, error): (String, String) = c
+            .query_row(
+                "SELECT state,error FROM knowledge_revision_turns WHERE id='chat-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(state, "failed");
+        assert_eq!(error, "revision_patch_attempt_timeout_no_fallback");
+        let head: i64 = c
+            .query_row(
+                "SELECT current_private_revision FROM knowledge_pointers WHERE task_id='task'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(head, 1);
+    }
+
+    #[tokio::test]
+    async fn compact_revision_valid_patch_restores_exact_citation_and_keeps_base() {
+        let (root, db, snapshot, data) = fixture(false);
+        let settings = root.path().join("settings.json");
+        settings::save_agent_profile(&settings, &json!({"agentProfile":"fast"})).unwrap();
+        let compact = super::super::knowledge_revision_patch::compact_context(
+            &kd::generation_context(&snapshot),
+        )
+        .unwrap();
+        let source = compact["citationCatalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["sourceRef"]["quote"] == "Approval remains required")
+            .unwrap();
+        let response = json!({"message":"Precise edit","missingEvidence":[],"patch":{"baseContentHash":data["input"]["expectedContentHash"],
+            "bodyEdits":[{"before":"Approval flow","after":"Approval flow. Approval remains required."}],
+            "claimEdits":[{"action":"add","claimId":"approval-condition","binding":{"claimId":"approval-condition","bodyLocator":"Approval remains required.","statement":"Approval remains required","epistemicState":"reported","sourceRefs":[{"citationId":source["citationId"],"quote":null}]}}]}});
+        let server = provider(&settings, response).await;
+        let mut input = data["input"].clone();
+        input["message"] = json!("Add that approval remains required; keep existing text.");
+        let result = send(&db, &settings, &input).await.unwrap();
+        let raw = server.await.unwrap();
+        assert!(raw.contains("knowledge_revision_patch_compact"));
+        assert_eq!(
+            result["executionProvenance"]["acceptedAgent"]["id"],
+            "knowledge_revision_patch_compact"
+        );
+        assert_eq!(result["executionProvenance"]["strategy"], "exact_patch");
+        assert_eq!(result["applicable"], true);
+        assert_eq!(
+            result["candidate"]["article"]["claimBindings"][1]["sourceRefs"][0],
+            source["sourceRef"]
+        );
+        let c = database::open(&db).unwrap();
+        let head: i64 = c
+            .query_row(
+                "SELECT current_private_revision FROM knowledge_pointers WHERE task_id='task'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(head, 1);
+    }
+
+    #[tokio::test]
+    async fn compact_revision_declined_patch_falls_back_once_within_deadline() {
+        let (root, db, _, data) = fixture(false);
+        let settings = root.path().join("settings.json");
+        settings::save_agent_profile(&settings, &json!({"agentProfile":"fast"})).unwrap();
+        let server = sequence_provider(
+            &settings,
+            vec![
+                json!({"message":"Needs full revision","missingEvidence":[],"patch":null}),
+                json!({"message":"Full candidate","missingEvidence":[],"candidate":data["good"]}),
+            ],
+        )
+        .await;
+        let result = send(&db, &settings, &data["input"]).await.unwrap();
+        assert_eq!(result["executionProvenance"]["strategy"], "full_fallback");
+        assert_eq!(
+            result["executionProvenance"]["patchAgent"]["id"],
+            "knowledge_revision_patch_compact"
+        );
+        assert_eq!(result["applicable"], true);
+        let requests = tokio::time::timeout(std::time::Duration::from_secs(3), server)
+            .await
+            .expect("fallback request not received")
+            .unwrap();
+        assert_eq!(requests.len(), 2);
+        let first: Value =
+            serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(first["citationWireFormat"], "catalog_id_v1");
+        assert!(first["reviewedVersion"].get("bodyMarkdown").is_none());
+        assert!(first["reviewedVersion"]["result"]["article"]["bodyMarkdown"].is_string());
+        assert!(first["sourceManifest"].is_array());
+        assert_eq!(
+            requests[1]["response_format"]["json_schema"]["name"],
+            "knowledge_revision_chat"
+        );
+    }
+
     #[tokio::test]
     async fn knowledge_revision_unknown_citation_and_legacy_unprepared_rows_apply_atomically() {
         for legacy in [false, true] {

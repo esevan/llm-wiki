@@ -1,0 +1,7 @@
+id: report_writer_compact
+type: atomic
+contract: report_writer_compact
+contract_version: 1
+version: 1
+model_task: report_writing
+user_profile: true

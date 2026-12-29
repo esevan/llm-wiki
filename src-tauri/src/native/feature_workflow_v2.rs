@@ -515,11 +515,12 @@ async fn live_feature_workflow_v2_benchmark() {
     for profile in profiles.split(',') {
         for case in c["features"].as_array().unwrap() {
             let fid = string(case, "featureId");
-            if !case["profiles"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p == profile)
+            if (profile != "fast"
+                && !case["profiles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p == profile))
                 || selected
                     .as_ref()
                     .is_some_and(|v| !v.split(',').any(|x| x == fid))

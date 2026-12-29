@@ -129,6 +129,11 @@ async fn live_feature_note_report_benchmark() {
     let model = std::env::var("BENCH_PROVIDER_MODEL").expect("explicit model required");
     let key = std::env::var("BENCH_PROVIDER_KEY").unwrap_or_else(|_| "local-benchmark".into());
     let selected = std::env::var("BENCH_WORKFLOW_CASES").ok();
+    let profile = std::env::var("BENCH_FEATURE_PROFILE").unwrap_or_else(|_| "default".into());
+    assert!(
+        matches!(profile.as_str(), "default" | "fast"),
+        "unsupported note/report benchmark profile"
+    );
     let c = corpus();
     for id in ["notepad_organization", "report_cleanup"] {
         if selected
@@ -145,6 +150,7 @@ async fn live_feature_note_report_benchmark() {
             .unwrap();
         let input = case["input"].clone();
         let (_root, app) = fixture(&base, &model, &key);
+        settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":profile})).unwrap();
         // Fixture setup is outside the measured user-facing operation.
         let seeded = if id == "report_cleanup" {
             reports::bench_seed_cleanup_report(
@@ -176,7 +182,7 @@ async fn live_feature_note_report_benchmark() {
             "FEATUREBENCH {}",
             json!({"corpus":c["corpusId"],"caseId":case["caseId"],"featureId":id,"workflow":id,
             "baseline":"2cd91c9","sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"1ca03d7".into()),
-            "model":model,"profile":"default","input":input,"status":status,"output":output,
+            "model":model,"profile":profile,"input":input,"status":status,"output":output,
             "startedEpochMs":started,"endedEpochMs":epoch(),"elapsedMs":at.elapsed().as_millis()})
         );
     }

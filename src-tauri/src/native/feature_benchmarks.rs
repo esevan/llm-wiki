@@ -44,6 +44,15 @@ fn fixture(base: &str, model: &str, key: &str) -> (tempfile::TempDir, NativeAppl
     settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":"default"})).unwrap();
     (root, app)
 }
+fn benchmark_profile(_id: &str, app: &NativeApplication) -> String {
+    let profile = std::env::var("BENCH_FEATURE_PROFILE").unwrap_or_else(|_| "default".into());
+    assert!(
+        matches!(profile.as_str(), "default" | "fast"),
+        "unsupported benchmark profile for selected feature"
+    );
+    settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":profile})).unwrap();
+    profile
+}
 async fn native(app: &NativeApplication, name: &str, input: Value) -> Result<Value, String> {
     let r = app
         .execute_workflow(NativeOperation {
@@ -478,6 +487,7 @@ async fn live_complex_additional_feature_benchmark() {
     for id in selected.split(',') {
         let case = case(id);
         let (_root, app) = fixture(&base, &model, &key);
+        let profile = benchmark_profile(id, &app);
         let at = Instant::now();
         let started = epoch();
         let input = &case["input"];
@@ -494,7 +504,7 @@ async fn live_complex_additional_feature_benchmark() {
             result.unwrap_or_else(|error| ("failed".into(), json!({"error":error})));
         println!(
             "WORKBENCH {}",
-            json!({"corpus":"feature-complex-v1","featureId":id,"caseId":case["caseId"],"sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"unknown".into()),"model":model,"profile":"default","status":status,"startedEpochMs":started,"endedEpochMs":epoch(),"elapsedMs":at.elapsed().as_millis(),"input":input,"output":output})
+            json!({"corpus":"feature-complex-v1","featureId":id,"caseId":case["caseId"],"sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"unknown".into()),"model":model,"profile":profile,"status":status,"startedEpochMs":started,"endedEpochMs":epoch(),"elapsedMs":at.elapsed().as_millis(),"input":input,"output":output})
         );
     }
 }

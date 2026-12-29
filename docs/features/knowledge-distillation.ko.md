@@ -117,3 +117,10 @@ Capture, 작업로그, 세션 기록의 이미지는 Knowledge 출처 스냅샷�
 `article.imageDecisions`에는 imageRef, disposition (`preserve_visual`,
 `text_integrated`, `omit`), rationale, 선택적인 bodyLocator를 저장합니다.
 통합된 텍스트는 본문에 있어야 하며 생성과 수정에 같은 스키마를 사용합니다.
+
+### Fast Knowledge 작성 및 수정
+
+Fast는 요청 내부의 인용 ID를 사용하고 검증 전에 정확한 원본 출처를 복원합니다.
+수정은 저장된 콘텐츠 해시에 연결된 제한적인 패치를 제안하며 검증 실패 시 기존
+전체 제안 경로로 전환할 수 있습니다. 전송 시간 초과 후에는 추가 호출을 대기열에 넣지
+않습니다. 출처·이미지·최종성·저장 및 사용자 검토 보호는 유지합니다. 기본 프로필은 기존 경로를 사용합니다.

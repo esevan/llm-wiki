@@ -14,3 +14,7 @@ steps:
     agent: null
     depends_on: [screen]
     when: eligible_claims
+  - id: finalize
+    native: finalize_reviewed_claims
+    depends_on: [verify]
+    when: eligible_claims

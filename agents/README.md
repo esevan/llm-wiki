@@ -132,7 +132,7 @@ persistence and provenance rules.
 
 [agents.conf](../agents.conf) version 4 registers one imported file per profile. Each profile
 selects exactly 13 user-facing AI features (an inherited profile may override only the
-features it changes). Default selects workflow agents throughout. The underlying 50
+features it changes). Default selects workflow agents throughout. The underlying 53
 native operation contracts remain implementation interfaces, not configuration keys.
 Native-owned helper paths outside the public feature surface retain their built-in implementations.
 
@@ -188,7 +188,13 @@ reload profiles in AI setup and explicitly save the chosen one. Existing inline 
 identity routes disappear, and supported preview variants are preserved.
 Unknown feature names and incompatible implementations fail closed.
 
-Fast remains experimental: it may finish a grounded refinement in one model
+Fast keeps its existing display name and saved key. Its six selected feature routes
+are the measured Optimized bindings from historical source `0325c2628c62`: guarded
+fast preview, fused turn, request-local reference aliases, compact Knowledge draft,
+compact writer-grounded report (with per-task fallback), and bounded compact
+Knowledge revision patch. The other seven features inherit Default. Default keeps
+its independent report review. The historical results are not remeasurements of
+this release. Fast may finish a grounded refinement in one model
 call, but explicit references or required retrieval select the existing exact
 retrieval/finalizer path. Invalid experimental output falls back to the default
 flow without changing canonical Task state. Actual executing prompt identity

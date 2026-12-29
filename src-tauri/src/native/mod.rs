@@ -11,6 +11,7 @@ pub(crate) mod knowledge_distillation;
 mod knowledge_images;
 mod knowledge_preparation;
 pub(crate) mod knowledge_revision_chat;
+mod knowledge_revision_patch;
 pub(crate) mod lineage;
 pub(crate) mod localization;
 mod migrations;

@@ -49,7 +49,7 @@ describe('Chat connection scopes',()=>{
     profiles.push('another-profile');
     fireEvent.click(screen.getByRole('button', { name: 'Reload profiles' }));
     await screen.findByRole('option', { name: 'another-profile' });
-    expect(document.querySelector('#agent-profile-help')).toHaveTextContent('Vault lookup is unnecessary');
+    expect(document.querySelector('#agent-profile-help')).toHaveTextContent('reference investigation, Knowledge drafts and revisions, and report generation');
     fireEvent.change(select, { target: { value: 'fast' } });
     expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/settings/agent-profile',method:'PUT'}));
     fireEvent.click(save);

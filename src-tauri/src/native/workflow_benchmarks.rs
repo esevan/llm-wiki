@@ -388,7 +388,7 @@ async fn live_complex_workflow_benchmark() {
         }
         // Shared feature routes: measure once. The lean report profile changes
         // only report generation and does not repeat unrelated features.
-        if profile == "default" && selected("reference_aware_investigation") {
+        if matches!(profile, "default" | "fast") && selected("reference_aware_investigation") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             reference_aware_workbench::bench_seed_preview(&app.db_path,&session,&json!({"title":fact("title"),"description":fact("capture"),"background":"Earlier 48-meal quote superseded","goal":"Get confirmed quote and dietary labels","scope":"Planning only","nonGoals":"No order or payment","constraints":["Finance written approval required","Maximum $720 including fees and tax"],"completionCriteria":["Written quote and confirmed dietary overlap"],"initialApproach":["Query workshop catering approval policy"],"assumptions":[]})).unwrap();
@@ -428,7 +428,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if profile == "default" && selected("knowledge_draft") {
+        if matches!(profile, "default" | "fast") && selected("knowledge_draft") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let at = start();
             let input = json!({"title":fact("title"),"capture":fact("capture"),"logs":[fact("log1"),fact("log2"),fact("log3")],"completion":fact("completion")});
@@ -455,7 +455,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if matches!(profile, "default" | "lean_report") && selected("report_generation") {
+        if matches!(profile, "default" | "lean_report" | "fast") && selected("report_generation") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             add_task(&app, "workshop", true);
             let at = start();

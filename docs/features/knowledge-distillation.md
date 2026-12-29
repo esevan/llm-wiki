@@ -126,3 +126,12 @@ paraphrased prose while source statements and quotes remain unchanged. Optional
 `article.imageDecisions` holds imageRef, disposition (`preserve_visual`,
 `text_integrated`, `omit`), rationale and an optional bodyLocator. Integrated text
 must occur in the body. These fields use the same schema in generation and revision.
+
+### Fast Knowledge draft and revision
+
+Fast uses compact request-local citation IDs, restoring complete exact source
+references before canonical validation. Revision can propose bounded exact patches
+against the saved content hash; failed validation may fall back to the full
+proposal, but no second provider request is queued after a transport timeout.
+All existing source, image, finality, persistence and user-review boundaries
+remain. Default retains its original generation and revision path.

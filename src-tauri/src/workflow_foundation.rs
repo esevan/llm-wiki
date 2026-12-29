@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::fmt;
 use std::str::FromStr;
 
+mod knowledge_citations;
 mod output_defaults;
 pub(crate) mod preview_references;
 pub(crate) mod structured_output;
@@ -31,6 +32,7 @@ pub enum PromptId {
     WorkPreviewPlanner,
     WorkPreviewFinalizer,
     WorkPreviewFast,
+    WorkPreviewTurnFast,
     WorkPreviewInvestigation,
     ConflictReview,
     KnowledgeDraft,
@@ -67,6 +69,7 @@ impl PromptId {
             Self::WorkPreviewPlanner => "work_preview_planner",
             Self::WorkPreviewFinalizer => "work_preview_finalizer",
             Self::WorkPreviewFast => "work_preview_fast",
+            Self::WorkPreviewTurnFast => "work_preview_turn_fast",
             Self::WorkPreviewInvestigation => "work_preview_investigation",
             Self::ConflictReview => "conflict_review",
             Self::KnowledgeDraft => "knowledge_draft",
@@ -129,7 +132,7 @@ impl FromStr for PromptId {
     }
 }
 
-pub(crate) const ALL_PROMPT_IDS: [PromptId; 31] = [
+pub(crate) const ALL_PROMPT_IDS: [PromptId; 32] = [
     PromptId::ProblemEnrichment,
     PromptId::WorkflowDraftCapture,
     PromptId::WorkflowDraftProblem,
@@ -147,6 +150,7 @@ pub(crate) const ALL_PROMPT_IDS: [PromptId; 31] = [
     PromptId::WorkPreviewPlanner,
     PromptId::WorkPreviewFinalizer,
     PromptId::WorkPreviewFast,
+    PromptId::WorkPreviewTurnFast,
     PromptId::WorkPreviewInvestigation,
     PromptId::ConflictReview,
     PromptId::KnowledgeDraft,
@@ -437,6 +441,9 @@ pub fn validate_prompt_output(id: PromptId, output: &Value) -> Result<(), Contra
             crate::native::reference_aware_workbench::validate_output(output),
         ),
         PromptId::WorkPreviewFast => Some(structured_output::validate_fast_output(output)),
+        PromptId::WorkPreviewTurnFast => {
+            Some(structured_output::validate_fused_turn_output(output))
+        }
         PromptId::CaptureDistillation => Some(
             crate::native::capture_distillation::validate_result(output, usize::MAX, usize::MAX)
                 .map(|_| ()),
@@ -505,7 +512,7 @@ pub fn validate_prompt_output(id: PromptId, output: &Value) -> Result<(), Contra
         PromptId::WorkPreviewFinalizer => {
             crate::native::reference_aware_workbench::validate_output(output).is_ok()
         }
-        PromptId::WorkPreviewFast => {
+        PromptId::WorkPreviewFast | PromptId::WorkPreviewTurnFast => {
             unreachable!("Fast preview validation returns its original error above")
         }
         PromptId::WorkPreviewInvestigation => output["findings"].is_array(),

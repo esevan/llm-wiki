@@ -61,3 +61,13 @@ external coding session itself. Image summary uses the pinned synthetic PNG;
 elapsed currently includes draining the automatically queued translation
 before the next case. Report cleanup and Notepad use their separate native
 runner. Provider-call logs distinguish background costs.
+
+### Promoted Fast routes
+
+Historical Optimized results belong to source `0325c2628c62d2300d210eb6e8d3285b6b2f22de`
+and remain recorded with that source/profile. The current built-in `fast` profile
+selects exactly its six feature bindings; the other seven inherit Default. To
+measure the current source, use `--profiles fast` for the workflow harnesses
+and `BENCH_FEATURE_PROFILE=fast` for the additional-feature and note/report
+harnesses. The old `optimized` key is only valid on the historical experimental
+checkout. Never relabel historical measurements as a new Fast run.

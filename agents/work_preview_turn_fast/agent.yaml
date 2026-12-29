@@ -1,0 +1,7 @@
+id: work_preview_turn_fast
+type: atomic
+contract: work_preview_turn_fast
+contract_version: 1
+version: 1
+model_task: capture_assistance
+user_profile: true

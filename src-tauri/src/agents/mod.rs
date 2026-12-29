@@ -430,6 +430,13 @@ impl AgentController {
         &self.model
     }
 
+    fn investigation_aliases_enabled(&self) -> Result<bool, String> {
+        self.routes.as_ref().map_or(Ok(false), |routes| {
+            Ok(routes.workflow("reference_aware_investigation")?
+                == "reference_aware_investigation_alias_workflow")
+        })
+    }
+
     pub(crate) fn structured_body(
         &self,
         id: PromptId,
@@ -463,6 +470,27 @@ impl AgentController {
         extras: Value,
     ) -> Result<Value, String> {
         self.json_body_with_instruction_suffix(id, context, extras, "")
+    }
+
+    /// Opt-in strict transport for a declarative JSON object contract without
+    /// a native PromptId. The caller still owns canonical result validation.
+    /// Existing report/compatibility operations keep their original transport.
+    pub(crate) fn strict_declarative_json_body(
+        &self,
+        id: &str,
+        context: Value,
+    ) -> Result<Value, String> {
+        let target = self.route_slot(id)?;
+        let declared = definition(target)?;
+        if declared.response != ResponseKind::JsonObject {
+            return Err(format!("not a declarative JSON object operation: {id}"));
+        }
+        let contract = contracts::get(&declared.contract, declared.contract_version)?;
+        let mut body = self.json_body_for_target(target, context, Value::Null, "")?;
+        body["response_format"] = json!({"type":"json_schema","json_schema":{
+            "name":declared.contract,"strict":true,"schema":contract.output.schema
+        }});
+        Ok(body)
     }
 
     pub(crate) fn json_body_with_instruction_suffix(
@@ -715,6 +743,8 @@ mod tests {
                         "screen_approved",
                         "assemble_candidate",
                         "screen_draft",
+                        "finalize_reviewed_claims",
+                        "finalize_writer_grounded",
                     ],
                     &[
                         "has_references",
@@ -734,7 +764,15 @@ mod tests {
             assert!(composed.contains(strategy));
             assert!(composed.contains(&format!("Operation contract ({operation}@{version})")));
             assert!(!composed.contains("{{agent}}"));
-            let context = json!({});
+            // The compact report transport explicitly requires its actual
+            // structured context. Probe the declared valid shape here rather
+            // than weakening its required native input contract.
+            let context = if operation == "report_writer_compact" {
+                assert!(controller.json_body(agent, json!({}), Value::Null).is_err());
+                json!({"locale":"en","audience":"fixture","tone":"brief","startDate":"2026-10-01","endDate":"2026-10-02","blocks":[],"sources":[],"quotationCatalog":[],"taskAddress":{}})
+            } else {
+                json!({})
+            };
             match contract.output.format {
                 ResponseKind::JsonSchema => {
                     let id = contract.output.schema_name.parse::<PromptId>().unwrap();

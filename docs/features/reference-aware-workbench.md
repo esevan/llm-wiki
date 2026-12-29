@@ -142,3 +142,12 @@ Preview keeps the main reading area and gives the existing chat/evidence rail a 
 Opening Refine reads the existing session without reactivating an applied refinement. Preview generation and later refinement conversations have their own lifecycle: a Task with an applied refinement stays in Refined Tasks until an explicit Task lifecycle action changes its placement. A received Task can still enter the initial refining flow.
 
 Completed Tasks expose past refinement, saved preview versions, comparisons, references and sessions for reading. They reject new refinement messages, preview generation, edits, restoration and application, including results that finish after completion. Task definitions, checklist state, decisions, links and existing Work Log evidence are read-only. Knowledge draft correction, review and publication remain separate and available. An explicit reopen preserves the original completion record before allowing new work.
+
+### Fast refinement turns and investigation
+
+The Fast profile can fuse the reply and preview decision, only when the exact
+pre-reply session and head still match. It retains the normal retrieval and
+finalization gates for required or explicitly selected references. Investigation
+uses request-local IDs restored to exact document revisions before validation.
+Invalid output or changed context uses the established guarded path; no proposal
+is automatically applied. Default keeps the original workflow.

@@ -37,3 +37,11 @@ non-goals as a separate, bounded specification source, identified by its
 revision and `non_goals` field. This preserves documented action restrictions
 and approval boundaries even when long task detail is abbreviated. It does
 not infer permissions from task status or change the report verification flow.
+
+### Fast report generation
+
+Fast batches task and additional sections with exact request-local quotation IDs
+and restores the original quotations before native source, scope, date and numeric
+checks. Invalid batch output uses the declared per-task fallback. A separate
+AI semantic reviewer is not used; writer-grounded evidence and review notes
+make this distinction explicit. Default retains independent evidence review.

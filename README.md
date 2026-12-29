@@ -134,14 +134,14 @@ Runtime `6a5c5983` · 2026-12-28–29 CT · each cell is **quality / observed wa
 | V2 · Draft preview | 100 / 25.8s | 100 / 25.6s | Deadline transport failure / 120.0s | 78 / 28.9s |
 | V2 · Refine + regenerate | 98 / 24.8s | 97 / 16.9s | Deadline transport failure / 133.5s | 77 / 45.0s |
 
-The other 11 features have no separate Fast route; they were not remeasured. Expand the detailed appendix below for all six dimensions, tokens, source refs and exact failure statuses.
+In that measured cohort the other 11 features have no separate Fast route; they were not remeasured. Expand the detailed appendix below for all six dimensions, tokens, source refs and exact failure statuses.
 
 <details>
 <summary>Detailed evaluation matrices, methods and normalized results (expand)</summary>
 
 Measured: **2026-12-28 23:14 – 2026-12-29 00:06 CT** · runtime `6a5c5983a36a629c3455a256faa086a77062da5d` · initial instrumentation bridge `920906360213110d0190813bac69f3023c2a848d` (per-call checkout ref and stable bridge-file SHA are preserved in normalized results).
 
-Independent frozen V1 and V2 suites were exercised through actual native user-facing paths on the same runtime: **13 Default + 2 Fast observations** per model and suite. Only preview generation and refinement turn have distinct Fast routes; other functions use Default and are not remeasured. The historical V1 below uses mixed runtime commits and an earlier rubric; do not blend it with these actual-wire results. Evaluation fixtures are not training data.
+Independent frozen V1 and V2 suites were exercised through actual native user-facing paths on the same runtime: **13 Default + 2 Fast observations** per model and suite. At that measured source, only preview generation and refinement turn had distinct Fast observations; the remaining functions were not remeasured. The current Fast profile selects six promoted Optimized feature bindings from historical source `0325c2628c62`; the numbers below retain their original provenance and are not new Fast measurements. The historical V1 below uses mixed runtime commits and an earlier rubric; do not blend it with these actual-wire results. Evaluation fixtures are not training data.
 
 Blind quality judge: exact GPT-6.3 Astra. The judge evaluates actual passed prompt/input, selected operation contract, SHA-matched synthetic images and user-visible saved/displayed outcomes; unpassed context is not attributed to the model. Raw request/response wire stays local; only normalized metrics and verification hashes are published.
 

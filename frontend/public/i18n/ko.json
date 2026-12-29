@@ -323,7 +323,7 @@
   "ai_setup.agent_profile.unavailable": "사용 불가",
   "ai_setup.agent_profile.default": "기본",
   "ai_setup.agent_profile.fast": "빠른 다듬기 (실험 기능)",
-  "ai_setup.agent_profile.help": "기본 프로필은 기존 워크플로를 사용합니다. 빠른 다듬기 (실험 기능)는 Vault 검색이 필요하지 않으면 AI 모델 호출을 줄입니다. 명시적으로 지정한 참조는 확인하고 필요한 경우 검색도 수행합니다. 실제 속도는 모델과 작업에 따라 달라질 수 있습니다.",
+  "ai_setup.agent_profile.help": "기본 프로필은 기존 워크플로를 사용합니다. 빠른 다듬기 (실험 기능)는 다듬기 대화, 참조 조사, Knowledge 작성·수정, 보고서 생성에도 최적화 경로를 사용합니다. 참조와 native 근거 검사는 유지하며 빠른 보고서는 별도 AI 검증 대신 작성 Agent의 출처 기반 근거를 사용합니다. 실제 속도는 모델과 작업에 따라 달라질 수 있습니다.",
   "ai_setup.agent_profile.reload": "프로필 다시 불러오기",
   "ai_setup.agent_profile.saving": "저장 중…",
   "ai_setup.agent_profile.save": "에이전트 프로필 저장",

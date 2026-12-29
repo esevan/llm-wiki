@@ -27,7 +27,12 @@ without restart; raw sources, existing drafts and Vault data are not modified.
 
 In AI setup, **Agent profiles** selects the feature-to-agent routing profile. Both atomic and workflow agents use the same route map for 13 public AI features. The built-in
 **Default** profile is selected when the setting is absent. Select **Fast (experimental refinement)**
-and save to try fewer model calls when Vault lookup is unnecessary. Explicitly selected references are
+and save to use six optimized feature routes: refinement preview and turn, reference
+investigation, Knowledge draft, report generation and Knowledge revision. The historical
+Optimized profile was measured at source `0325c2628c62`; this promotion does not constitute
+a new measurement. The seven other features inherit Default. Fast reports retain
+source/quote/scope checks but use writer-grounded evidence without independent semantic
+review; Default retains the independent review. Explicitly selected references are
 still checked, and when needed the regular retrieval path runs. Actual speed depends on the model
 and task. Selecting Default restores the usual refinement path. The choice is saved locally as
 `agentProfile` and applies to new refinements without changing existing tasks or provider settings.

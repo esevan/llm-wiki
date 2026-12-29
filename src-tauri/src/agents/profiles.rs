@@ -142,6 +142,12 @@ fn atomic_slot(id: &str) -> &str {
 }
 
 impl AgentRoutes {
+    pub(crate) fn feature_agent(&self, feature: &str) -> Result<&str, String> {
+        self.features
+            .get(feature)
+            .map(String::as_str)
+            .ok_or_else(|| format!("agents.conf: unknown feature '{feature}'"))
+    }
     pub(crate) fn agent(&self, slot: &str) -> Result<&str, String> {
         self.agents
             .get(slot)
@@ -494,9 +500,25 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                     candidate.as_str(),
                     "reference_aware_preview_workflow" | "reference_aware_preview_fast_workflow"
                 ),
+                "refinement_turn" => matches!(
+                    candidate.as_str(),
+                    "refinement_turn_workflow" | "refinement_turn_fused_workflow"
+                ),
                 "report_generation" => matches!(
                     candidate.as_str(),
-                    "report_generation_workflow" | "report_generation_lean_workflow"
+                    "report_generation_workflow"
+                        | "report_generation_lean_workflow"
+                        | "report_generation_compact_workflow"
+                ),
+                "knowledge_draft" => matches!(
+                    candidate.as_str(),
+                    "knowledge_draft_workflow" | "knowledge_draft_compact_workflow"
+                ),
+
+                "reference_aware_investigation" => matches!(
+                    candidate.as_str(),
+                    "reference_aware_investigation_workflow"
+                        | "reference_aware_investigation_alias_workflow"
                 ),
                 _ => *candidate == baseline,
             };
@@ -511,14 +533,68 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                     .subworkflows
                     .get("report_task")
                     .ok_or("report generation requires a report task workflow")?;
-                if graph.subworkflows.len() != 1
+                let compact = candidate == "report_generation_compact_workflow";
+                let expected_subworkflows = if compact { 2 } else { 1 };
+                if graph.subworkflows.len() != expected_subworkflows
                     || !matches!(
                         nested.as_str(),
-                        "report_task_workflow" | "report_task_lean_workflow"
+                        "report_task_workflow"
+                            | "report_task_lean_workflow"
+                            | "report_task_compact_workflow"
                     )
                     || agent_contract(nested)? != ("report_task", 1, AgentKind::Workflow)
                 {
                     return Err("invalid report task subworkflow".into());
+                }
+                if compact {
+                    let fallback = graph
+                        .subworkflows
+                        .get("report_task_fallback")
+                        .ok_or("compact report fallback missing")?;
+                    if nested != "report_task_compact_workflow"
+                        || fallback != "report_task_batch_grounded_workflow"
+                        || agent_contract(fallback)? != ("report_task", 1, AgentKind::Workflow)
+                    {
+                        return Err("invalid compact report subworkflow binding".into());
+                    }
+                    let primary_graph = Workflow::manifest(workflow_declaration(nested)?)?;
+                    let fallback_graph = Workflow::manifest(workflow_declaration(fallback)?)?;
+                    for (flow, step_id, operation, expected) in [
+                        (
+                            &primary_graph,
+                            "draft",
+                            "report_writer_compact",
+                            "report_writer_compact",
+                        ),
+                        (
+                            &fallback_graph,
+                            "draft",
+                            "report_writer",
+                            "report_writer_batch_grounded",
+                        ),
+                        (
+                            &graph,
+                            "extras",
+                            "report_extra_selector",
+                            "report_extra_selector_grounded",
+                        ),
+                    ] {
+                        let step = flow
+                            .steps()
+                            .iter()
+                            .find(|s| s.id == step_id)
+                            .ok_or("missing compact report agent step")?;
+                        let selected = step.agent_id()?;
+                        if selected != expected
+                            || agent_contract(selected)? != (operation, 1, AgentKind::Atomic)
+                        {
+                            return Err("invalid compact report agent binding".into());
+                        }
+                        agents.insert(operation.into(), selected.into());
+                    }
+                    agents.insert("report_task_fallback".into(), fallback.clone());
+                } else if nested == "report_task_compact_workflow" {
+                    return Err("compact report requires declared fallback".into());
                 }
                 agents.insert("report_task".into(), nested.clone());
             } else if !graph.subworkflows.is_empty() {
@@ -560,6 +636,27 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 return Err("invalid task history workflow declaration".into());
             }
             agents.insert("task_journey".into(), steps[2].agent_id()?.into());
+        } else if feature == "knowledge_revision"
+            && candidate == "knowledge_revision_patch_compact_workflow"
+        {
+            // The patch is a separate intermediate contract. The public
+            // feature still returns and validates the canonical full candidate.
+            let patch_agent = "knowledge_revision_patch_compact";
+            if steps.len() != 3
+                || steps[0].agent_id()? != patch_agent
+                || steps[0].when.as_deref() != Some("patch_eligible")
+                || !steps[0].depends_on.is_empty()
+                || steps[1].native_id()? != "reconstruct_review_candidate"
+                || steps[1].depends_on != [steps[0].id.as_str()]
+                || steps[1].when.as_deref() != Some("patch_candidate")
+                || steps[2].agent_id()? != baseline
+                || steps[2].depends_on != [steps[1].id.as_str()]
+                || steps[2].when.as_deref() != Some("fallback_required")
+            {
+                return Err("invalid Knowledge revision patch workflow".into());
+            }
+            agents.insert(contract_id.into(), baseline.clone());
+            continue;
         } else if steps.len() != 1
             || steps[0].agent_id()? != baseline
             || steps[0].when.is_some()
@@ -854,7 +951,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_routes_select_atomic_or_workflow_agents_and_fast_changes_only_preview() {
+    fn bundled_routes_select_exact_six_measured_fast_features() {
         let profiles = load_profiles(None).unwrap();
         let default = &profiles["default"];
         let fast = &profiles["fast"];
@@ -864,7 +961,7 @@ mod tests {
         }
         assert_eq!(default.agents.len(), contracts::all().len());
         for &(id, _, prompt) in super::super::BUILTIN_AGENTS {
-            if prompt.is_some() {
+            if prompt.is_some() && !id.ends_with("_grounded") {
                 assert_eq!(default.atomic_agent(id).unwrap(), id);
             }
         }
@@ -876,12 +973,38 @@ mod tests {
             fast.workflow("reference_aware_preview").unwrap(),
             "reference_aware_preview_fast_workflow"
         );
-        let mut other = fast.agents.clone();
-        other.insert(
-            "reference_aware_preview".into(),
-            "reference_aware_preview_workflow".into(),
+        let expected = [
+            (
+                "task_refinement_preview",
+                "reference_aware_preview_fast_workflow",
+            ),
+            ("task_refinement_turn", "refinement_turn_fused_workflow"),
+            (
+                "task_reference_investigation",
+                "reference_aware_investigation_alias_workflow",
+            ),
+            ("knowledge_draft", "knowledge_draft_compact_workflow"),
+            ("report_generation", "report_generation_compact_workflow"),
+            (
+                "knowledge_revision",
+                "knowledge_revision_patch_compact_workflow",
+            ),
+        ];
+        let mut features = default.features.clone();
+        for (feature, agent) in expected {
+            assert_ne!(default.features[feature], agent);
+            features.insert(feature.into(), agent.into());
+        }
+        assert_eq!(fast.features, features);
+        assert_eq!(fast.features.len(), 13);
+        assert_eq!(
+            fast.atomic_agent("report_writer_compact").unwrap(),
+            "report_writer_compact"
         );
-        assert_eq!(default.agents, other);
+        assert_eq!(
+            fast.workflow("report_task_fallback").unwrap(),
+            "report_task_batch_grounded_workflow"
+        );
         assert!(default
             .workflow_declaration("reference_aware_preview")
             .unwrap()
@@ -891,6 +1014,26 @@ mod tests {
             .unwrap()
             .contains("id: reference_aware_preview_fast_workflow"));
         assert!(default.workflow("report_writer").is_err());
+    }
+
+    #[test]
+    fn selected_import_and_builtin_fast_resolve_identical_thirteen_routes() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let leaf = include_bytes!("../../../profiles/fast.conf");
+        let default = resolve(&settings).unwrap();
+        let (name, _) = import_profile(&settings, "measured-fast.conf", leaf).unwrap();
+        assert_eq!(resolve(&settings).unwrap(), default);
+        crate::native::settings::save_agent_profile(
+            &settings,
+            &serde_json::json!({"agentProfile":name}),
+        )
+        .unwrap();
+        assert_eq!(
+            resolve(&settings).unwrap(),
+            load_resolved(&settings, "fast").unwrap()
+        );
+        assert_eq!(resolve(&settings).unwrap().features.len(), 13);
     }
 
     #[test]
@@ -1240,7 +1383,7 @@ profiles:
         );
         assert_eq!(
             office.workflow("knowledge_draft").unwrap(),
-            "knowledge_draft_workflow"
+            "knowledge_draft_compact_workflow"
         );
         assert_eq!(
             load_resolved(&settings, "simple").unwrap().agents,

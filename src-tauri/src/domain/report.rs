@@ -277,6 +277,8 @@ pub(crate) struct Binding {
     pub rendered_line: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_mode: Option<String>,
 }
 
 fn single_line(value: &str) -> String {
@@ -372,7 +374,13 @@ pub(crate) fn acceptable_heading(heading: &str, source_title: &str, locale: &str
             .eq(source_title.chars().filter(|c| c.is_numeric()))
 }
 
-fn supported(claim: &InputClaim, source: &Source, task_id: &str, intent: Intent) -> bool {
+fn supported(
+    claim: &InputClaim,
+    source: &Source,
+    task_id: &str,
+    intent: Intent,
+    allow_writer_grounded: bool,
+) -> bool {
     let quote = claim.quote.trim();
     let text = claim.text.trim();
     !matches!(
@@ -386,9 +394,11 @@ fn supported(claim: &InputClaim, source: &Source, task_id: &str, intent: Intent)
         && source.task_id == task_id
         && !text.is_empty()
         && text.chars().count() <= 500
-        && claim.status == "confirmed"
-        && !hesitation(text)
-        && !hesitation(quote)
+        && (claim.status == "confirmed" || (allow_writer_grounded && claim.status == "writer_grounded"))
+        // Default retains the historical lexical filter. The declarative
+        // writer-grounded workflow owns epistemic judgment, including
+        // recorded pending decisions; native keeps exact source/numeric checks.
+        && (allow_writer_grounded || (!hesitation(text) && !hesitation(quote)))
         && digits(text)
             .iter()
             .all(|digit| digits(quote).contains(digit))
@@ -436,10 +446,23 @@ fn line(claim: &InputClaim, source: &Source, locale: &str) -> String {
     format!("- {prefix}{}", markdown_literal(&single_line(&claim.text)))
 }
 
+#[cfg(test)]
 pub(crate) fn candidate(
     request: &Request,
     sources: &[Source],
     output: ModelOutput,
+) -> Result<Candidate, String> {
+    candidate_with_mode(request, sources, output, false)
+}
+
+/// Writer-grounded output is enabled only by the selected workflow. The
+/// native domain still checks source/quote/date/scope and identifier integrity,
+/// but does not represent a single writer's analysis as independent review.
+pub(crate) fn candidate_with_mode(
+    request: &Request,
+    sources: &[Source],
+    output: ModelOutput,
+    allow_writer_grounded: bool,
 ) -> Result<Candidate, String> {
     let expected = request
         .blocks
@@ -501,7 +524,7 @@ pub(crate) fn candidate(
                     let Some(source) = source_map
                         .get(claim.source_id.as_str())
                         .copied()
-                        .filter(|s| supported(claim, s, task_id, *intent))
+                        .filter(|s| supported(claim, s, task_id, *intent, allow_writer_grounded))
                     else {
                         rejected = true;
                         continue;
@@ -518,6 +541,8 @@ pub(crate) fn candidate(
                         quote: claim.quote.clone(),
                         rendered_line: Some(rendered.clone()),
                         source_title: Some(source.title.clone()),
+                        verification_mode: (claim.status == "writer_grounded")
+                            .then(|| "writer_grounded".into()),
                     });
                     validated.insert(claim.id.as_str(), (task_id.as_str(), rendered.clone()));
                     lines.push(rendered);

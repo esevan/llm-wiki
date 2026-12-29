@@ -82,6 +82,51 @@ pub(crate) fn investigation_schema(context: &Value) -> Result<Value, String> {
     }
     Ok(schema)
 }
+/// Request-local transport aliases. Exact document/version/section identities
+/// remain in the native context; only the opaque referenceId sent to the model
+/// changes. Never match document IDs, prefixes, or guessed aliases.
+pub(crate) struct InvestigationAliases(HashMap<String, String>);
+impl InvestigationAliases {
+    pub(crate) fn encode(context: &Value) -> Result<(Value, Self), String> {
+        catalogue(context)?;
+        let mut wire = context.clone();
+        let refs = wire["references"]
+            .as_array_mut()
+            .ok_or_else(|| fail("reference_catalogue: missing references"))?;
+        let mut map = HashMap::new();
+        for (i, reference) in refs.iter_mut().enumerate() {
+            let alias = format!("R{}", i + 1);
+            let exact = reference["referenceId"]
+                .as_str()
+                .ok_or_else(|| fail("reference_catalogue: missing referenceId"))?
+                .to_owned();
+            map.insert(alias.clone(), exact);
+            reference["referenceId"] = json!(alias);
+        }
+        Ok((wire, Self(map)))
+    }
+    pub(crate) fn restore(&self, output: &mut Value) -> Result<(), String> {
+        let findings = output["findings"]
+            .as_array_mut()
+            .ok_or_else(|| fail("response_mapping: missing findings"))?;
+        for finding in findings {
+            let ids = finding["referenceIds"]
+                .as_array_mut()
+                .ok_or_else(|| fail("response_mapping: missing referenceIds"))?;
+            for id in ids {
+                let alias = id
+                    .as_str()
+                    .ok_or_else(|| fail("response_mapping: invalid alias"))?;
+                let exact = self
+                    .0
+                    .get(alias)
+                    .ok_or_else(|| fail("response_mapping: unknown alias"))?;
+                *id = json!(exact);
+            }
+        }
+        Ok(())
+    }
+}
 pub(crate) fn restore(context: &Value, output: &mut Value) -> Result<(), String> {
     let catalogue = catalogue(context)?;
     let Some(claims) = output.get_mut("claimSources") else {
@@ -172,6 +217,40 @@ mod tests {
             &payload(invalid)
         )
         .is_err());
+    }
+    #[test]
+    fn investigation_aliases_restore_only_exact_request_bindings() {
+        let mut references = refs();
+        for r in &mut references {
+            r["referenceId"] = json!(format!(
+                "{}:{}:{}",
+                r["documentId"], r["documentVersion"], r["section"]
+            ));
+        }
+        let context = json!({"references":references});
+        let (wire, aliases) = InvestigationAliases::encode(&context).unwrap();
+        assert_eq!(wire["references"][0]["referenceId"], "R1");
+        assert_eq!(wire["references"][1]["referenceId"], "R2");
+        assert_eq!(wire["references"][2]["referenceId"], "R3");
+        let response = |ids: Value| json!({"findings":[{"priority":"critical","summary":"Finding","referenceIds":ids}]});
+        let mut good = response(json!(["R1", "R3"]));
+        aliases.restore(&mut good).unwrap();
+        assert_eq!(
+            good["findings"][0]["referenceIds"],
+            json!([references[0]["referenceId"], references[2]["referenceId"]])
+        );
+        for wrong in ["R0", "R4", "r1", "doc", "R1-extra"] {
+            assert!(aliases.restore(&mut response(json!([wrong]))).is_err());
+            let payload =
+                json!({"choices":[{"message":{"content":response(json!([wrong])).to_string()}}]});
+            assert!(structured_output::parse_completion(
+                PromptId::WorkPreviewInvestigation,
+                &wire,
+                &payload
+            )
+            .is_err());
+        }
+        assert_eq!(context["references"][0], references[0]);
     }
     #[test]
     fn investigation_local_contract_rejects_short_and_out_of_scope_revision_ids() {
