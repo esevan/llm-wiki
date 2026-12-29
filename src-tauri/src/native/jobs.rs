@@ -869,8 +869,9 @@ async fn run_inner(
         return Ok(());
     }
     if task == "knowledge_draft" {
+        let routes = crate::agents::profiles::resolve(settings_path)?;
         let workflow = crate::agents::workflow::Workflow::parse_for(
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../workflows/knowledge_draft.yaml")),
+            routes.workflow_declaration("knowledge_draft")?,
             &["prepare_knowledge_evidence", "save_private_draft"],
             &[],
         )?;

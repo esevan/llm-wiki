@@ -267,7 +267,8 @@ pub(crate) async fn using_settings_tracked(
         "; Context Size {} UTF-8 bytes; original user request unchanged",
         budget.final_bytes
     ));
-    let controller = AgentController::new(client, base, model, key);
+    let controller =
+        AgentController::new(client, base, model, key).with_settings_routes(settings)?;
     let system = instructions(AGENT).map_err(|e| format!("context_summary_failed: {e}"))?;
     summarize(context, &budget, token, |prompt, limit| {
         let controller = &controller;

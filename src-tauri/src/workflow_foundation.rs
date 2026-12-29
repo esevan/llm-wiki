@@ -30,6 +30,7 @@ pub enum PromptId {
     WorkPreviewReply,
     WorkPreviewPlanner,
     WorkPreviewFinalizer,
+    WorkPreviewFast,
     WorkPreviewInvestigation,
     ConflictReview,
     KnowledgeDraft,
@@ -65,6 +66,7 @@ impl PromptId {
             Self::WorkPreviewReply => "work_preview_reply",
             Self::WorkPreviewPlanner => "work_preview_planner",
             Self::WorkPreviewFinalizer => "work_preview_finalizer",
+            Self::WorkPreviewFast => "work_preview_fast",
             Self::WorkPreviewInvestigation => "work_preview_investigation",
             Self::ConflictReview => "conflict_review",
             Self::KnowledgeDraft => "knowledge_draft",
@@ -127,7 +129,7 @@ impl FromStr for PromptId {
     }
 }
 
-pub(crate) const ALL_PROMPT_IDS: [PromptId; 30] = [
+pub(crate) const ALL_PROMPT_IDS: [PromptId; 31] = [
     PromptId::ProblemEnrichment,
     PromptId::WorkflowDraftCapture,
     PromptId::WorkflowDraftProblem,
@@ -144,6 +146,7 @@ pub(crate) const ALL_PROMPT_IDS: [PromptId; 30] = [
     PromptId::WorkPreviewReply,
     PromptId::WorkPreviewPlanner,
     PromptId::WorkPreviewFinalizer,
+    PromptId::WorkPreviewFast,
     PromptId::WorkPreviewInvestigation,
     PromptId::ConflictReview,
     PromptId::KnowledgeDraft,
@@ -444,6 +447,7 @@ pub fn validate_prompt_output(id: PromptId, output: &Value) -> Result<(), Contra
         PromptId::WorkPreviewFinalizer => Some(
             crate::native::reference_aware_workbench::validate_output(output),
         ),
+        PromptId::WorkPreviewFast => Some(structured_output::validate_fast_output(output)),
         PromptId::CaptureDistillation => Some(
             crate::native::capture_distillation::validate_result(output, usize::MAX, usize::MAX)
                 .map(|_| ()),
@@ -511,6 +515,9 @@ pub fn validate_prompt_output(id: PromptId, output: &Value) -> Result<(), Contra
         }
         PromptId::WorkPreviewFinalizer => {
             crate::native::reference_aware_workbench::validate_output(output).is_ok()
+        }
+        PromptId::WorkPreviewFast => {
+            unreachable!("Fast preview validation returns its original error above")
         }
         PromptId::WorkPreviewInvestigation => output["findings"].is_array(),
         PromptId::ConflictReview => {

@@ -16,6 +16,19 @@ independent acceptance criteria. Material constraints, completion criteria,
 assumptions and exact source bindings are retained. Existing stored versions,
 checklist items and explicit Apply checks are unchanged.
 
+The optional **Fast (experimental)** agent profile tries one strict combined
+planning-and-preview request when no previous source-bound draft or explicit
+reference context requires the ordinary workflow. If retrieval is needed,
+the same retrieval decision, exact local references and finalizer are used.
+Invalid experimental output falls back to the ordinary workflow. The default
+profile always uses the existing two-stage generation. A new conversation
+message still gets a separate assistant reply before its preview is prepared.
+The generated draft retains the exact agent's prompt ID/version; no Task or
+reference is applied automatically. The generation workspace stores local
+stage timings and metadata-only model/input/image sizes and token counts when
+the provider supplies them. These figures are diagnostic, not a promise of
+speed or model quality.
+
 Preview planning and final writing each use the shared **AI request timeout (seconds)** in AI setup (default 180; range 1–3600). The deadline includes the complete response body. These stages run sequentially with local retrieval between them, so the whole preview can exceed one request deadline. Queue waiting is outside that deadline. Saving a timeout applies to new requests without restarting. A timeout leaves the job failed and available for an explicit retry; preview generation does not automatically retry.
 
 Refinement now prepares its work proposal through a retrieval plan, relevant local

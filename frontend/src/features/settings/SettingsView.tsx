@@ -1,6 +1,7 @@
 import { IconButton } from '../../components/IconButton';
 import { McpConnections } from './McpConnections';
 import { UserProfileSettings } from './UserProfileSettings';
+import { AgentProfileSettings } from './AgentProfileSettings';
 import { useSyncExternalStore } from 'react';
 import { useEffect, useState } from 'react';
 import { chooseVault } from '../../services/vaultSetupClient';
@@ -136,6 +137,7 @@ export function SettingsView({ active }: { active: boolean }) {
           {codexHomeAction && <p className="meta" role="status" aria-live="polite">{codexHomeAction}</p>}
         </section>
         <UserProfileSettings t={t} />
+        <AgentProfileSettings t={t} />
         <form className="modal" id="provider-form" data-control="provider-form">
           <fieldset className="settings-group">
             <legend data-i18n="ai_setup.connection_group">Connection</legend>

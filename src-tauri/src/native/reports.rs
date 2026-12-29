@@ -413,8 +413,9 @@ async fn write_and_verify_task(
         .iter()
         .filter(|s| s.kind != SourceKind::TaskActivity)
         .collect::<Vec<_>>();
+    let routes = crate::agents::profiles::resolve(settings_path)?;
     let workflow = Workflow::parse_for(
-        include_str!("../../../workflows/report_task.yaml"),
+        routes.workflow_declaration("report_task")?,
         &["screen_draft"],
         &["eligible_claims"],
     )?;
@@ -706,8 +707,9 @@ impl ReportRun<'_> {
         let mut notes = Vec::new();
         let mut first_failure = None;
         let mut verified = Vec::new();
+        let routes = crate::agents::profiles::resolve(self.settings)?;
         let workflow = Workflow::parse_for(
-            include_str!("../../../workflows/report_generation.yaml"),
+            routes.workflow_declaration("report_generation")?,
             &["task_workflows", "screen_approved", "assemble_candidate"],
             &["compression_needed", "candidate_evidence"],
         )?;

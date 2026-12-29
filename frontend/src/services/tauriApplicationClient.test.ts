@@ -65,6 +65,16 @@ describe('Tauri domain command adapter', () => {
     expect(invoke).toHaveBeenNthCalledWith(2,'settings_command',{operation:{name:'settings.profile.save',input:profile}});
   });
 
+  it('routes agent profiles only through native settings', async () => {
+    vi.mocked(invoke).mockResolvedValue({status:200,body:{agentProfile:"default",profiles:["default","fast"]}});
+    const client = new TauriApplicationClient();
+    const options = {agentProfile:"fast"};
+    await client.request({path:'/settings/agent-profile'});
+    await client.request({path:'/settings/agent-profile',method:'PUT',body:JSON.stringify(options)});
+    expect(invoke).toHaveBeenNthCalledWith(1,'settings_command',{operation:{name:'settings.agent_profile.get',input:{}}});
+    expect(invoke).toHaveBeenNthCalledWith(2,'settings_command',{operation:{name:'settings.agent_profile.save',input:options}});
+  });
+
   it('Given a durable AI request, then the native job command receives domain identifiers instead of HTTP data', async () => {
     vi.mocked(invoke).mockResolvedValue({ status: 202, body: { id: 'job-1', status: 'queued' } });
     await new TauriApplicationClient().request({ path: '/captures/capture-1/draft', method: 'POST' });

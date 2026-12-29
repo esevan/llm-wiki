@@ -5,12 +5,14 @@ use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path, sync::OnceLock};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod profiles;
 mod structured;
 pub(crate) mod workflow;
 #[cfg(test)]
 pub(crate) use structured::provider_content;
 pub(crate) use structured::{
-    provider_json, provider_json_with_images, provider_json_with_images_tracked,
+    provider_json, provider_json_with_images, provider_json_with_images_measured,
+    provider_json_with_images_tracked,
 };
 
 include!(concat!(env!("OUT_DIR"), "/agent_assets.rs"));
@@ -207,6 +209,7 @@ pub(crate) struct AgentController {
     base_url: String,
     model: String,
     api_key: String,
+    routes: Option<profiles::AgentRoutes>,
 }
 
 impl AgentController {
@@ -214,11 +217,19 @@ impl AgentController {
         let (base, model, key) =
             crate::native::settings::provider_credentials_for(settings_path, model_task)?;
         let client = crate::native::settings::provider_client(settings_path)?;
-        Ok(Self::new(client, base, model, key))
+        Self::new(client, base, model, key).with_settings_routes(settings_path)
     }
 
     pub(crate) fn for_agent(settings_path: &Path, id: &str) -> Result<Self, String> {
-        Self::from_settings(settings_path, &definition(id)?.model_task)
+        let routes = profiles::resolve(settings_path)?;
+        let target = routes.agent(id)?;
+        let model_task = &definition(target)?.model_task;
+        let (base, model, key) =
+            crate::native::settings::provider_credentials_for(settings_path, model_task)?;
+        let client = crate::native::settings::provider_client(settings_path)?;
+        let mut controller = Self::new(client, base, model, key);
+        controller.routes = Some(routes);
+        Ok(controller)
     }
 
     pub(crate) fn new(
@@ -232,7 +243,19 @@ impl AgentController {
             base_url,
             model,
             api_key,
+            routes: None,
         }
+    }
+
+    pub(crate) fn with_settings_routes(mut self, settings_path: &Path) -> Result<Self, String> {
+        self.routes = Some(profiles::resolve(settings_path)?);
+        Ok(self)
+    }
+
+    pub(crate) fn route_slot<'a>(&'a self, id: &'a str) -> Result<&'a str, String> {
+        self.routes
+            .as_ref()
+            .map_or(Ok(id), |routes| routes.agent(id))
     }
 
     pub(crate) fn model(&self) -> &str {
@@ -245,8 +268,14 @@ impl AgentController {
         context: &Value,
         content: Value,
     ) -> Result<Value, String> {
-        let declared = definition(id.as_str())?;
-        if declared.response != ResponseKind::JsonSchema || declared.schema != id.as_str() {
+        let target = self.route_slot(id.as_str())?;
+        let declared = definition(target)?;
+        // Existing typed domain workers persist this exact PromptId/version.
+        // Never send a different instruction while recording the old identity.
+        if target != id.as_str()
+            || declared.response != ResponseKind::JsonSchema
+            || declared.schema != id.as_str()
+        {
             return Err(format!("mismatched structured agent: {id}"));
         }
         crate::workflow_foundation::structured_output::request_body(
@@ -267,6 +296,17 @@ impl AgentController {
     }
 
     pub(crate) fn json_body_with_instruction_suffix(
+        &self,
+        id: &str,
+        context: Value,
+        extras: Value,
+        suffix: &str,
+    ) -> Result<Value, String> {
+        let target = self.route_slot(id)?;
+        self.json_body_for_target(target, context, extras, suffix)
+    }
+
+    fn json_body_for_target(
         &self,
         id: &str,
         context: Value,
@@ -300,6 +340,7 @@ impl AgentController {
     }
 
     pub(crate) fn stream_body(&self, id: &str, messages: Value) -> Result<Value, String> {
+        let id = self.route_slot(id)?;
         if definition(id)?.response != ResponseKind::StreamText {
             return Err(format!("not a streaming agent: {id}"));
         }
@@ -323,6 +364,7 @@ impl AgentController {
         context: Value,
         token: Option<&CancellationToken>,
     ) -> Result<Value, String> {
+        let id = self.route_slot(id)?;
         let definition = definition(id)?;
         let input = json!({"context": context});
         for field in &definition.required_input {
@@ -367,7 +409,7 @@ impl AgentController {
                 )
             }
             ResponseKind::JsonObject => (
-                self.json_body(id, input["context"].clone(), Value::Null)?,
+                self.json_body_for_target(id, input["context"].clone(), Value::Null, "")?,
                 None,
             ),
             ResponseKind::StreamText => return Err(format!("not a JSON agent: {id}")),

@@ -26,6 +26,69 @@ describe('Chat connection scopes',()=>{
     await waitFor(() => expect(request).toHaveBeenCalledWith({path:'/settings/profile',method:'PUT',body:JSON.stringify({name:'',aliases:[]})}));
   });
 
+  it('opts in to experimental fast mode explicitly and restores it on reload', async () => {
+    let stored = 'default';
+    const profiles = ['default', 'fast', 'custom'];
+    const request = vi.fn().mockImplementation((input: { path: string; method?: string; body?: string }) => {
+      if (input.path === '/settings/agent-profile') {
+        if (input.method === 'PUT') stored = JSON.parse(input.body!).agentProfile;
+        return Promise.resolve({ ok: true, json: async () => ({ agentProfile: stored, profiles, configPath: "/home/user/.llm-workbench/agents.conf" }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ connections: [] }) });
+    });
+    document.documentElement.lang = 'en';
+    window.llmWikiApplication = { request };
+    const view = render(<SettingsView active />);
+    const select = screen.getByLabelText('Agent profile');
+    const save = screen.getByRole('button', { name: 'Save agent profile' });
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(select).toHaveValue('default');
+    expect(save).toBeDisabled();
+    expect(screen.getByRole('option', { name: 'custom' })).toBeInTheDocument();
+    expect(screen.getByText('/home/user/.llm-workbench/agents.conf')).toBeInTheDocument();
+    profiles.push('another-profile');
+    fireEvent.click(screen.getByRole('button', { name: 'Reload profiles' }));
+    await screen.findByRole('option', { name: 'another-profile' });
+    expect(document.querySelector('#agent-profile-help')).toHaveTextContent('Vault lookup is unnecessary');
+    fireEvent.change(select, { target: { value: 'fast' } });
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/settings/agent-profile',method:'PUT'}));
+    fireEvent.click(save);
+    await waitFor(() => expect(request).toHaveBeenCalledWith({path:'/settings/agent-profile',method:'PUT',body:JSON.stringify({agentProfile:'fast'})}));
+    expect(await screen.findByText('Agent profile saved. Applies to new refinements.')).toBeInTheDocument();
+    view.unmount();
+    render(<SettingsView active />);
+    const restored = screen.getByLabelText('Agent profile');
+    await waitFor(() => expect(restored).toHaveValue('fast'));
+    fireEvent.change(restored, { target: { value: 'default' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save agent profile' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith({path:'/settings/agent-profile',method:'PUT',body:JSON.stringify({agentProfile:'default'})}));
+  });
+
+  it('shows localized agent profile copy and permits retry after a malformed config', async () => {
+    let attempts = 0;
+    const request = vi.fn().mockImplementation((input: { path: string; method?: string }) => {
+      if (input.path === '/settings/agent-profile') {
+        attempts++;
+        const body = attempts > 1 ? {agentProfile:'default',profiles:['default','fast']} : {detail:'Check agents.conf'};
+        return Promise.resolve({ ok: attempts > 1, json: async () => body });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ connections: [] }) });
+    });
+    window.llmWikiApplication = { request };
+    document.documentElement.lang = 'ko';
+    render(<SettingsView active />);
+    const select = screen.getByLabelText('에이전트 프로필 선택');
+    expect(await screen.findByText('에이전트 프로필을 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(screen.getByText('Check agents.conf')).toBeInTheDocument();
+    expect(select).toBeDisabled();
+    const section = select.closest('section');
+    expect(section).not.toBeNull();
+    fireEvent.click(Array.from(section!.querySelectorAll('button')).find(button => button.textContent === '다시 시도')!);
+    await waitFor(() => expect(select).toBeEnabled());
+    expect(select).toHaveValue('default');
+    document.documentElement.lang = 'en';
+  });
+
   it('uses the selected locale for the API key privacy note', async () => {
     const request = vi.fn().mockResolvedValue({ok:true,status:200,text:async()=>'',json:async()=>({connections:[]})});
     window.llmWikiApplication = { request };

@@ -220,6 +220,12 @@ fn ids(context: &Value, key: &str) -> BTreeSet<String> {
 pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
     let value = match id {
         PromptId::WorkPreviewPlanner => object(&[("retrieval", intent())]),
+        PromptId::WorkPreviewFast => {
+            // Reuse the exact finalizer shape, but no source references have
+            // been retrieved at this stage. Empty claimSources is mandatory.
+            let candidate = schema(PromptId::WorkPreviewFinalizer, &Value::Null)?;
+            object(&[("retrieval", intent()), ("candidate", nullable(candidate))])
+        }
         PromptId::WorkPreviewFinalizer => {
             let mut fields = vec![
                 (
@@ -668,11 +674,17 @@ pub(crate) fn parse_completion(
     // shape, but discard it rather than sending speculative assumptions to
     // the finalizer or treating them as a new task action.
     if id == PromptId::WorkPreviewPlanner {
-        if let Some(old) = parsed.as_object_mut().and_then(|o| o.remove("preliminaryAssumptions")) {
+        if let Some(old) = parsed
+            .as_object_mut()
+            .and_then(|o| o.remove("preliminaryAssumptions"))
+        {
             let legacy = list(object(&[
                 ("id", text()),
                 ("text", text()),
-                ("basis", json!({"type":"string","enum":["user_context","source","model_inference"]})),
+                (
+                    "basis",
+                    json!({"type":"string","enum":["user_context","source","model_inference"]}),
+                ),
             ]));
             validate_shape(&legacy, &legacy, &old, ".preliminaryAssumptions", true)?;
         }
@@ -689,7 +701,16 @@ pub(crate) fn parse_completion(
             disposition.remove("enum");
         }
     }
-    validate_shape(&schema, &schema, &parsed, "", true).map_err(|error| {
+    // Fast mode is an experiment: omissions must trigger the standard path,
+    // never manufacture a successful draft or bypass required retrieval.
+    validate_shape(
+        &schema,
+        &schema,
+        &parsed,
+        "",
+        id != PromptId::WorkPreviewFast,
+    )
+    .map_err(|error| {
         if id == PromptId::WorkPreviewFinalizer {
             format!("preview_response_schema: {error}")
         } else {
@@ -702,6 +723,58 @@ pub(crate) fn parse_completion(
     }
     Ok(decoded)
 }
+/// Verify that the fast decision and its candidate are mutually consistent.
+/// It never receives a source catalogue and cannot represent a source claim.
+pub(crate) fn validate_fast_output(output: &Value) -> Result<(), String> {
+    let contract = schema(PromptId::WorkPreviewFast, &Value::Null)?;
+    validate_shape(&contract, &contract, output, "", false)?;
+    let planner = json!({"retrieval": output["retrieval"]});
+    crate::native::reference_aware_workbench::validate_planner_output(&planner)?;
+    let candidate = &output["candidate"];
+    if output["retrieval"]["needed"] == true {
+        if !candidate.is_null() {
+            return Err("fast_preview: retrieval requires a null candidate".into());
+        }
+        return Ok(());
+    }
+    if !candidate.is_object() {
+        return Err("fast_preview: no retrieval requires a complete candidate".into());
+    }
+    let no_search = |value: &Value| {
+        value["needed"] == false
+            && value["queries"].as_array().is_some_and(Vec::is_empty)
+            && value["aspects"].as_array().is_some_and(Vec::is_empty)
+            && value["filters"].as_object().is_some_and(|filters| {
+                filters
+                    .values()
+                    .all(|list| list.as_array().is_some_and(Vec::is_empty))
+            })
+            && value["requery"].is_null()
+    };
+    if !no_search(&output["retrieval"]) {
+        return Err("fast_preview: inconsistent no-retrieval decision".into());
+    }
+    if !candidate["claimSources"]
+        .as_array()
+        .is_some_and(Vec::is_empty)
+        || !no_search(&candidate["optionalInvestigation"])
+        || !candidate["preview"]["assumptions"]
+            .as_array()
+            .is_some_and(|assumptions| {
+                assumptions.iter().all(|assumption| {
+                    assumption["basis"] == "user_context"
+                        && assumption["sourceClaimIds"]
+                            .as_array()
+                            .is_some_and(Vec::is_empty)
+                })
+            })
+    {
+        return Err("fast_preview: candidate requires the standard evidence path".into());
+    }
+    crate::native::reference_aware_workbench::validate_output(candidate)?;
+    Ok(())
+}
+
 // Validate the exact schema subset emitted above. Missing fields remain compatible
 // with established local defaults; supplied wrong types/unknown fields never pass.
 fn validate_shape(
@@ -842,10 +915,17 @@ mod tests {
     #[test]
     fn planner_requests_only_retrieval_and_discards_legacy_speculation() {
         let request = schema(PromptId::WorkPreviewPlanner, &json!({})).unwrap();
-        assert!(request["properties"].get("preliminaryAssumptions").is_none());
+        assert!(request["properties"]
+            .get("preliminaryAssumptions")
+            .is_none());
         let output = json!({"retrieval":{"needed":false,"reason":"No search needed","queries":[],"aspects":[],"filters":{},"requery":null},
             "preliminaryAssumptions":[{"id":"speculation","text":"Unknown deadline","basis":"model_inference"}]});
-        let parsed = parse_completion(PromptId::WorkPreviewPlanner, &json!({}), &completion(output)).unwrap();
+        let parsed = parse_completion(
+            PromptId::WorkPreviewPlanner,
+            &json!({}),
+            &completion(output),
+        )
+        .unwrap();
         assert!(parsed.get("preliminaryAssumptions").is_none());
         assert_eq!(parsed["retrieval"]["needed"], false);
     }
@@ -1079,6 +1159,94 @@ mod tests {
             _ => json!("text"),
         }
     }
+    fn fast_intent(needed: bool) -> Value {
+        json!({
+            "needed": needed,
+            "reason": if needed { "Prior decision matters" } else { "Record sufficient" },
+            "queries": if needed { json!(["prior decision"]) } else { json!([]) },
+            "aspects": if needed { json!(["decision"]) } else { json!([]) },
+            "filters": {"informationTypes": [], "statuses": []},
+            "requery": null
+        })
+    }
+
+    fn fast_draft() -> Value {
+        json!({
+            "retrieval": fast_intent(false),
+            "candidate": {
+                "preview": {
+                    "title": "Order lunch",
+                    "description": "Order 30 lunches in two groups of 15; the customer approved a 30-minute interval.",
+                    "background": "",
+                    "goal": "Deliver 30 lunches as agreed.",
+                    "scope": "Lunch delivery",
+                    "nonGoals": "",
+                    "constraints": ["Kitchen capacity: 15 at a time"],
+                    "completionCriteria": ["Deliver two groups of 15 at the agreed times."],
+                    "initialApproach": [],
+                    "assumptions": []
+                },
+                "claimSources": [],
+                "optionalInvestigation": fast_intent(false)
+            }
+        })
+    }
+
+    #[test]
+    fn fast_preview_accepts_only_complete_candidate_or_required_retrieval() {
+        let id = PromptId::WorkPreviewFast;
+        let context = json!({"session":{}});
+        let draft = fast_draft();
+        for value in [
+            draft.clone(),
+            json!({"retrieval":fast_intent(true),"candidate":null}),
+        ] {
+            let parsed = parse_completion(id, &context, &completion(value.clone())).unwrap();
+            super::super::validate_prompt_output(id, &parsed).unwrap();
+            assert_eq!(parsed, value);
+        }
+        let mut bad = Vec::new();
+        bad.push(json!({"retrieval":fast_intent(false),"candidate":null}));
+        let mut contradictory = draft.clone();
+        contradictory["retrieval"] = fast_intent(true);
+        bad.push(contradictory);
+        let mut omitted = draft.clone();
+        omitted["candidate"]["preview"]
+            .as_object_mut()
+            .unwrap()
+            .remove("title");
+        bad.push(omitted);
+        let mut unsupported = draft.clone();
+        unsupported["candidate"]["preview"]["assumptions"] = json!([{"id":"guess","text":"Not stated","basis":"model_inference","sourceClaimIds":[]}]);
+        bad.push(unsupported);
+        let mut source = draft.clone();
+        source["candidate"]["claimSources"] =
+            json!([{"claimId":"description:1","referenceId":"invented","role":"used"}]);
+        bad.push(source);
+        let mut optional = draft.clone();
+        optional["candidate"]["optionalInvestigation"] = fast_intent(true);
+        bad.push(optional);
+        let mut contradictory_filter = draft.clone();
+        contradictory_filter["retrieval"]["filters"]["statuses"] = json!(["active"]);
+        bad.push(contradictory_filter);
+        for value in bad {
+            let result =
+                parse_completion(id, &context, &completion(value.clone())).and_then(|parsed| {
+                    super::super::validate_prompt_output(id, &parsed).map_err(|err| err.to_string())
+                });
+            assert!(result.is_err(), "accepted unsafe fast output: {value}");
+        }
+    }
+
+    #[test]
+    fn fast_candidate_cannot_relax_the_finalizer_shape() {
+        let fast = schema(PromptId::WorkPreviewFast, &json!({"references":[] })).unwrap();
+        let normal = schema(PromptId::WorkPreviewFinalizer, &Value::Null).unwrap();
+        assert_eq!(fast["properties"]["candidate"]["anyOf"][0], normal);
+        assert_eq!(fast["properties"]["candidate"]["anyOf"][1]["type"], "null");
+        assert_eq!(fast["required"], json!(["candidate", "retrieval"]));
+    }
+
     #[test]
     fn every_prompt_has_a_strict_contract_matching_its_validator() {
         let context = json!({"events":{"events":[{"id":"e1"},{"id":"e2"}]},"semanticTargetRevisions":{"node":2}});
@@ -1089,6 +1257,13 @@ mod tests {
                     let body = request_body(id, &context, "fixture", json!("prompt")).unwrap();
                     assert_eq!(body["response_format"]["json_schema"]["strict"], true);
                     let mut value = sample(&s, &s);
+                    if id == PromptId::WorkPreviewFast {
+                        value["retrieval"]["needed"] = json!(true);
+                        value["retrieval"]["queries"] = json!(["specific prior decision"]);
+                        value["candidate"] = Value::Null;
+                        value["retrieval"]["filters"] =
+                            json!({"informationTypes":[],"statuses":[]});
+                    }
                     if id == PromptId::CaptureDistillation {
                         value["grounding"] = json!([{"field":"title","sourceRefs":["text:0-4"]},{"field":"content","sourceRefs":["text:0-4"]},{"field":"context","sourceRefs":["text:0-4"]}]);
                     }
@@ -1285,6 +1460,24 @@ mod tests {
             json!({"scope":"Only API"})
         );
     }
+    #[test]
+    fn fast_preview_wire_size_receipt() {
+        let context = json!({"locale":"en","session":{"originalCapture":{"text":"Review a contract."},"messages":[],"taskSnapshot":{"title":"Contract review","detail":"Review the recorded contract text."}}});
+        let finalizer_context = json!({"context":context,"planner":{"retrieval":{"needed":false,"reason":"Recorded context sufficient","queries":[],"aspects":[],"filters":{"informationTypes":[],"statuses":[]},"requery":null},"generationStatus":"complete"},"retrievalOutcome":"not_needed","references":[]});
+        for (id, value) in [
+            (PromptId::WorkPreviewPlanner, &context),
+            (PromptId::WorkPreviewFinalizer, &finalizer_context),
+            (PromptId::WorkPreviewFast, &context),
+        ] {
+            let prompt = super::super::build_prompt(id, &json!({"context":value})).unwrap();
+            let body = request_body(id, value, "fixture", json!(prompt.content)).unwrap();
+            eprintln!("synthetic no-retrieval wire receipt {id}: prompt_bytes={} schema_bytes={} request_bytes={}; no model or user data",
+                prompt.content.len(),
+                serde_json::to_vec(&body["response_format"]["json_schema"]["schema"]).unwrap().len(),
+                serde_json::to_vec(&body).unwrap().len());
+        }
+    }
+
     #[test]
     fn structured_contract_local_cost_receipt() {
         for id in [

@@ -356,7 +356,10 @@ impl NativeApplication {
                     || operation.name.starts_with("i18n.")
                     || matches!(
                         operation.name.as_str(),
-                        "settings.profile.get" | "settings.profile.save"
+                        "settings.profile.get"
+                            | "settings.profile.save"
+                            | "settings.agent_profile.get"
+                            | "settings.agent_profile.save"
                     )
                     || operation.name == "settings.vault.get"
                     || operation.name.starts_with("settings.codex_home.")
@@ -846,6 +849,10 @@ impl NativeApplication {
             "provider.save" => settings::save_provider(&self.settings_path, input)?,
             "settings.vault.get" => self.vault_settings()?,
             "vault.settings.get" => self.vault_settings()?,
+            "settings.agent_profile.get" => settings::agent_profile_settings(&self.settings_path)?,
+            "settings.agent_profile.save" => {
+                settings::save_agent_profile(&self.settings_path, input)?
+            }
             "settings.profile.get" => settings::user_profile(&self.settings_path)?,
             "settings.profile.save" => settings::save_user_profile(&self.settings_path, input)?,
             "settings.codex_home.get" => settings::codex_home(&self.settings_path)?,

@@ -92,6 +92,51 @@ fn local_profile_settings_roundtrip_does_not_modify_work_records() {
 }
 
 #[test]
+fn agent_profile_settings_default_and_only_allow_explicit_resolved_profile_saves() {
+    let h = Harness::new();
+    let initial = h.call("settings", "settings.agent_profile.get", json!({}));
+    ok(&initial);
+    assert_eq!(initial.body["agentProfile"], "default");
+    let wrong_domain = h.call(
+        "workflow",
+        "settings.agent_profile.save",
+        json!({"agentProfile":"fast"}),
+    );
+    assert!(wrong_domain.status >= 400);
+    let invalid = h.call(
+        "settings",
+        "settings.agent_profile.save",
+        json!({"agentProfile":true}),
+    );
+    assert!(invalid.status >= 400);
+    let unknown = h.call(
+        "settings",
+        "settings.agent_profile.save",
+        json!({"agentProfile":"missing-profile"}),
+    );
+    assert!(unknown.status >= 400);
+    let enabled = h.call(
+        "settings",
+        "settings.agent_profile.save",
+        json!({"agentProfile":"fast"}),
+    );
+    ok(&enabled);
+    assert_eq!(enabled.body["agentProfile"], "fast");
+    assert_eq!(
+        h.call("settings", "settings.agent_profile.get", json!({}))
+            .body,
+        enabled.body
+    );
+    let disabled = h.call(
+        "settings",
+        "settings.agent_profile.save",
+        json!({"agentProfile":"default"}),
+    );
+    ok(&disabled);
+    assert_eq!(disabled.body, initial.body);
+}
+
+#[test]
 fn capture_is_canonical_workbench_item() {
     let h = Harness::new();
     let saved = h.call(

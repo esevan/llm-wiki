@@ -3,7 +3,9 @@ use crate::adapters::sqlite::task_repository::{
     create_problem_revision_tx, create_task_tx, record_activity_tx, sync_linked_sessions_tx,
     SqliteTaskRepository,
 };
-use crate::native::{database, semantic::SemanticEngine, settings, vault};
+use crate::native::{database, semantic::SemanticEngine, vault};
+#[cfg(test)]
+use crate::native::settings;
 use crate::workflow_foundation::PromptId;
 #[cfg(test)]
 use crate::workflow_foundation::build_prompt;
@@ -1074,8 +1076,9 @@ async fn run_refinement_response(
     } else {
         "capture_assistance"
     };
+    let routes = crate::agents::profiles::resolve(settings_path)?;
     let workflow = crate::agents::workflow::Workflow::parse_for(
-        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../workflows/refinement_turn.yaml")),
+        routes.workflow_declaration("refinement_turn")?,
         &["save_reply_and_enqueue_preview"],
         &[],
     )?;

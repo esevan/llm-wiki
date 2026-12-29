@@ -23,6 +23,9 @@ struct AppSettings {
     provider: Option<SavedProvider>,
     codex_home: Option<PathBuf>,
     user_profile: UserProfile,
+    // Missing selections retain the default profile, including on upgrades.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_profile: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -59,6 +62,49 @@ pub fn save_user_profile(settings_path: &Path, input: &Value) -> Result<Value, S
     profile.aliases = aliases;
     update(settings_path, |settings| settings.user_profile = profile)?;
     user_profile(settings_path)
+}
+
+/// Agent routing defaults to the standard profile for old and new settings files.
+pub(crate) fn agent_profile(settings_path: &Path) -> Result<String, String> {
+    let profile = read(settings_path)?
+        .agent_profile
+        .unwrap_or_else(|| "default".into());
+    validate_agent_profile(&profile)?;
+    Ok(profile)
+}
+
+fn validate_agent_profile(profile: &str) -> Result<(), String> {
+    if profile.trim().is_empty() || profile.chars().any(char::is_control) {
+        return Err("agentProfile must be a nonempty string without control characters".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn agent_profile_settings(settings_path: &Path) -> Result<Value, String> {
+    let profiles = crate::agents::profiles::available_profiles(settings_path)?;
+    let config_path = crate::agents::profiles::config_path(settings_path)?;
+    Ok(
+        json!({"agentProfile": agent_profile(settings_path)?, "profiles": profiles, "configPath": config_path}),
+    )
+}
+
+pub(crate) fn save_agent_profile(settings_path: &Path, input: &Value) -> Result<Value, String> {
+    let profile = input
+        .get("agentProfile")
+        .and_then(Value::as_str)
+        .ok_or("agentProfile must be a nonempty string")?
+        .trim()
+        .to_owned();
+    validate_agent_profile(&profile)?;
+    // Resolve the declared route before writing, so a missing or malformed
+    // profile cannot silently overwrite the persisted selection.
+    crate::agents::profiles::load_resolved(settings_path, &profile)?;
+    let profiles = crate::agents::profiles::available_profiles(settings_path)?;
+    let config_path = crate::agents::profiles::config_path(settings_path)?;
+    update(settings_path, |settings| {
+        settings.agent_profile = Some(profile.clone())
+    })?;
+    Ok(json!({"agentProfile": profile, "profiles": profiles, "configPath": config_path}))
 }
 
 /// The profile is ephemeral identity context, not a workflow record or source.
@@ -613,6 +659,71 @@ pub fn provider_credentials_for(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn agent_profile_defaults_and_persists_without_resetting_other_settings() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join(".tmp");
+        fs::create_dir_all(&parent).unwrap();
+        let root = tempfile::tempdir_in(parent).unwrap();
+        let path = root.path().join("settings.json");
+        fs::write(&path, r#"{"version":2,"provider":{"model":"keep"},"userProfile":{"name":"Evan","aliases":["Rain"]}}"#).unwrap();
+        assert_eq!(agent_profile(&path).unwrap(), "default");
+        assert_eq!(
+            agent_profile_settings(&path).unwrap()["agentProfile"],
+            "default"
+        );
+        assert_eq!(
+            agent_profile_settings(&path).unwrap()["profiles"],
+            json!(["default", "fast"])
+        );
+        assert!(save_agent_profile(&path, &json!({})).is_err());
+        assert!(save_agent_profile(&path, &json!({"agentProfile":true})).is_err());
+        assert!(save_agent_profile(&path, &json!({"agentProfile":"  "})).is_err());
+        assert_eq!(agent_profile(&path).unwrap(), "default");
+        assert_eq!(
+            save_agent_profile(&path, &json!({"agentProfile":"fast"})).unwrap()["agentProfile"],
+            "fast"
+        );
+        assert_eq!(agent_profile(&path).unwrap(), "fast");
+        let restored = SettingsStore::default().read(&path).unwrap();
+        assert_eq!(restored.agent_profile.as_deref(), Some("fast"));
+        assert_eq!(restored.provider.unwrap().model, "keep");
+        assert_eq!(restored.user_profile.name, "Evan");
+        save_user_profile(&path, &json!({"name":"Evan Park","aliases":[]})).unwrap();
+        assert_eq!(agent_profile(&path).unwrap(), "fast");
+        assert!(save_agent_profile(&path, &json!({"agentProfile":"custom"})).is_err());
+        assert_eq!(agent_profile(&path).unwrap(), "fast");
+        let config = crate::agents::profiles::config_path(&path).unwrap();
+        fs::write(
+            &config,
+            "version: 1\nprofiles:\n  custom:\n    extends: default\n",
+        )
+        .unwrap();
+        assert_eq!(
+            save_agent_profile(&path, &json!({"agentProfile":"custom"})).unwrap()["agentProfile"],
+            "custom"
+        );
+        fs::write(&config, "malformed: true").unwrap();
+        assert!(save_agent_profile(&path, &json!({"agentProfile":"default"})).is_err());
+        assert_eq!(agent_profile(&path).unwrap(), "custom");
+        fs::remove_file(config).unwrap();
+        assert_eq!(
+            save_agent_profile(&path, &json!({"agentProfile":"default"})).unwrap()["agentProfile"],
+            "default"
+        );
+        assert_eq!(
+            SettingsStore::default()
+                .read(&path)
+                .unwrap()
+                .agent_profile
+                .as_deref(),
+            Some("default")
+        );
+        assert_eq!(user_profile(&path).unwrap()["name"], "Evan Park");
+    }
 
     #[test]
     fn profile_defaults_persists_clears_and_scopes_provider_context() {

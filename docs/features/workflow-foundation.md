@@ -16,7 +16,7 @@ See the [feature specification](../../specs/015-workflow-foundation/spec.md) and
 
 ## Provider JSON Schema contracts
 
-All 30 registered structured prompt contracts have a common request-schema and response type-check path. Typed Knowledge, archive organization, and Distillation schemas derive from the same Rust structures used for parsing. Schema checks supplement the existing provenance, exact-quote, revision, and approval validators. They do not confer authority.
+All 31 registered structured prompt contracts have a common request-schema and response type-check path. Typed Knowledge, archive organization, and Distillation schemas derive from the same Rust structures used for parsing. Schema checks supplement the existing provenance, exact-quote, revision, and approval validators. They do not confer authority.
 
 The wire schema is strict: objects are closed and all declared fields are required, with empty values or explicit nullable values where the contract permits them. Existing omitted-field recovery remains for compatible legacy responses; supplied wrong types are rejected. Work preview `scope` stays a string and arrays are never coerced into text.
 

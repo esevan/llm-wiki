@@ -20,7 +20,9 @@ pub(crate) async fn provider_request(
         )?;
         let client = native::settings::provider_client(&application.settings_path())?;
         if operation.name == "problem.enrich" {
-            return enrich(&client, &base_url, &model, &api_key, &operation.input).await;
+            let controller = AgentController::new(client, base_url, model, api_key)
+                .with_settings_routes(&application.settings_path())?;
+            return enrich(&controller, &operation.input).await;
         }
         let response = client
             .get(format!("{}/models", base_url.trim_end_matches('/')))
@@ -58,13 +60,7 @@ pub(crate) async fn provider_request(
     })
 }
 
-async fn enrich(
-    client: &reqwest::Client,
-    base_url: &str,
-    model: &str,
-    api_key: &str,
-    input: &Value,
-) -> Result<Value, String> {
+async fn enrich(controller: &AgentController, input: &Value) -> Result<Value, String> {
     let statement = input
         .get("statement")
         .and_then(Value::as_str)
@@ -80,15 +76,10 @@ async fn enrich(
         .collect::<Vec<_>>()
         .join(", ");
     let context = json!({"statement":statement,"citations":citations});
-    let controller = AgentController::new(
-        client.clone(),
-        base_url.to_owned(),
-        model.to_owned(),
-        api_key.to_owned(),
-    );
     let id = PromptId::ProblemEnrichment.as_str();
     let mut result = controller.run_json(id, context, None).await?;
-    result["_prompt"] = json!({"id":id,"version":crate::agents::definition(id)?.version});
+    let invoked = controller.route_slot(id)?;
+    result["_prompt"] = json!({"id":invoked,"version":crate::agents::definition(invoked)?.version});
     Ok(result)
 }
 
@@ -101,15 +92,15 @@ mod tests {
         let (base, server) =
             crate::workflow_foundation::structured_output::test_server::serve(result.clone(), 200)
                 .await;
-        let parsed = enrich(
-            &reqwest::Client::new(),
-            &base,
-            "fixture",
-            "fixture-key",
-            &json!({"statement":"Export"}),
-        )
-        .await
-        .unwrap();
+        let controller = AgentController::new(
+            reqwest::Client::new(),
+            base,
+            "fixture".into(),
+            "fixture-key".into(),
+        );
+        let parsed = enrich(&controller, &json!({"statement":"Export"}))
+            .await
+            .unwrap();
         assert_eq!(parsed["normalized_problem"], result["normalized_problem"]);
         let sent = server.await.unwrap();
         assert_eq!(
