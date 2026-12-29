@@ -1345,6 +1345,141 @@ async fn queue_profile_preview(f: &Fixture, registry: crate::native::jobs::JobRe
 }
 
 #[tokio::test]
+async fn fused_turn_persists_reply_and_preview_with_one_call_and_exact_provenance() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fused_turn"})).unwrap();
+    let candidate = no_reference_candidate();
+    let (seen, _, _, server) = profile_provider(
+        &f,
+        vec![(
+            "work_preview_turn_fast",
+            json!({
+                "message":"I will prepare the contract draft.","usedFindingIds":[],
+                "decision":{"retrieval":complete_intent(false),"candidate":candidate}
+            }),
+        )],
+        false,
+    );
+    f.message("fused-turn").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+    assert_eq!(workspace["generationMode"], "fast_direct");
+    assert_eq!(
+        workspace["preview"]["current"]["fields"]["title"],
+        "Original contract"
+    );
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row("SELECT prompt_id FROM work_preview_versions", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "work_preview_turn_fast"
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT count(*) FROM refinement_messages WHERE role='assistant'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT prompt_id FROM task_assistance_jobs WHERE kind='refinement_response'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "work_preview_turn_fast"
+    );
+}
+
+#[tokio::test]
+async fn fused_turn_required_retrieval_preserves_finalization() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fused_turn"})).unwrap();
+    let (seen, _, _, server) = profile_provider(
+        &f,
+        vec![
+            (
+                "work_preview_turn_fast",
+                json!({"message":"I will check the local policy.","usedFindingIds":[],"decision":{"retrieval":complete_intent(true),"candidate":null}}),
+            ),
+            ("work_preview_finalizer", no_reference_candidate()),
+        ],
+        false,
+    );
+    f.message("fused-turn-retrieval").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let calls = seen.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1]["context"]["planner"]["retrieval"]["needed"], true);
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+    assert_eq!(workspace["generationMode"], "fast_retrieval");
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row("SELECT prompt_id FROM work_preview_versions", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap(),
+        "work_preview_finalizer"
+    );
+}
+
+#[tokio::test]
+async fn fused_turn_invalid_candidate_falls_back_without_persisting_first_reply() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fused_turn"})).unwrap();
+    let (seen, _, _, server) = profile_provider(
+        &f,
+        vec![
+            (
+                "work_preview_turn_fast",
+                json!({"message":"Invalid fused result","usedFindingIds":[],"decision":{"retrieval":complete_intent(false),"candidate":null}}),
+            ),
+            (
+                "work_preview_reply",
+                json!({"message":"Ordinary reply","usedFindingIds":[]}),
+            ),
+            (
+                "work_preview_fast",
+                json!({"retrieval":complete_intent(false),"candidate":no_reference_candidate()}),
+            ),
+        ],
+        false,
+    );
+    f.message("fused-turn-fallback").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 3);
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(
+        c.query_row(
+            "SELECT content FROM refinement_messages WHERE role='assistant'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Ordinary reply"
+    );
+    let workspace = f
+        .op("task-refinement.reference-workspace", json!({}))
+        .unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+}
+
+#[tokio::test]
 async fn fast_profile_no_search_one_call_preserves_normal_preview_and_concrete_provenance() {
     let candidate = no_reference_candidate();
     let mut results = Vec::new();

@@ -78,6 +78,9 @@ pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
             value["properties"]["candidate"]["anyOf"][0] =
                 schema(PromptId::WorkPreviewFinalizer, &Value::Null)?;
         }
+        PromptId::WorkPreviewTurnFast => {
+            value["properties"]["decision"] = schema(PromptId::WorkPreviewFast, &Value::Null)?;
+        }
         PromptId::WorkPreviewFinalizer => {
             value["properties"]["claimSources"] = super::preview_references::claim_schema(context)?;
         }
@@ -336,7 +339,10 @@ pub(crate) fn parse_completion(
         &schema,
         &parsed,
         "",
-        id != PromptId::WorkPreviewFast,
+        !matches!(
+            id,
+            PromptId::WorkPreviewFast | PromptId::WorkPreviewTurnFast
+        ),
     )
     .map_err(|error| {
         if id == PromptId::WorkPreviewFinalizer {
@@ -351,6 +357,26 @@ pub(crate) fn parse_completion(
     }
     Ok(decoded)
 }
+/// Fused replies must satisfy both existing contracts; no weakening of the fast validator.
+pub(crate) fn validate_fused_turn_output(output: &Value) -> Result<(), String> {
+    let contract = schema(PromptId::WorkPreviewTurnFast, &Value::Null)?;
+    validate_shape(&contract, &contract, output, "", false)?;
+    super::validate_prompt_output(
+        PromptId::WorkPreviewReply,
+        &json!({
+            "message":output["message"], "usedFindingIds":output["usedFindingIds"]
+        }),
+    )
+    .map_err(|e| e.to_string())?;
+    if output["message"]
+        .as_str()
+        .is_none_or(|v| v.trim().is_empty())
+    {
+        return Err("fused_turn: empty reply".into());
+    }
+    validate_fast_output(&output["decision"])
+}
+
 /// Verify that the fast decision and its candidate are mutually consistent.
 /// It never receives a source catalogue and cannot represent a source claim.
 pub(crate) fn validate_fast_output(output: &Value) -> Result<(), String> {
@@ -891,6 +917,20 @@ mod tests {
     }
 
     #[test]
+    fn fused_turn_checks_reply_and_fast_decision_together() {
+        let id = PromptId::WorkPreviewTurnFast;
+        let mut fused = json!({"message":"I will prepare the reviewable draft.","usedFindingIds":[],"decision": fast_draft()});
+        assert!(super::super::validate_prompt_output(id, &fused).is_ok());
+        fused["decision"]["candidate"]["claimSources"] =
+            json!([{"claimId":"x","referenceId":"invented","role":"supporting"}]);
+        assert!(super::super::validate_prompt_output(id, &fused).is_err());
+        fused["decision"] = json!({"retrieval":fast_intent(true),"candidate":null});
+        assert!(super::super::validate_prompt_output(id, &fused).is_ok());
+        fused["message"] = json!("");
+        assert!(super::super::validate_prompt_output(id, &fused).is_err());
+    }
+
+    #[test]
     fn every_prompt_has_a_strict_contract_matching_its_validator() {
         let context = json!({"events":{"events":[{"id":"e1"},{"id":"e2"}]},"semanticTargetRevisions":{"node":2}});
         for id in super::super::ALL_PROMPT_IDS {
@@ -906,6 +946,9 @@ mod tests {
                         value["candidate"] = Value::Null;
                         value["retrieval"]["filters"] =
                             json!({"informationTypes":[],"statuses":[]});
+                    }
+                    if id == PromptId::WorkPreviewTurnFast {
+                        value = json!({"message":"A brief reply","usedFindingIds":[],"decision":{"retrieval":fast_intent(true),"candidate":null}});
                     }
                     if id == PromptId::CaptureDistillation {
                         value["grounding"] = json!([{"field":"title","sourceRefs":["text:0-4"]},{"field":"content","sourceRefs":["text:0-4"]},{"field":"context","sourceRefs":["text:0-4"]}]);

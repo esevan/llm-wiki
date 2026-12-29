@@ -515,19 +515,12 @@ async fn live_feature_workflow_v2_benchmark() {
     for profile in profiles.split(',') {
         for case in c["features"].as_array().unwrap() {
             let fid = string(case, "featureId");
-            // Latency is an explicit experiment on the same immutable
-            // Knowledge and Reports fixtures; unrelated routes stay Default.
             let experiment = (profile == "latency" && matches!(fid, "knowledge_draft" | "report_generation"))
                 || (matches!(profile,"latency_batch" | "latency_compact_report") && fid == "report_generation")
                 || (profile == "latency_blocks" && fid == "knowledge_draft");
-            if (!experiment && !case["profiles"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p == profile))
-                || selected
-                    .as_ref()
-                    .is_some_and(|v| !v.split(',').any(|x| x == fid))
+            if (!experiment && !case["profiles"].as_array().unwrap().iter().any(|p| {
+                p == profile || (profile == "fused_turn" && p == "fast" && matches!(fid,"reference_aware_preview" | "refinement_turn"))
+            })) || selected.as_ref().is_some_and(|v| !v.split(',').any(|x|x==fid))
             {
                 continue;
             }

@@ -316,7 +316,9 @@ async fn live_complex_workflow_benchmark() {
     let profiles =
         std::env::var("BENCH_WORKFLOW_PROFILES").unwrap_or_else(|_| "default,fast".into());
     for profile in profiles.split(',') {
-        if matches!(profile, "default" | "fast") && selected("reference_aware_preview") {
+        if matches!(profile, "default" | "fast" | "fused_turn")
+            && selected("reference_aware_preview")
+        {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             let at = start();
@@ -353,7 +355,7 @@ async fn live_complex_workflow_benchmark() {
                 let _ = wait_investigation(&app, &session).await;
             }
         }
-        if matches!(profile, "default" | "fast") && selected("refinement_turn") {
+        if matches!(profile, "default" | "fast" | "fused_turn") && selected("refinement_turn") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             let at = start();

@@ -3174,7 +3174,7 @@ operations:
     output:
       format: json_schema
       schema_name: work_preview_fast
-      schema:
+      schema: &fused_fast_decision
         additionalProperties: false
         properties:
           candidate:
@@ -3877,6 +3877,51 @@ operations:
       native_required:
         - message
         - usedFindingIds
+  work_preview_turn_fast:
+    version: 1
+    operation_kind: user_generation
+    input:
+      format: context
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  session: {}
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
+    output:
+      format: json_schema
+      schema_name: work_preview_turn_fast
+      schema:
+        additionalProperties: false
+        type: object
+        required: [message, usedFindingIds, decision]
+        properties:
+          message:
+            type: string
+          usedFindingIds:
+            type: array
+            items:
+              type: string
+          decision: *fused_fast_decision
+      native_required: [message, usedFindingIds, decision]
   workbench_organization:
     version: 1
     operation_kind: user_generation

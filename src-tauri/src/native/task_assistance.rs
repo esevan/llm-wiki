@@ -1065,6 +1065,17 @@ async fn run_refinement_response(
     let request: Value = serde_json::from_str(&request).map_err(|error| error.to_string())?;
     let locale = super::localization::normalize_locale(request["locale"].as_str().unwrap_or("en"));
     let (mut context, images) = image_context(&refinement_context(&connection, session_id)?);
+    // Bind a fused decision to the exact pre-reply context, including pixels and
+    // draft/head revision; an intervening edit must regenerate normally.
+    let routes = crate::agents::profiles::resolve(settings_path)?;
+    let fused_selected = routes.workflow("refinement_turn")? == "refinement_turn_fused_workflow"
+        && routes.fast_preview_enabled()?;
+    let initial_context = context.clone();
+    let initial_head = if fused_selected {
+        super::reference_aware_workbench::head(&connection, session_id)?
+    } else {
+        0
+    };
     context["referenceFindings"] = request
         .get("previousFindings")
         .cloned()
@@ -1076,10 +1087,26 @@ async fn run_refinement_response(
     } else {
         "capture_assistance"
     };
-    let routes = crate::agents::profiles::resolve(settings_path)?;
     let workflow =
         routes.native_workflow("refinement_turn", &["save_reply_and_enqueue_preview"], &[])?;
     let mut response = None;
+    let mut response_agent = PromptId::WorkPreviewReply;
+    let mut fused_decision = None;
+    let fused_eligible = fused_selected
+        && super::reference_aware_workbench::fast_eligible(
+            db_path,
+            &json!({
+                "promptContext":context, "sessionId":session_id,
+                "expectedPreviewVersion":initial_head
+            }),
+        )?
+        && super::reference_aware_workbench::fast_eligible(
+            db_path,
+            &json!({
+                "promptContext":initial_context, "sessionId":session_id,
+                "expectedPreviewVersion":initial_head
+            }),
+        )?;
     let flags = HashMap::new();
     for (position, step) in workflow.steps().iter().enumerate() {
         if !step.enabled(&flags)? {
@@ -1110,6 +1137,14 @@ async fn run_refinement_response(
                         if !running {
                             return Ok(());
                         }
+                        // The ordinary response and queued preview stay in one transaction.
+                        // Reuse the fused decision only if the entire supplied session is
+                        // unchanged, before appending the fused model's own reply.
+                        let reuse_fused = fused_decision.is_some()
+                            && super::reference_aware_workbench::head(&tx, session_id)?
+                                == initial_head
+                            && image_context(&refinement_context(&tx, session_id)?)
+                                == (initial_context.clone(), images.clone());
                         let message_id = id();
                         super::reference_aware_workbench::deliver_findings_tx(
                             &tx,
@@ -1122,9 +1157,17 @@ async fn run_refinement_response(
                         let preview_context = refinement_context(&tx, session_id)?;
                         let task_binding = preview_context["taskSnapshot"].clone();
                         let family_hash = digest(&preview_context["hierarchyContext"].to_string());
-                        let preview_input = json!({"referenceAware":true,"expectedPreviewVersion":super::reference_aware_workbench::head(&tx,session_id)?,"images":image_context(&preview_context).1,"promptContext":image_context(&preview_context).0,"taskBinding":task_binding,"hierarchyContextHash":family_hash,"sessionId":session_id,"responseJobId":job_id,"autoReview":auto_review,"locale":locale,"modelTask":task_kind});
+                        let mut preview_input = json!({"referenceAware":true,"expectedPreviewVersion":super::reference_aware_workbench::head(&tx,session_id)?,"images":image_context(&preview_context).1,"promptContext":image_context(&preview_context).0,"taskBinding":task_binding,"hierarchyContextHash":family_hash,"sessionId":session_id,"responseJobId":job_id,"autoReview":auto_review,"locale":locale,"modelTask":task_kind});
+                        let mut response_result =
+                            json!({"message":assistant,"previewJobId":preview_id});
+                        if reuse_fused {
+                            let decision = fused_decision.clone().unwrap();
+                            response_result["fusedDecisionHash"] =
+                                json!(digest(&decision.to_string()));
+                            preview_input["fusedTurnDecision"] = decision;
+                        }
                         tx.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,execution_mode,idempotency_key,result_interface,progress_total,available_at,created_at,prompt_id,prompt_version,execution_outcome,application_disposition) VALUES(?,'refinement_preview','refinement_sessions',?,'queued',?,'native',?,'inline_preview',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,?,'pending','pending')", params![preview_id,session_id,preview_input.to_string(),format!("refinement-preview:{job_id}"),PromptId::WorkPreviewFinalizer.as_str(),crate::workflow_foundation::prompt_definition(PromptId::WorkPreviewFinalizer).version]).map_err(|error| error.to_string())?;
-                        tx.execute("UPDATE task_assistance_jobs SET status='completed',result_json=?,finished_at=? WHERE id=?", params![json!({"message":assistant,"previewJobId":preview_id}).to_string(),now(),job_id]).map_err(|error| error.to_string())?;
+                        tx.execute("UPDATE task_assistance_jobs SET status='completed',result_json=?,finished_at=?,prompt_id=?,prompt_version=? WHERE id=?", params![response_result.to_string(),now(),response_agent.as_str(),crate::workflow_foundation::prompt_definition(response_agent).version,job_id]).map_err(|error| error.to_string())?;
                         tx.commit().map_err(|error| error.to_string())?;
                     }
                     crate::native::jobs::start_stored(
@@ -1143,11 +1186,15 @@ async fn run_refinement_response(
             match step.id.as_str() {
                 "reply" => {
                     let agent = step.prompt_contract()?;
-                    if agent != PromptId::WorkPreviewReply || response.is_some() {
+                    if !matches!(
+                        agent,
+                        PromptId::WorkPreviewReply | PromptId::WorkPreviewTurnFast
+                    ) || response.is_some()
+                    {
                         return Err("workflow_refinement_reply_contract_mismatch".into());
                     }
-                    response = Some(
-                        provider_json_with_images(
+                    if agent == PromptId::WorkPreviewTurnFast && fused_eligible {
+                        match provider_json_with_images(
                             settings_path,
                             task_kind,
                             agent,
@@ -1155,8 +1202,40 @@ async fn run_refinement_response(
                             &images,
                             None,
                         )
-                        .await?,
-                    );
+                        .await
+                        {
+                            Ok(value) => {
+                                // Same reply membership guard runs at the transaction boundary.
+                                // A fused response cannot claim unavailable finding IDs.
+                                if value["usedFindingIds"]
+                                    .as_array()
+                                    .is_some_and(Vec::is_empty)
+                                {
+                                    fused_decision = Some(value["decision"].clone());
+                                    response_agent = agent;
+                                    response = Some(value);
+                                }
+                            }
+                            Err(error)
+                                if super::reference_aware_workbench::recoverable_fast_error(
+                                    &error,
+                                ) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    if response.is_none() {
+                        response = Some(
+                            provider_json_with_images(
+                                settings_path,
+                                task_kind,
+                                PromptId::WorkPreviewReply,
+                                json!({"locale":locale,"session":context.clone()}),
+                                &images,
+                                None,
+                            )
+                            .await?,
+                        );
+                    }
                 }
                 _ => return Err(format!("unknown_refinement_agent_step: {}", step.id)),
             }
