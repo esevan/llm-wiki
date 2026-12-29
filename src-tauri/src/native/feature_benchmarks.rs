@@ -1,4 +1,5 @@
 //! Held-out feature evaluation through the actual native command boundary.
+mod v2;
 use super::{database, jobs, settings, NativeApplication, NativeOperation};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::params;
@@ -362,6 +363,16 @@ async fn live_complex_additional_feature_benchmark() {
     assert!(base.starts_with("http://127.0.0.1:"));
     let model = std::env::var("BENCH_PROVIDER_MODEL").expect("model required");
     let key = std::env::var("BENCH_PROVIDER_KEY").unwrap_or_else(|_| "local-benchmark".into());
+    if std::env::var("BENCH_FEATURE_CORPUS").as_deref() == Ok("v2") {
+        v2::run(
+            &base,
+            &model,
+            &key,
+            std::env::var("BENCH_FEATURE_CASES").ok(),
+        )
+        .await;
+        return;
+    }
     let selected = std::env::var("BENCH_FEATURE_CASES").unwrap_or_else(|_| {
         "capture_intake,task_conflict_review,work_log_localization,image_summary,knowledge_revision,task_history_distillation".into()
     });

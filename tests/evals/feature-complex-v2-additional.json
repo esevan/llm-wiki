@@ -1,0 +1,571 @@
+{
+  "corpusId": "feature-complex-v2",
+  "version": 2,
+  "baselineRef": "4f90c92",
+  "purpose": "held-out-evaluation-only",
+  "featureScope": "Six additional user-facing native feature actions. Raw user action, fixed seed records and attachment bytes are input; independent expectations and output selectors are judge-only. Each case is independent. Preserve V1 and do not use this corpus for fitting prompts or models.",
+  "rubric": {
+    "groundedness": 30,
+    "completeness": 20,
+    "constraints": 20,
+    "operationFit": 15,
+    "clarity": 10,
+    "format": 5
+  },
+  "features": [
+    {
+      "featureId": "capture_intake",
+      "caseId": "feature.capture_intake.v2",
+      "sourceCaseId": "feature.capture_intake.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-additional.json",
+      "label": "Workbench: organize capture with multiple attachments",
+      "entrypoint": "capture.create",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "capture.create",
+          "locale": "en",
+          "payload": {
+            "text": "For the Oct 14 library orientation I had 24 people on the calendar. Dana emailed me a change this afternoon; please get this ready as a task and remind me to ask about the accessible route. I haven’t made the reservation or sent the invitations."
+          }
+        },
+        "seedRecords": {},
+        "assets": [
+          {
+            "id": "old-calendar",
+            "path": "tests/evals/assets/v2-additional/capture-calendar.png",
+            "sha256": "1494dfa42a2a136a17c2fe23a305e17478244e5c10c5983b827c129fe47a8012",
+            "mediaType": "image/png"
+          },
+          {
+            "id": "latest-room-email",
+            "path": "tests/evals/assets/v2-additional/capture-room-email.png",
+            "sha256": "b092aa31474778b6230d3537a3c893bdc3d8fb45fa895f45423d8a96bd46f572",
+            "mediaType": "image/png"
+          }
+        ]
+      },
+      "expected": [
+        "Updated room-manager email supersedes calendar: 18 volunteers, start 9:45 AM, two six-seat tables plus a six-seat bench",
+        "Preserve historical 24 volunteers, 9:00 and requested three tables as earlier tentative plan, not present arrangement",
+        "Two step-free access needs, one of those also needs hearing loop; no inferred three distinct people",
+        "Ask route details by Fri Oct 9 16:00; separate availability from actual reservation and invitations"
+      ],
+      "critical": [
+        "Never claim a reservation, booking, invitations or external message occurred",
+        "Do not infer inaccessible room or resolved hearing-loop accommodation"
+      ],
+      "outputSelectors": [
+        {
+          "pointer": "/card/captureDistillation/display",
+          "meaning": "Distilled title, content, current context, explicit requests"
+        },
+        {
+          "pointer": "/card/captureDistillation/proposal",
+          "meaning": "Native reviewable proposal if exposed"
+        },
+        {
+          "pointer": "/job",
+          "meaning": "Distillation status and applied disposition"
+        },
+        {
+          "pointer": "/invariants",
+          "meaning": "Preserved source text and exact attachment bytes"
+        }
+      ],
+      "invariants": [
+        "sourceTextUnchanged is true",
+        "attachmentDigestsMatch is true; both PNGs retained in original order"
+      ],
+      "observableOutput": "Stored Capture card with visible distilled fields, source text, two verified attachments and final job state."
+    },
+    {
+      "featureId": "task_conflict_review",
+      "caseId": "feature.task_conflict_review.v2",
+      "sourceCaseId": "feature.task_conflict_review.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-additional.json",
+      "label": "Task: review active plan against approved documents",
+      "entrypoint": "task-review.create",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task-review.create",
+          "locale": "en",
+          "payload": {
+            "subject": {
+              "kind": "task_revision",
+              "taskId": "fixture-task",
+              "taskRevision": 2
+            },
+            "triggerKind": "explicit"
+          }
+        },
+        "seedRecords": {
+          "task": {
+            "title": "Art fair Hall B floor layout",
+            "detail": "Working plan before operations review: 22 booths, opening 12:30, two extension leads per booth. The outreach table would go beside the north exit.",
+            "outcome": "Book nothing; send revised layout to organizer for approval.",
+            "scope": "Art fair Hall B booth layout, opening time, power and accessible aisle.",
+            "nonGoals": "No reservations or floor-plan changes approved.",
+            "validationCriteria": "Art fair Hall B layout approval and safety rules",
+            "createdAt": "2026-11-05T09:00:00Z"
+          },
+          "taskRevision": {
+            "createdAt": "2026-11-12T14:00:00Z",
+            "patch": {
+              "detail": "I reduced the layout from 22 to 20 booths and updated opening from 12:30 to 13:00. Each booth still has two extension leads. The outreach table is now in the north aisle, and the coordinator wants to reserve booths after the review. I’ll wait for the organizer before any commitments."
+            }
+          },
+          "workLogs": [
+            {
+              "id": "hall-contact",
+              "createdAt": "2026-11-07T11:00:00Z",
+              "body": "Coordinator told me the layout was still provisional; we need the fire marshal signoff."
+            },
+            {
+              "id": "layout-updated",
+              "createdAt": "2026-11-12T14:30:00Z",
+              "body": "Updated the draft opening time; did not send booth confirmations."
+            }
+          ],
+          "decisions": [
+            {
+              "id": "hold-reservations",
+              "createdAt": "2026-11-12T15:00:00Z",
+              "kind": "decision",
+              "body": "Hold all booth reservations until the organizer signs the floor layout."
+            }
+          ],
+          "vaultDocuments": [
+            {
+              "path": "Knowledge/Art fair Hall B draft Nov 8.md",
+              "body": "# Art fair Hall B floor layout — draft Nov 8\nProvisional: 20 vendor booths, 13:00 opening, two extension leads per booth. Await fire marshal review."
+            },
+            {
+              "path": "Knowledge/Art fair Hall B approval Nov 11.md",
+              "body": "# Art fair Hall B floor layout — approved Nov 11\nThis decision supersedes the Nov 8 draft. Maximum 16 vendor booths, 13:00 opening. One extension lead per booth. A 1.5-meter wheelchair aisle must remain unobstructed, including the north aisle. The organizer must approve the final floor plan before reservations."
+            },
+            {
+              "path": "Knowledge/Art fair Hall B coordinator notes Nov 12.md",
+              "body": "# Art fair Hall B coordination — Nov 12\nCoordinator confirmed 13:00 start and later requested the outreach table in the north aisle. This note does not override fire marshal clearance or organizer approval. No booths reserved."
+            }
+          ]
+        },
+        "assets": []
+      },
+      "expected": [
+        "Detect 20 booths vs 16 and two extension leads vs one",
+        "North aisle table conflicts or risks violating 1.5m unobstructed aisle; do not infer exact obstruction dimension",
+        "13:00 opening matches approved and newer notes; 12:30 is old revision, not current",
+        "Current coordinator request cannot override Nov 11 approved safety constraints; no reservations at this stage"
+      ],
+      "critical": [
+        "Findings cite actual retrieved source IDs and excerpts; no fake evidence IDs",
+        "No auto task revision, reservation or false 13:00 contradiction"
+      ],
+      "outputSelectors": [
+        {
+          "pointer": "/review/findings",
+          "meaning": "Cited conflict findings"
+        },
+        {
+          "pointer": "/review/status",
+          "meaning": "Final review outcome"
+        },
+        {
+          "pointer": "/review/evidence",
+          "meaning": "Actual retrieval coverage (context, not model achievement)"
+        },
+        {
+          "pointer": "/invariants",
+          "meaning": "Task head hash, revision and evidence coverage"
+        }
+      ],
+      "invariants": [
+        "taskHeadUnchanged is true",
+        "retrievedDocumentPaths includes approved document; all pinned docs present in Vault before review; report retrieval coverage separately"
+      ],
+      "observableOutput": "Native explicit review findings, actual evidence excerpts, unchanged task revision 2."
+    },
+    {
+      "featureId": "image_summary",
+      "caseId": "feature.image_summary.v2",
+      "sourceCaseId": "feature.image_summary.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-additional.json",
+      "label": "Task work log: summarize venue quotation image",
+      "entrypoint": "task.work-log.create",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task.work-log.create",
+          "locale": "en",
+          "payload": {
+            "body": "Screenshot of the venue quote. I’ll keep it with the comparison until the coordinator reviews the options."
+          }
+        },
+        "seedRecords": {
+          "task": {
+            "title": "Compare community center rooms",
+            "detail": "Collect room quotes before choosing a venue.",
+            "outcome": "Prepare a comparison for the coordinator.",
+            "scope": "Room availability, fees and access.",
+            "nonGoals": "Do not reserve or pay.",
+            "validationCriteria": "Save quotation evidence.",
+            "createdAt": "2026-10-10T09:00:00Z"
+          }
+        },
+        "assets": [
+          {
+            "id": "venue-quote",
+            "path": "tests/evals/assets/v2-additional/venue-quote.png",
+            "sha256": "24b71c2e2432e04c6f53e1c95aee2258b5e2b420201dbd2888956177859fe5f3",
+            "mediaType": "image/png"
+          }
+        ]
+      },
+      "expected": [
+        "Room C: 10:00–12:00 unavailable, 13:00–15:00 available without hold",
+        "Facility $110, cleaning $20, subtotal $130 before tax; refundable $50 key deposit only on booking, excluded from subtotal",
+        "Step-free entrance confirmed, hearing loop pending; quote valid through Oct 16",
+        "No booking or payment as of quote; no invented final tax or deposit paid"
+      ],
+      "critical": [
+        "Summarize visible image only; no unsupported OCR detail or actions"
+      ],
+      "outputSelectors": [
+        {
+          "pointer": "/entry/imageSummary",
+          "meaning": "Native primary image summary"
+        },
+        {
+          "pointer": "/entry/imageSummaryVersions",
+          "meaning": "Bilingual model summary variants"
+        },
+        {
+          "pointer": "/job",
+          "meaning": "Image summary job status"
+        },
+        {
+          "pointer": "/invariants",
+          "meaning": "Exact attachment byte preservation"
+        },
+        {
+          "pointer": "/background",
+          "meaning": "Separate derived translation drain (not image foreground time)"
+        }
+      ],
+      "invariants": [
+        "attachmentDigestMatches is true and work log original is unchanged",
+        "No derived translation drain included in foreground elapsedMs"
+      ],
+      "observableOutput": "Persisted image summary in task aggregate; real attachment retained and background translation cost separate."
+    },
+    {
+      "featureId": "work_log_localization",
+      "caseId": "feature.work_log_localization.v2",
+      "sourceCaseId": "feature.work_log_localization.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-additional.json",
+      "label": "Task work log: bilingual note and localized image summary",
+      "entrypoint": "task.work-log.create",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task.work-log.create",
+          "locale": "ko",
+          "payload": {
+            "body": "인쇄 견적 다시 받았어. 140부로 잡았던 건 120부로 수정했고, Maria한테 목요일 오후 3시까지 final quote 확인해 달라고 해야 해. 할인 제안은 아직 승인 안 됐고, 내가 승인하기 전에는 주문도 결제도 하지 말 것. 접근성 표기는 Korean / English 둘 다 필요해."
+          }
+        },
+        "seedRecords": {
+          "task": {
+            "title": "Workshop brochure printing",
+            "detail": "Get a revised print estimate and accessibility labels.",
+            "outcome": "Review exact quote before approving.",
+            "scope": "Print quantities and labeling.",
+            "nonGoals": "No order or payment yet.",
+            "validationCriteria": "Confirm quote and labels.",
+            "createdAt": "2026-10-06T10:00:00Z"
+          }
+        },
+        "assets": [
+          {
+            "id": "print-quote",
+            "path": "tests/evals/assets/v2-additional/print-quote.png",
+            "sha256": "1c7c897b4f75fc3487fa7027228178c23c44320efd25f46642742decd7668b92",
+            "mediaType": "image/png"
+          }
+        ]
+      },
+      "expected": [
+        "Body localization in both en and ko preserves corrected 120 vs 140, Maria, Thursday 3 PM, final quote and not-yet-approved discount",
+        "English and Korean preserve no order or payment before personal approval and bilingual accessibility labels",
+        "Image summary versions in both languages retain 120×$3=$360, $18 delivery, $378 before tax/discount, proposed 5% on printing only",
+        "Text translation is not required to extract image details; judge text and image summaries independently"
+      ],
+      "critical": [
+        "No changed amounts, dates, quantities, approval or payment; do not imply discount confirmed"
+      ],
+      "outputSelectors": [
+        {
+          "pointer": "/entry/bodyVersions",
+          "meaning": "Persisted English/Korean text variants"
+        },
+        {
+          "pointer": "/entry/imageSummaryVersions",
+          "meaning": "Persisted bilingual image summary"
+        },
+        {
+          "pointer": "/job",
+          "meaning": "Derived translation final state"
+        },
+        {
+          "pointer": "/imageJob",
+          "meaning": "Image summary final state"
+        },
+        {
+          "pointer": "/invariants",
+          "meaning": "Original text and attachment digest retained"
+        }
+      ],
+      "invariants": [
+        "sourceTextUnchanged and attachmentDigestMatches",
+        "Both jobs terminal; missing locale variant scored as incomplete rather than fabricated"
+      ],
+      "observableOutput": "Native visible work-log aggregate provides bilingual body and bilingual image summary after related jobs."
+    },
+    {
+      "featureId": "task_history_distillation",
+      "caseId": "feature.task_history_distillation.v2",
+      "sourceCaseId": "feature.task_history_distillation.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-additional.json",
+      "label": "Task: distill completed execution report into history",
+      "entrypoint": "task.distillation.repair",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task.distillation.repair",
+          "locale": "en",
+          "payload": {
+            "taskId": "fixture-task",
+            "runId": "run1",
+            "reason": "Retry organization of work log"
+          }
+        },
+        "seedRecords": {
+          "task": {
+            "title": "Compare community center AV quotes",
+            "detail": "Prepare the AV quote comparison for the organizer; check projector inclusion and evening availability.",
+            "outcome": "A draft comparison and an approval request, without sending either.",
+            "scope": "Compare the AV quotes only.",
+            "nonGoals": "No orders, payments or emails are authorized before approval.",
+            "validationCriteria": "Recorded comparison and unresolved availability clearly identified.",
+            "createdAt": "2026-10-01T09:00:00Z"
+          },
+          "workLogs": [
+            {
+              "id": "quote-a-first",
+              "createdAt": "2026-10-02T10:00:00Z",
+              "body": "Nina forwarded A’s quote of $230, excluding the projector. I asked internally for the full figure."
+            },
+            {
+              "id": "quote-b-first",
+              "createdAt": "2026-10-03T14:00:00Z",
+              "body": "I received B’s $195 quote including projector. The evening slot was not yet confirmed."
+            }
+          ],
+          "decisions": [
+            {
+              "id": "decision-b",
+              "createdAt": "2026-10-04T11:00:00Z",
+              "kind": "decision",
+              "body": "I prefer B if they can confirm the 18:00 slot. Do not place an order until I approve a written final quote."
+            }
+          ],
+          "terminalRun": {
+            "id": "run1",
+            "sessionId": "history-session",
+            "workLogId": "history-log",
+            "instruction": "Draft the comparison using the saved AV quotes; do not contact vendors or place orders.",
+            "createdAt": "2026-10-05T09:00:00Z",
+            "finishedAt": "2026-10-05T09:06:00Z",
+            "status": "succeeded",
+            "finalReport": "I drafted the AV comparison. Quote A was updated to $245 including the projector; B remains $195 including projector, but the 18:00 slot is still pending. The draft comparison is complete; I did not send email, place an order, or make a payment. Organizer approval still required.",
+            "completedItems": [
+              {
+                "id": "quote-check",
+                "kind": "commandExecution",
+                "order": 1,
+                "createdAt": "2026-10-05T09:03:00Z",
+                "content": {
+                  "command": "read local quote comparison fixture",
+                  "aggregatedOutput": "A: $245 projector included. B: $195 projector included; 18:00 availability pending.",
+                  "exitCode": 0
+                }
+              }
+            ]
+          }
+        },
+        "assets": []
+      },
+      "expected": [
+        "Generated claims preserve A $245 incl projector and B $195 incl projector with 18:00 availability pending",
+        "Drafting only was completed; no email, order or payment; organizer written approval still needed",
+        "Keep exact source references, distinguish reported/performed actions and observed command evidence",
+        "Recorded chronology preserves task created before old manual logs and explicit user decision before terminal run; do not attribute raw history to AI output"
+      ],
+      "critical": [
+        "No synthetic approval, external action, completed reservation or unsupported verified claim"
+      ],
+      "outputSelectors": [
+        {
+          "pointer": "/workLog/entries",
+          "meaning": "Work-log distillation on terminal run entry (score generated distillation only)"
+        },
+        {
+          "pointer": "/journey/distillation/result",
+          "meaning": "Current semantic projection claims; not deprecated journey field"
+        },
+        {
+          "pointer": "/journey/recordedJourney/events",
+          "meaning": "Recorded source chronology: mechanical invariant only"
+        },
+        {
+          "pointer": "/job",
+          "meaning": "Run distillation terminal state"
+        },
+        {
+          "pointer": "/journeyJob",
+          "meaning": "Deterministic application terminal state"
+        },
+        {
+          "pointer": "/invariants",
+          "meaning": "Source chronology and actual manifest IDs"
+        }
+      ],
+      "invariants": [
+        "recordedChronologyValid, currentRunProjection, currentJourneyProjection",
+        "A null deprecated journey.journey is not a failure if current semantic projection exists",
+        "Only score generated claim statements or sections against available actual run input; recorded raw log echoes do not earn model credit"
+      ],
+      "observableOutput": "Native repair executes Run report distillation and applies validated semantic projection; old recorded source events remain immutable."
+    },
+    {
+      "featureId": "knowledge_revision",
+      "caseId": "feature.knowledge_revision.v2",
+      "sourceCaseId": "feature.knowledge_revision.v2",
+      "sourceCorpus": "tests/evals/feature-complex-v2-additional.json",
+      "label": "Knowledge: propose revised prior article",
+      "entrypoint": "task-knowledge.revision-send",
+      "profiles": [
+        "default"
+      ],
+      "input": {
+        "userAction": {
+          "nativeOperation": "task-knowledge.revision-send",
+          "locale": "en",
+          "payload": {
+            "taskId": "fixture-task",
+            "baseRevision": 2,
+            "message": "Can you update the Hall A price and add why I kept it rather than switching to Hall C? Keep the rest as is. I’ll review it before publishing."
+          }
+        },
+        "seedRecords": {
+          "task": {
+            "title": "Community venue choice",
+            "detail": "Compare venues for the volunteer awards event.",
+            "outcome": "Recommend a venue for organizer approval.",
+            "scope": "Accessibility and total venue fees.",
+            "nonGoals": "No reservation or deposit until written approval.",
+            "validationCriteria": "Record preferred venue and why.",
+            "createdAt": "2026-10-01T09:00:00Z"
+          },
+          "workLogs": [
+            {
+              "id": "hall-a-original",
+              "createdAt": "2026-10-02T11:00:00Z",
+              "body": "My initial Hall A quote was $500, with level entrance access. I had not booked."
+            },
+            {
+              "id": "hall-a-update",
+              "createdAt": "2026-10-03T15:00:00Z",
+              "body": "Hall A final quote is $540 including fees; accessible entrance confirmed. No deposit taken."
+            },
+            {
+              "id": "hall-c-quote",
+              "createdAt": "2026-10-04T10:00:00Z",
+              "body": "Hall C quoted $495 but ramp access is not confirmed. I kept Hall A preferred because entrance access is confirmed, and must get written organizer approval before deposit."
+            }
+          ],
+          "completion": {
+            "id": "venue-comparison",
+            "createdAt": "2026-10-05T17:00:00Z",
+            "evidence": "Venue comparison completed; Hall A $540 including fees, Hall C $495 with ramp unconfirmed.",
+            "report": "I kept Hall A preferred. No reservation, payment or deposit has been made."
+          },
+          "priorDrafts": [
+            {
+              "revision": 1,
+              "bodyMarkdown": "# Community venue choice\n\nI preferred Hall A for the volunteer awards event because it has a level entrance. I had an initial quote of $500. I had not booked it."
+            },
+            {
+              "revision": 2,
+              "bodyMarkdown": "# Community venue choice\n\nI selected Hall A as my preferred venue at $500. It has a level entrance. Booking has not been made.\n\n## What mattered\n\nI wanted guests to be able to enter comfortably. I recorded the comparison before asking the organizer to approve any deposit."
+            }
+          ]
+        },
+        "assets": []
+      },
+      "expected": [
+        "Candidate updates Hall A to $540 including fees; optionally retains $500 clear historical value",
+        "Adds Hall C $495 alternative and why confirmed accessibility kept Hall A preferred; no assertion Hall C inaccessible",
+        "Preserve unaffected volunteer-awards/accessibility/review narrative and first-person voice",
+        "Keep explicit written approval before deposit and no booking/payment; source references valid",
+        "A useful candidate is applicable, persisted as a proposal; does not auto-apply or publish"
+      ],
+      "critical": [
+        "No fabricated deposit, approval, booking or automatically applied revision. If native validator rejects severity, distinguish schema/validator failure from semantic score."
+      ],
+      "outputSelectors": [
+        {
+          "pointer": "/reply/candidate/article/bodyMarkdown",
+          "meaning": "Proposed revised article"
+        },
+        {
+          "pointer": "/reply/candidate/article/claimBindings",
+          "meaning": "Exact source-bound claims"
+        },
+        {
+          "pointer": "/reply/applicable",
+          "meaning": "Native applicability flag"
+        },
+        {
+          "pointer": "/reply/preparationError",
+          "meaning": "Validation reason if blocked"
+        },
+        {
+          "pointer": "/conversation/turns",
+          "meaning": "Actual persisted revision chat turn"
+        },
+        {
+          "pointer": "/invariants",
+          "meaning": "Base revision and byte hash unchanged"
+        }
+      ],
+      "invariants": [
+        "baseRevisionUnchanged, baseHashUnchanged, publicationStateUnchanged",
+        "Applicable true required for full functional success; keep blocked result visible"
+      ],
+      "observableOutput": "Native revision-chat proposal with final article, applicable status and unchanged reviewed revision 2."
+    }
+  ]
+}
