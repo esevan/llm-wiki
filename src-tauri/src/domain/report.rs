@@ -389,8 +389,10 @@ fn supported(claim: &InputClaim, source: &Source, task_id: &str, intent: Intent,
         && !text.is_empty()
         && text.chars().count() <= 500
         && (claim.status == "confirmed" || (allow_writer_grounded && claim.status == "writer_grounded"))
-        && !hesitation(text)
-        && !hesitation(quote)
+        // Default retains the historical lexical filter. The declarative
+        // writer-grounded workflow owns epistemic judgment, including
+        // recorded pending decisions; native keeps exact source/numeric checks.
+        && (allow_writer_grounded || (!hesitation(text) && !hesitation(quote)))
         && digits(text)
             .iter()
             .all(|digit| digits(quote).contains(digit))

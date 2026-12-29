@@ -2,6 +2,6 @@ id: report_writer_grounded
 type: atomic
 contract: report_writer
 contract_version: 1
-version: 1
+version: 2
 model_task: report_writing
 user_profile: true

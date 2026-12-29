@@ -497,11 +497,14 @@ async fn execute_report_task(
                 );
                 // First validate identifiers / quote bindings locally, then independently
                 // check semantic support. The verifier can only remove, never add, prose.
-                let screened = report::candidate(
+                let writer_grounded = workflow.steps().iter().any(|node|
+                    node.native.as_deref() == Some("finalize_writer_grounded"));
+                let screened = report::candidate_with_mode(
                     request,
                     sources,
                     serde_json::from_value(serde_json::to_value(&output).map_err(err)?)
                         .map_err(err)?,
+                    writer_grounded,
                 )
                 .map_err(|_| ResponseStage::Draft.invalid("section_contract"))?;
                 eligible = screened
@@ -2971,7 +2974,7 @@ mod tests {
         let (_root, app) = fixture();
         let conn = database::open(&app.db_path).unwrap();
         task_fixture(&conn, "choose", "in_progress");
-        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('fixture','choose','Recorded 12 migrations.','2025-10-01')", []).unwrap();
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('fixture','choose','Recorded 12 migrations. Supplier proposed $35 discount, not confirmed. Purchasing remains blocked pending written approval.','2025-10-01')", []).unwrap();
         let input = projected_request("choose");
         let request: Request = serde_json::from_value(input.clone()).unwrap();
         let sources = WikiEvidenceCollector.collect(&conn, &request, 65_536).unwrap();
@@ -2985,6 +2988,9 @@ mod tests {
         let (base_url, observed) = crate::workflow_foundation::structured_output::test_server::serve(
             json!({"sections":[{"blockId":"task","heading":"Invented heading","claimIds":[],"claims":[
                 claim("supported","confirmed","Recorded 12 migrations."),
+                claim("pending-discount","confirmed","Supplier proposed $35 discount, not confirmed."),
+                claim("approval-gate","confirmed","Purchasing remains blocked pending written approval."),
+                json!({"id":"wrong-number","status":"confirmed","kind":"fact","text":"Supplier proposed $36 discount.","sourceId":source.id,"quote":"Supplier proposed $35 discount, not confirmed."}),
                 claim("unsupported","confirmed","Invented 99 migrations."),
                 claim("raw-native","writer_grounded","Recorded 12 migrations.")
             ]}]}),
@@ -2996,10 +3002,13 @@ mod tests {
         assert_eq!(response.status,200,"{}",response.body);
         let report = wait_for(&app, &id, "saved").await;
         let evidence = report["evidence"].as_array().unwrap();
-        assert_eq!(evidence.len(), 1);
-        assert_eq!(evidence[0]["verificationMode"], "writer_grounded");
+        assert_eq!(evidence.len(), 3);
+        assert!(evidence.iter().all(|row| row["verificationMode"] == "writer_grounded"));
         let md = report["markdown"].as_str().unwrap();
         assert!(md.contains("Recorded 12 migrations."));
+        assert!(md.contains("Supplier proposed $35 discount, not confirmed."));
+        assert!(md.contains("Purchasing remains blocked pending written approval."));
+        assert!(!md.contains("$36"));
         assert!(!md.contains("Invented"));
         let notes = report["reviewNotes"].as_array().unwrap();
         assert!(notes.iter().any(|note| note["code"]=="writer_grounded_report"));

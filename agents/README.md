@@ -195,7 +195,12 @@ quote, period and scope, and each rendered binding records
 `verificationMode: writer_grounded`. The extra-section selector can only
 select these existing structurally admissible claims; it cannot invent new
 ones. Final presentation is a typed no-op. Default retains independent
-review and its existing rendering and provenance behavior.
+review and its existing rendering and provenance behavior. The experimental
+writer owns the distinction between speculation and explicitly recorded pending
+conditions; the native word-list filter no longer discards those source quotes
+in this profile. Exact quote identity, numeric literals, task scope, date,
+source kind, and report storage checks still apply. Neither verification nor
+purchase approval is manufactured.
 
 Knowledge uses the same full immutable source snapshot, writing strategy
 and canonical article contract. The transport deduplicates identical
