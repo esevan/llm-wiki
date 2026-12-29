@@ -533,7 +533,7 @@ pub(crate) async fn prepare(
 ) -> Result<Value, String> {
     let routes = crate::agents::profiles::resolve(settings)?;
     let workflow_id = routes.workflow("reference_aware_preview")?;
-    let fast_requested = workflow_id == "reference_aware_preview_fast";
+    let fast_requested = workflow_id == "reference_aware_preview_fast_workflow";
     if fast_requested && fast_eligible(db, input)? {
         let start = std::time::Instant::now();
         match prepare_flow(db, settings, vault_root, semantic, input, &routes, true).await {
@@ -570,13 +570,10 @@ async fn prepare_flow(
     let images = input["images"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let task = string(input, "modelTask")?;
     let declaration =
-        if !fast && routes.workflow("reference_aware_preview")? == "reference_aware_preview_fast" {
+        if !fast && routes.workflow("reference_aware_preview")? == "reference_aware_preview_fast_workflow" {
             // An explicit reference guard or invalid experimental response returns
             // to the embedded baseline, not the profile-selected fast workflow.
-            include_str!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../workflows/reference_aware_preview.yaml"
-            ))
+            crate::agents::workflow_declaration("reference_aware_preview_workflow")?
         } else {
             routes.workflow_declaration("reference_aware_preview")?
         };
@@ -642,8 +639,7 @@ async fn prepare_flow(
             }
             continue;
         }
-        let agent = routes
-            .agent(step.agent_id()?)?
+        let agent = step.agent_id()?
             .parse::<PromptId>()
             .map_err(|e| e.to_string())?;
         match step.id.as_str() {

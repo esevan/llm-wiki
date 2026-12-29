@@ -394,7 +394,8 @@ pub fn build_prompt(id: PromptId, input: &Value) -> Result<BuiltPrompt, Contract
         }
     }
     let context = input.get("context").cloned().unwrap_or(Value::Null);
-    let mut content = definition.instructions.to_owned();
+    let mut content = crate::agents::operation_prompt(id.as_str())
+        .map_err(|e| ContractError::new("invalid_agent", e))?;
     let agent = crate::agents::definition(id.as_str())
         .map_err(|e| ContractError::new("invalid_agent", e))?;
     for name in &agent.policies {

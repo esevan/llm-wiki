@@ -1,0 +1,15 @@
+id: report_task_workflow
+type: workflow
+contract: report_task
+contract_version: 1
+version: 1
+steps:
+  - id: draft
+    agent: report_writer
+  - id: screen
+    native: screen_draft
+    depends_on: [draft]
+  - id: verify
+    agent: report_verifier
+    depends_on: [screen]
+    when: eligible_claims

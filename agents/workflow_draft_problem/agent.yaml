@@ -1,10 +1,8 @@
 id: workflow_draft_problem
+type: atomic
+contract: workflow_draft_problem
+contract_version: 1
 version: 1
-operation_kind: user_generation
-response: json_schema
 model_task: solution_drafting
-required_input: [context]
-required_output: [validation_criteria]
-schema: workflow_draft_problem
 policies: [first_person]
 user_profile: true

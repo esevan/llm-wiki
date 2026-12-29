@@ -1,10 +1,8 @@
 id: work_log_distillation
+type: atomic
+contract: work_log_distillation
+contract_version: 1
 version: 8
-operation_kind: work_log_distillation
-response: json_schema
 model_task: work_log_distillation
-required_input: [context]
-required_output: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
-schema: work_log_distillation
 prompt_policy: distillation_contract
 wire_policy: wire_revisions

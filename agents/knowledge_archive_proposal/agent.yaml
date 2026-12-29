@@ -1,8 +1,6 @@
 id: knowledge_archive_proposal
+type: atomic
+contract: knowledge_archive_proposal
+contract_version: 1
 version: 1
-operation_kind: user_generation
-response: json_schema
 model_task: knowledge_draft
-required_input: [context]
-required_output: [outcome, path, rationale]
-schema: knowledge_archive_proposal

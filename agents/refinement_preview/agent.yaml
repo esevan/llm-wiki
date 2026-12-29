@@ -1,11 +1,9 @@
 id: refinement_preview
+type: atomic
+contract: refinement_preview
+contract_version: 1
 version: 2
-operation_kind: user_generation
-response: json_schema
 model_task: capture_assistance
-required_input: [context]
-required_output: [proposals]
-schema: refinement_preview
 policies: [first_person]
 wire_policy: wire_sparse_patch
 user_profile: true

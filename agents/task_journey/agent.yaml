@@ -1,8 +1,6 @@
 id: task_journey
+type: atomic
+contract: task_journey
+contract_version: 1
 version: 1
-operation_kind: user_generation
-response: json_schema
 model_task: lineage_inference
-required_input: [context]
-required_output: [titles, relationships]
-schema: task_journey

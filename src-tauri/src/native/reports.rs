@@ -211,7 +211,7 @@ async fn model_json<T: serde::de::DeserializeOwned>(
             context["userProfile"] = profile;
         }
     }
-    let instructions = agents::instructions(agent_id)?;
+    let instructions = agents::operation_prompt(agent_id)?;
     let context = context.to_string();
     if context.len() + instructions.len() > settings::context_size_bytes(settings_path)? {
         return Err("context_limit".into());
@@ -2498,7 +2498,7 @@ mod tests {
         );
         assert_eq!(
             sent["messages"][0]["content"].as_str().unwrap().trim(),
-            agents::instructions("report_cleanup").unwrap().trim(),
+            agents::operation_prompt("report_cleanup").unwrap().trim(),
         );
         assert!(!sent.to_string().contains("DELETED_MARKER"));
         assert!(!sent.to_string().contains("GENERATION_MARKER"));
@@ -2584,7 +2584,7 @@ mod tests {
                 assert_eq!(request["response_format"]["type"], "json_object");
                 assert_eq!(
                     request["messages"][0]["content"].as_str().unwrap().trim(),
-                    agents::instructions(declared_agent).unwrap().trim(),
+                    agents::operation_prompt(declared_agent).unwrap().trim(),
                 );
                 let output = if let Some(fragment) = fragment {
                     scanned_bytes += fragment.len();
@@ -2737,7 +2737,7 @@ mod tests {
         assert_eq!(sent["response_format"]["type"], "json_object");
         assert_eq!(
             sent["messages"][0]["content"].as_str().unwrap().trim(),
-            agents::instructions("report_writer").unwrap().trim(),
+            agents::operation_prompt("report_writer").unwrap().trim(),
         );
     }
 

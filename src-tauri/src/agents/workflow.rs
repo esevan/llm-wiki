@@ -9,6 +9,10 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct Workflow {
     pub id: String,
     pub version: u32,
+    #[serde(rename = "type")]
+    kind: super::AgentKind,
+    pub contract: String,
+    pub contract_version: u32,
     steps: Vec<Step>,
 }
 
@@ -32,30 +36,74 @@ fn identifier(value: &str) -> bool {
 }
 
 impl Workflow {
-    /// A workflow is an ordered DAG; dependencies must refer to earlier
-    /// declared steps. Native handlers and condition names are capability
-    /// allowlists owned by the domain, not defined by the manifest itself.
-    pub(crate) fn parse_for(
-        declaration: &str,
-        allowed_native: &[&str],
-        allowed_flags: &[&str],
-    ) -> Result<Self, String> {
-        let workflow: Self = serde_yaml::from_str(declaration)
+    /// Parse the workflow agent's manifest and sort its DAG deterministically.
+    /// Declaration order is only the tie-breaker between ready nodes; edges may
+    /// refer to nodes declared later. Reject missing, duplicate, self and cyclic
+    /// edges before any native handler can run.
+    pub(crate) fn manifest(declaration: &str) -> Result<Self, String> {
+        let mut workflow: Self = serde_yaml::from_str(declaration)
             .map_err(|e| format!("invalid_workflow_declaration: {e}"))?;
+        let contract = super::contracts::get(&workflow.contract, workflow.contract_version)?;
         if !identifier(&workflow.id)
+            || workflow.kind != super::AgentKind::Workflow
+            || contract.output.format != super::ResponseKind::NativeWorkflow
             || workflow.version == 0
             || workflow.steps.is_empty()
             || workflow.steps.len() > 64
         {
             return Err("invalid_workflow_header".into());
         }
-        let mut earlier = HashSet::new();
+        let mut ids = HashSet::new();
         for step in &workflow.steps {
-            if !identifier(&step.id) || earlier.contains(step.id.as_str()) {
+            if !identifier(&step.id) || !ids.insert(step.id.clone()) {
                 return Err(format!("invalid_workflow_step: {}", step.id));
             }
             match (&step.agent, &step.native) {
-                (Some(agent), None) if identifier(agent) && super::instructions(agent).is_ok() => {}
+                (Some(agent), None) if identifier(agent) => {}
+                (None, Some(native)) if identifier(native) => {}
+                _ => return Err(format!("invalid_workflow_handler: {}", step.id)),
+            }
+        }
+        for step in &workflow.steps {
+            let mut dependencies = HashSet::new();
+            if step.depends_on.iter().any(|dependency| {
+                dependency == &step.id
+                    || !ids.contains(dependency)
+                    || !dependencies.insert(dependency)
+            }) {
+                return Err(format!("invalid_workflow_dependency: {}", step.id));
+            }
+        }
+        let mut pending = std::mem::take(&mut workflow.steps);
+        let mut resolved = HashSet::new();
+        while !pending.is_empty() {
+            let position = pending
+                .iter()
+                .position(|step| {
+                    step.depends_on
+                        .iter()
+                        .all(|dependency| resolved.contains(dependency))
+                })
+                .ok_or("workflow_dependency_cycle")?;
+            let step = pending.remove(position);
+            resolved.insert(step.id.clone());
+            workflow.steps.push(step);
+        }
+        Ok(workflow)
+    }
+
+    /// Domain-owned native handlers and condition names are capability
+    /// allowlists; declarations cannot introduce code or bypass validation.
+    /// A skipped conditional step is evaluated as skipped before its successors.
+    pub(crate) fn parse_for(
+        declaration: &str,
+        allowed_native: &[&str],
+        allowed_flags: &[&str],
+    ) -> Result<Self, String> {
+        let workflow = Self::manifest(declaration)?;
+        for step in &workflow.steps {
+            match (&step.agent, &step.native) {
+                (Some(agent), None) if super::instructions(agent).is_ok() => {}
                 (None, Some(native)) if allowed_native.contains(&native.as_str()) => {}
                 _ => return Err(format!("invalid_workflow_handler: {}", step.id)),
             }
@@ -66,13 +114,6 @@ impl Workflow {
             {
                 return Err(format!("unknown_workflow_condition: {}", step.id));
             }
-            let mut dependencies = HashSet::new();
-            if step.depends_on.iter().any(|dependency| {
-                !earlier.contains(dependency.as_str()) || !dependencies.insert(dependency.as_str())
-            }) {
-                return Err(format!("invalid_workflow_dependency: {}", step.id));
-            }
-            earlier.insert(step.id.as_str());
         }
         Ok(workflow)
     }
@@ -114,6 +155,9 @@ mod tests {
 
     const VALID: &str = r#"
 id: example
+type: workflow
+contract: reference_aware_preview
+contract_version: 1
 version: 1
 steps:
   - id: plan
@@ -146,11 +190,39 @@ steps:
     }
 
     #[test]
-    fn rejects_ambiguous_handlers_unbound_conditions_and_forward_dependencies() {
+    fn dag_accepts_forward_edges_and_orders_dependencies_before_consumers() {
+        let unordered = r#"
+id: unordered
+type: workflow
+contract: reference_aware_preview
+contract_version: 1
+version: 1
+steps:
+  - id: finish
+    agent: work_preview_finalizer
+    depends_on: [plan, lookup]
+  - id: lookup
+    native: local_search
+    depends_on: [plan]
+  - id: independent
+    agent: work_preview_planner
+  - id: plan
+    agent: work_preview_planner
+"#;
+        let flow = Workflow::parse_for(unordered, &["local_search"], &[]).unwrap();
+        let ids: Vec<_> = flow.steps().iter().map(|step| step.id.as_str()).collect();
+        assert_eq!(ids, ["independent", "plan", "lookup", "finish"]);
+    }
+
+    #[test]
+    fn rejects_ambiguous_handlers_unbound_conditions_and_invalid_edges() {
         assert!(Workflow::parse_for(VALID, &[], &["has_evidence"]).is_err());
         assert!(Workflow::parse_for(VALID, &["local_search"], &[]).is_err());
         for invalid in [
             VALID.replace("depends_on: [plan]", "depends_on: [finalize]"),
+            VALID.replace("depends_on: [plan]", "depends_on: [retrieve]"),
+            VALID.replace("depends_on: [plan]", "depends_on: [missing]"),
+            VALID.replace("contract_version: 1", "contract_version: 99"),
             VALID.replace("id: retrieve", "id: plan"),
             VALID.replace(
                 "agent: work_preview_planner",

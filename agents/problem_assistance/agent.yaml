@@ -1,7 +1,6 @@
 id: problem_assistance
+type: atomic
+contract: problem_assistance
+contract_version: 1
 version: 1
-response: stream_text
 model_task: problem_assistance
-required_input: []
-required_output: []
-schema: stream_text

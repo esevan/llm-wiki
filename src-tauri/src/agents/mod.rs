@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{collections::HashMap, path::Path, sync::OnceLock};
 use tokio_util::sync::CancellationToken;
 
+pub(crate) mod contracts;
 pub(crate) mod profiles;
 mod structured;
 pub(crate) mod workflow;
@@ -23,34 +24,96 @@ pub(crate) enum ResponseKind {
     JsonSchema,
     JsonObject,
     StreamText,
+    NativeWorkflow,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AgentKind {
+    Atomic,
+    Workflow,
+}
+
+// Claude Code's interoperable frontmatter and instructions live in AGENT.md.
+// These adjacent application bindings are not part of that external format.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct AtomicManifest {
+    id: String,
+    #[serde(rename = "type")]
+    kind: AgentKind,
+    version: u32,
+    contract: String,
+    contract_version: u32,
+    model_task: String,
+    #[serde(default)]
+    prompt_policy: Option<String>,
+    #[serde(default)]
+    policies: Vec<String>,
+    #[serde(default)]
+    wire_policy: Option<String>,
+    #[serde(default)]
+    user_profile: bool,
+}
+
+#[derive(Debug)]
 pub(crate) struct AgentDefinition {
     pub(crate) id: String,
     pub(crate) version: u32,
     pub(crate) model_task: String,
     pub(crate) response: ResponseKind,
     pub(crate) schema: String,
-    #[serde(default)]
     operation_kind: Option<OperationKind>,
     pub(crate) required_input: Vec<String>,
     pub(crate) required_output: Vec<String>,
-    #[serde(default)]
-    prompt_policy: Option<String>,
-    #[serde(default)]
     pub(crate) policies: Vec<String>,
-    #[serde(default)]
     wire_policy: Option<String>,
-    #[serde(default)]
     pub(crate) user_profile: bool,
+    contract: String,
+    contract_version: u32,
 }
 
 struct Agent {
     definition: AgentDefinition,
     instructions: &'static str,
     typed: Option<PromptDefinition>,
+}
+
+enum RegisteredAgent {
+    Atomic(Agent),
+    Workflow {
+        contract: String,
+        contract_version: u32,
+        declaration: &'static str,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+struct ClaudeFrontmatter {
+    name: String,
+    description: String,
+}
+
+fn claude_prompt(source: &'static str, id: &str) -> Result<&'static str, String> {
+    // Parse actual Claude Code Markdown frontmatter; don't send it to the LLM.
+    let (header, body) = source
+        .strip_prefix("---\n")
+        .and_then(|tail| tail.split_once("\n---\n"))
+        .ok_or_else(|| format!("{id}: missing Claude Code frontmatter"))?;
+    let meta: ClaudeFrontmatter = serde_yaml::from_str(header)
+        .map_err(|e| format!("{id}: invalid agent frontmatter: {e}"))?;
+    if meta.name.is_empty()
+        || meta.name.len() > 256
+        || !meta
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || meta.description.trim().is_empty()
+        || body.trim().is_empty()
+    {
+        return Err(format!("{id}: invalid Claude Code agent"));
+    }
+    Ok(trim_file_ending(body))
 }
 
 fn valid_id(id: &str) -> bool {
@@ -89,40 +152,51 @@ fn static_fields(fields: &[String]) -> &'static [&'static str] {
     Box::leak(fields.into_boxed_slice())
 }
 
-fn load_catalog() -> Result<HashMap<String, Agent>, String> {
+fn load_catalog() -> Result<HashMap<String, RegisteredAgent>, String> {
     let mut agents = HashMap::new();
     for &(directory, metadata, prompt) in BUILTIN_AGENTS {
-        let definition: AgentDefinition =
-            serde_yaml::from_str(metadata).map_err(|error| format!("{directory}: {error}"))?;
-        if definition.id != directory
-            || !valid_id(&definition.id)
-            || !valid_id(&definition.model_task)
-            || definition.version == 0
-            || definition
-                .required_input
-                .iter()
-                .chain(&definition.required_output)
-                .any(|s| s.is_empty())
-        {
-            return Err(format!("invalid agent metadata: {directory}"));
-        }
-        let instructions = match definition.prompt_policy.as_deref() {
-            Some(id) if prompt.trim().is_empty() => policy(id)?,
-            Some(_) => return Err(format!("{directory}: choose prompt.md or prompt_policy")),
-            None => trim_file_ending(prompt),
-        };
-        if instructions.trim().is_empty() {
-            return Err(format!("empty agent prompt: {directory}"));
-        }
-        for id in definition
-            .policies
-            .iter()
-            .chain(definition.wire_policy.iter())
-        {
-            policy(id)?;
-        }
-        let typed = match definition.response {
-            ResponseKind::JsonSchema => {
+        let registered = if let Some(prompt) = prompt {
+            let manifest: AtomicManifest =
+                serde_yaml::from_str(metadata).map_err(|error| format!("{directory}: {error}"))?;
+            let contract = contracts::get(&manifest.contract, manifest.contract_version)?;
+            if manifest.id != directory
+                || manifest.kind != AgentKind::Atomic
+                || !valid_id(directory)
+                || !valid_id(&manifest.model_task)
+                || manifest.version == 0
+                || contract.output.format == ResponseKind::NativeWorkflow
+            {
+                return Err(format!("invalid atomic agent metadata: {directory}"));
+            }
+            let instructions = claude_prompt(prompt, directory)?;
+            if let Some(id) = &manifest.prompt_policy {
+                // Portable source includes the same shared policy text. Keep one
+                // canonical policy and fail closed if its exported body drifts.
+                if instructions != policy(id)? {
+                    return Err(format!(
+                        "{directory}: AGENT.md differs from shared prompt policy"
+                    ));
+                }
+            }
+            for id in manifest.policies.iter().chain(manifest.wire_policy.iter()) {
+                policy(id)?;
+            }
+            let definition = AgentDefinition {
+                id: manifest.id,
+                version: manifest.version,
+                model_task: manifest.model_task,
+                response: contract.output.format,
+                schema: contract.output.schema.clone(),
+                operation_kind: contract.operation_kind,
+                required_input: contract.input.required.clone(),
+                required_output: contract.output.required.clone(),
+                policies: manifest.policies,
+                wire_policy: manifest.wire_policy,
+                user_profile: manifest.user_profile,
+                contract: manifest.contract,
+                contract_version: manifest.contract_version,
+            };
+            let typed = if definition.response == ResponseKind::JsonSchema {
                 let id: PromptId = definition
                     .schema
                     .parse()
@@ -130,9 +204,8 @@ fn load_catalog() -> Result<HashMap<String, Agent>, String> {
                 let operation_kind = definition.operation_kind.ok_or_else(|| {
                     format!("{directory}: operation_kind required for native schema")
                 })?;
-                // Only the original definition owns the persisted typed prompt
-                // identity. Additional agents may reuse a native schema without
-                // adding a Rust enum case or silently changing its provenance.
+                // Existing typed domain workers persist this concrete prompt.
+                // Sharing a contract never silently changes that identity.
                 if id.as_str() == directory {
                     Some(PromptDefinition {
                         id,
@@ -145,38 +218,74 @@ fn load_catalog() -> Result<HashMap<String, Agent>, String> {
                 } else {
                     None
                 }
+            } else {
+                None
+            };
+            RegisteredAgent::Atomic(Agent {
+                definition,
+                instructions,
+                typed,
+            })
+        } else {
+            let workflow = workflow::Workflow::manifest(metadata)?;
+            if workflow.id != directory {
+                return Err(format!(
+                    "workflow agent directory differs from identity: {directory}"
+                ));
             }
-            ResponseKind::JsonObject if definition.schema == "json_object" => None,
-            ResponseKind::StreamText if definition.schema == "stream_text" => None,
-            _ => return Err(format!("{directory}: response and schema differ")),
+            RegisteredAgent::Workflow {
+                contract: workflow.contract,
+                contract_version: workflow.contract_version,
+                declaration: metadata,
+            }
         };
-        let id = definition.id.clone();
-        if agents
-            .insert(
-                id.clone(),
-                Agent {
-                    definition,
-                    instructions,
-                    typed,
-                },
-            )
-            .is_some()
-        {
-            return Err(format!("duplicate agent: {id}"));
+        if agents.insert(directory.to_owned(), registered).is_some() {
+            return Err(format!("duplicate agent: {directory}"));
         }
     }
     Ok(agents)
 }
 
-fn catalog() -> &'static HashMap<String, Agent> {
-    static CATALOG: OnceLock<HashMap<String, Agent>> = OnceLock::new();
+fn catalog() -> &'static HashMap<String, RegisteredAgent> {
+    static CATALOG: OnceLock<HashMap<String, RegisteredAgent>> = OnceLock::new();
     CATALOG.get_or_init(|| load_catalog().expect("invalid embedded agent catalog"))
 }
 
-fn agent(id: &str) -> Result<&'static Agent, String> {
+fn registered(id: &str) -> Result<&'static RegisteredAgent, String> {
     catalog()
         .get(id)
         .ok_or_else(|| format!("unknown agent: {id}"))
+}
+
+fn agent(id: &str) -> Result<&'static Agent, String> {
+    match registered(id)? {
+        RegisteredAgent::Atomic(agent) => Ok(agent),
+        RegisteredAgent::Workflow { .. } => {
+            Err(format!("workflow agent requires domain runner: {id}"))
+        }
+    }
+}
+
+pub(crate) fn agent_contract(id: &str) -> Result<(&str, u32, AgentKind), String> {
+    Ok(match registered(id)? {
+        RegisteredAgent::Atomic(a) => (
+            &a.definition.contract,
+            a.definition.contract_version,
+            AgentKind::Atomic,
+        ),
+        RegisteredAgent::Workflow {
+            contract,
+            contract_version,
+            ..
+        } => (contract, *contract_version, AgentKind::Workflow),
+    })
+}
+
+pub(crate) fn workflow_declaration(id: &str) -> Result<&'static str, String> {
+    match registered(id)? {
+        RegisteredAgent::Workflow { declaration, .. } => Ok(declaration),
+        RegisteredAgent::Atomic(_) => Err(format!("not a workflow agent: {id}")),
+    }
 }
 
 pub(crate) fn definition(id: &str) -> Result<&'static AgentDefinition, String> {
@@ -185,6 +294,22 @@ pub(crate) fn definition(id: &str) -> Result<&'static AgentDefinition, String> {
 
 pub(crate) fn instructions(id: &str) -> Result<&'static str, String> {
     Ok(agent(id)?.instructions)
+}
+
+/// Render the fixed operation template with the selected implementation's
+/// Claude Code strategy. The context and the structured wire schema are
+/// supplied separately by the domain/transport; data cannot alter this template.
+pub(crate) fn operation_prompt(id: &str) -> Result<String, String> {
+    let selected = agent(id)?;
+    let operation = contracts::get(
+        &selected.definition.contract,
+        selected.definition.contract_version,
+    )?;
+    let template = operation
+        .prompt_template
+        .as_deref()
+        .ok_or("atomic operation prompt template required")?;
+    Ok(template.replacen("{{agent}}", selected.instructions, 1))
 }
 
 pub(crate) fn prompt_definition(id: PromptId) -> &'static PromptDefinition {
@@ -222,7 +347,7 @@ impl AgentController {
 
     pub(crate) fn for_agent(settings_path: &Path, id: &str) -> Result<Self, String> {
         let routes = profiles::resolve(settings_path)?;
-        let target = routes.agent(id)?;
+        let target = routes.atomic_agent(id)?;
         let model_task = &definition(target)?.model_task;
         let (base, model, key) =
             crate::native::settings::provider_credentials_for(settings_path, model_task)?;
@@ -255,7 +380,7 @@ impl AgentController {
     pub(crate) fn route_slot<'a>(&'a self, id: &'a str) -> Result<&'a str, String> {
         self.routes
             .as_ref()
-            .map_or(Ok(id), |routes| routes.agent(id))
+            .map_or(Ok(id), |routes| routes.atomic_agent(id))
     }
 
     pub(crate) fn model(&self) -> &str {
@@ -324,7 +449,7 @@ impl AgentController {
             Value::String(s) => s,
             value => value.to_string(),
         };
-        let prompt = format!("{}{suffix}", instructions(id)?);
+        let prompt = format!("{}{suffix}", operation_prompt(id)?);
         let mut request = json!({"model":self.model,"response_format":{"type":"json_object"},"messages":[{"role":"system","content":prompt},{"role":"user","content":context}]});
         if let Some(extras) = extras.as_object() {
             for (key, value) in extras {
@@ -344,8 +469,9 @@ impl AgentController {
         if definition(id)?.response != ResponseKind::StreamText {
             return Err(format!("not a streaming agent: {id}"));
         }
+        let expected = operation_prompt(id)?;
         if messages.pointer("/0/role").and_then(Value::as_str) != Some("system")
-            || messages.pointer("/0/content").and_then(Value::as_str) != Some(instructions(id)?)
+            || messages.pointer("/0/content").and_then(Value::as_str) != Some(expected.as_str())
         {
             return Err(format!(
                 "{id}: assembled messages must begin with declared prompt"
@@ -383,7 +509,7 @@ impl AgentController {
                         .map_err(|e| e.to_string())?
                         .content
                 } else {
-                    let mut prompt = instructions(id)?.to_owned();
+                    let mut prompt = operation_prompt(id)?;
                     for name in &definition.policies {
                         let fragment = policy(name)?;
                         if !fragment.starts_with('\n') {
@@ -412,7 +538,9 @@ impl AgentController {
                 self.json_body_for_target(id, input["context"].clone(), Value::Null, "")?,
                 None,
             ),
-            ResponseKind::StreamText => return Err(format!("not a JSON agent: {id}")),
+            ResponseKind::StreamText | ResponseKind::NativeWorkflow => {
+                return Err(format!("not a JSON agent: {id}"))
+            }
         };
         let response = self.send(body, token).await?;
         if !response.status().is_success() {
@@ -506,6 +634,123 @@ mod tests {
         assert!(BUILTIN_AGENTS.len() > crate::workflow_foundation::ALL_PROMPT_IDS.len());
     }
 
+    #[test]
+    fn every_operation_has_independent_versioned_compatible_agent_and_transport() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let routes = profiles::load_resolved(&settings, "default").unwrap();
+        let controller = AgentController::new(
+            reqwest::Client::new(),
+            "http://127.0.0.1:1".into(),
+            "fixture".into(),
+            "fixture-key".into(),
+        );
+        for (operation, contract) in contracts::all() {
+            let agent = routes.agent(operation).unwrap();
+            let (declared, version, kind) = agent_contract(agent).unwrap();
+            assert_eq!(declared, operation);
+            assert_eq!(version, contract.version);
+            if kind == AgentKind::Workflow {
+                assert_eq!(contract.output.format, ResponseKind::NativeWorkflow);
+                let graph = workflow::Workflow::parse_for(
+                    routes.workflow_declaration(operation).unwrap(),
+                    &[
+                        "prepare_knowledge_evidence",
+                        "save_private_draft",
+                        "retrieve_exact_references",
+                        "save_reply_and_enqueue_preview",
+                        "task_workflows",
+                        "screen_approved",
+                        "assemble_candidate",
+                        "screen_draft",
+                    ],
+                    &[
+                        "has_references",
+                        "requires_finalizer",
+                        "compression_needed",
+                        "candidate_evidence",
+                        "eligible_claims",
+                    ],
+                )
+                .unwrap();
+                assert_eq!(graph.contract, *operation);
+                assert!(!graph.steps().is_empty());
+                continue;
+            }
+            let strategy = instructions(agent).unwrap();
+            let composed = operation_prompt(agent).unwrap();
+            assert!(composed.contains(strategy));
+            assert!(composed.contains(&format!("Operation contract ({operation}@{version})")));
+            assert!(!composed.contains("{{agent}}"));
+            let context = json!({});
+            match contract.output.format {
+                ResponseKind::JsonSchema => {
+                    let id = contract.output.schema.parse::<PromptId>().unwrap();
+                    let prompt =
+                        crate::workflow_foundation::build_prompt(id, &json!({"context":context}))
+                            .unwrap();
+                    let body = controller
+                        .structured_body(id, &context, json!(prompt.content))
+                        .unwrap();
+                    assert_eq!(body["response_format"]["type"], "json_schema");
+                    assert_eq!(
+                        body["response_format"]["json_schema"]["name"],
+                        contract.output.schema
+                    );
+                    assert_eq!(body["response_format"]["json_schema"]["strict"], true);
+                }
+                ResponseKind::JsonObject => {
+                    let body = controller.json_body(agent, context, Value::Null).unwrap();
+                    assert_eq!(body["response_format"]["type"], "json_object");
+                    assert_eq!(body["messages"][0]["content"], composed);
+                    assert!(controller
+                        .json_body(agent, Value::Null, Value::Null)
+                        .is_err());
+                }
+                ResponseKind::StreamText => {
+                    let messages = json!([{"role":"system","content":composed},{"role":"user","content":"fixture"}]);
+                    let body = controller.stream_body(agent, messages.clone()).unwrap();
+                    assert_eq!(body["messages"], messages);
+                    assert_eq!(body["stream"], true);
+                    assert!(controller
+                        .stream_body(agent, json!([{"role":"system","content":strategy}]))
+                        .is_err());
+                }
+                ResponseKind::NativeWorkflow => unreachable!(),
+            }
+        }
+    }
+
+    #[test]
+    fn atomic_strategy_uses_claude_code_frontmatter_without_passing_it_to_model() {
+        const CLAUDE_FIXTURE: &str = "---\nname: code-reviewer\ndescription: Reviews code for quality and best practices\n---\nReview changes and provide actionable findings.\n";
+        assert_eq!(
+            claude_prompt(CLAUDE_FIXTURE, "fixture").unwrap(),
+            "Review changes and provide actionable findings."
+        );
+        assert!(
+            claude_prompt("---\nname: not good\ndescription: x\n---\nbody", "fixture").is_err()
+        );
+        assert!(claude_prompt("---\nname: missing-description\n---\nbody", "fixture").is_err());
+        let mut names = std::collections::HashSet::new();
+        for &(id, _, prompt) in BUILTIN_AGENTS {
+            if let Some(source) = prompt {
+                let (header, _) = source
+                    .strip_prefix("---\n")
+                    .unwrap()
+                    .split_once("\n---\n")
+                    .unwrap();
+                let meta: ClaudeFrontmatter = serde_yaml::from_str(header).unwrap();
+                assert!(names.insert(meta.name));
+                assert_eq!(
+                    claude_prompt(source, id).unwrap(),
+                    instructions(id).unwrap()
+                );
+                assert!(!operation_prompt(id).unwrap().starts_with("---\n"));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn generic_json_agent_invokes_by_string_id_and_checks_declared_output() {
         use crate::workflow_foundation::structured_output::test_server;
@@ -520,7 +765,7 @@ mod tests {
             assert_eq!(sent["response_format"]["type"], "json_object");
             assert_eq!(
                 sent["messages"][0]["content"],
-                instructions("report_writer").unwrap()
+                operation_prompt("report_writer").unwrap()
             );
             if candidate.get("sections").is_some() {
                 assert_eq!(result.unwrap(), candidate);
@@ -540,7 +785,7 @@ mod tests {
             "fixture".into(),
             "key".into(),
         );
-        assert!(!instructions("report_writer").unwrap().is_empty());
+        assert!(!operation_prompt("report_writer").unwrap().is_empty());
         assert!(controller
             .json_body(
                 "report_writer",
@@ -555,7 +800,7 @@ mod tests {
         assert_eq!(request["response_format"]["type"], "json_object");
         assert_eq!(
             request["messages"][0]["content"],
-            instructions("report_writer").unwrap()
+            operation_prompt("report_writer").unwrap()
         );
         assert!(controller
             .json_body("report_writer", Value::Null, Value::Null)

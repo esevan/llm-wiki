@@ -1,9 +1,7 @@
 id: user_generation
+type: atomic
+contract: user_generation
+contract_version: 1
 version: 1
-operation_kind: user_generation
-response: json_schema
 model_task: user_generation
-required_input: [context]
-required_output: [proposal]
-schema: user_generation
 wire_policy: wire_generic

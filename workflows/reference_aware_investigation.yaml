@@ -1,9 +1,0 @@
-id: reference_aware_investigation
-version: 1
-steps:
-  - id: retrieve
-    native: retrieve_exact_references
-  - id: investigate
-    agent: work_preview_investigation
-    depends_on: [retrieve]
-    when: has_references

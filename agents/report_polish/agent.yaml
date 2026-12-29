@@ -1,7 +1,6 @@
 id: report_polish
+type: atomic
+contract: report_polish
+contract_version: 1
 version: 1
-response: json_object
 model_task: report_writing
-required_input: [context]
-required_output: [transitions]
-schema: json_object

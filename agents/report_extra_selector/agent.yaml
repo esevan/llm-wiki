@@ -1,7 +1,6 @@
 id: report_extra_selector
+type: atomic
+contract: report_extra_selector
+contract_version: 1
 version: 1
-response: json_object
 model_task: report_writing
-required_input: [context]
-required_output: [claimIds]
-schema: json_object

@@ -1,8 +1,6 @@
 id: work_preview_reply
+type: atomic
+contract: work_preview_reply
+contract_version: 1
 version: 2
-operation_kind: user_generation
-response: json_schema
 model_task: capture_assistance
-required_input: [context]
-required_output: [message, usedFindingIds]
-schema: work_preview_reply

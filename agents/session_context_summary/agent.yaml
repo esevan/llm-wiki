@@ -1,7 +1,6 @@
 id: session_context_summary
+type: atomic
+contract: session_context_summary
+contract_version: 1
 version: 1
-response: json_object
 model_task: run_report_distillation
-required_input: [context]
-required_output: [summary]
-schema: json_object

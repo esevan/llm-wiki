@@ -1,5 +1,5 @@
 //! Semantic context compaction using the application's existing text provider.
-use crate::agents::{instructions, AgentController};
+use crate::agents::{operation_prompt, AgentController};
 use serde_json::{json, Value};
 use std::{future::Future, path::Path};
 use tokio_util::sync::CancellationToken;
@@ -217,7 +217,7 @@ where
         return Err("context_summary_failed: 256-call safety limit; no source was silently skipped and original work was not dispatched".into());
     }
     *calls += 1;
-    let system = instructions(AGENT).map_err(|e| format!("context_summary_failed: {e}"))?;
+    let system = operation_prompt(AGENT).map_err(|e| format!("context_summary_failed: {e}"))?;
     let prompt = format!("{system}\nMaximum summary bytes: {limit}\nSOURCE MATERIAL:\n{input}");
     let raw = tokio::select! {_=token.cancelled()=>return Err("context_summary_cancelled: original work was not dispatched".into()), result=call(prompt,limit)=>result.map_err(|e|format!("context_summary_failed: {e}"))?};
     let parsed: Value =
@@ -269,9 +269,10 @@ pub(crate) async fn using_settings_tracked(
     ));
     let controller =
         AgentController::new(client, base, model, key).with_settings_routes(settings)?;
-    let system = instructions(AGENT).map_err(|e| format!("context_summary_failed: {e}"))?;
+    let system = operation_prompt(AGENT).map_err(|e| format!("context_summary_failed: {e}"))?;
     summarize(context, &budget, token, |prompt, limit| {
         let controller = &controller;
+        let system = system.as_str();
         async move {
             let body = controller.json_body(
                 AGENT,
@@ -467,7 +468,7 @@ mod tests {
         assert_eq!(sent["model"], "fixture");
         assert_eq!(sent["response_format"]["type"], "json_object");
         assert_eq!(sent["messages"][0]["role"], "system");
-        assert_eq!(sent["messages"][0]["content"], instructions(AGENT).unwrap());
+        assert_eq!(sent["messages"][0]["content"], operation_prompt(AGENT).unwrap());
         assert_eq!(sent["messages"][1]["role"], "user");
         assert_eq!(sent["max_completion_tokens"], OUTPUT_BYTES);
         assert!(sent["messages"][1]["content"]

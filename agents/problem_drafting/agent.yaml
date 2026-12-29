@@ -1,7 +1,6 @@
 id: problem_drafting
+type: atomic
+contract: problem_drafting
+contract_version: 1
 version: 1
-response: stream_text
 model_task: problem_drafting
-required_input: []
-required_output: []
-schema: stream_text

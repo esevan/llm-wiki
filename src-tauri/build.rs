@@ -11,19 +11,21 @@ fn main() {
         .filter(|path| path.is_dir() && path.file_name().unwrap() != "_policies")
         .collect();
     agent_dirs.sort();
-    let mut data = String::from("const BUILTIN_AGENTS: &[(&str, &str, &str)] = &[\n");
+    let mut data = String::from("const BUILTIN_AGENTS: &[(&str, &str, Option<&str>)] = &[\n");
     for path in agent_dirs {
         let id = path.file_name().unwrap().to_str().unwrap();
         let metadata = path.join("agent.yaml");
-        let prompt = path.join("prompt.md");
-        assert!(
-            metadata.is_file() && prompt.is_file(),
-            "incomplete agent {id}"
-        );
+        let prompt = path.join("AGENT.md");
+        assert!(metadata.is_file(), "incomplete agent {id}");
         println!("cargo:rerun-if-changed={}", metadata.display());
-        println!("cargo:rerun-if-changed={}", prompt.display());
+        let source = if prompt.is_file() {
+            println!("cargo:rerun-if-changed={}", prompt.display());
+            format!("Some(include_str!({prompt:?}))")
+        } else {
+            "None".to_owned()
+        };
         data.push_str(&format!(
-            "({id:?}, include_str!({metadata:?}), include_str!({prompt:?})),\n"
+            "({id:?}, include_str!({metadata:?}), {source}),\n"
         ));
     }
     data.push_str("];\nconst BUILTIN_POLICIES: &[(&str, &str)] = &[\n");

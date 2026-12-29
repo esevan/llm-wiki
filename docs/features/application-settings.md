@@ -25,14 +25,17 @@ relevant generation requests, including report drafting and verification. It is 
 of authorship, action, or authorization. Saving or clearing the fields affects new requests
 without restart; raw sources, existing drafts and Vault data are not modified.
 
-In AI setup, **Agent profiles** selects the agent and workflow routing profile. The built-in
+In AI setup, **Agent profiles** selects the operation-to-agent routing profile. Both atomic and workflow agents use the same route map. The built-in
 **Default** profile is selected when the setting is absent. Select **Fast (experimental refinement)**
 and save to try fewer model calls when Vault lookup is unnecessary. Explicitly selected references are
 still checked, and when needed the regular retrieval path runs. Actual speed depends on the model
 and task. Selecting Default restores the usual refinement path. The choice is saved locally as
 `agentProfile` and applies to new refinements without changing existing tasks or provider settings.
 An optional `agents.conf` next to the settings file can declare additional profiles; valid names
-appear in the selector after **Reload profiles**. Invalid configuration or selections do not silently overwrite the saved profile.
+appear in the selector after **Reload profiles**. Version 2 uses a single `agents` map; version 1
+local files with separate agent/workflow entries are read in memory without rewriting them.
+See the [agent catalog](../../agents/README.md) for contracts and DAG examples. Invalid
+configuration or selections do not silently overwrite the saved profile.
 
 AI setup also shows the active Vault path. Change Vault location opens the native folder picker and
 restarts the app with the selected folder. Regenerate embeddings scans the current Vault and rebuilds

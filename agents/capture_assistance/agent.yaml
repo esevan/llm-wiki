@@ -1,7 +1,6 @@
 id: capture_assistance
+type: atomic
+contract: capture_assistance
+contract_version: 1
 version: 1
-response: stream_text
 model_task: capture_assistance
-required_input: []
-required_output: []
-schema: stream_text

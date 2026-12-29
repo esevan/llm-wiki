@@ -1,8 +1,6 @@
 id: work_preview_investigation
+type: atomic
+contract: work_preview_investigation
+contract_version: 1
 version: 1
-operation_kind: speculative_search
-response: json_schema
 model_task: capture_assistance
-required_input: [context]
-required_output: [findings]
-schema: work_preview_investigation

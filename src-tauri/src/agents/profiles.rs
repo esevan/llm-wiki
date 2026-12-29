@@ -1,9 +1,9 @@
 //! Versioned profile routing. Settings select one profile; configuration may only
 //! choose IDs already registered for the same native contract.
-use super::definition;
+use super::{agent_contract, workflow_declaration, AgentKind};
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::BTreeMap,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -27,50 +27,52 @@ struct Profile {
     #[serde(default)]
     agents: BTreeMap<String, String>,
     #[serde(default)]
-    workflows: BTreeMap<String, String>,
+    workflows: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AgentRoutes {
     agents: BTreeMap<String, String>,
-    workflows: BTreeMap<String, String>,
+}
+
+// Knowledge's standalone generation adapter is not the compound operation
+// that prepares evidence, generates and transactionally saves the draft.
+fn atomic_slot(id: &str) -> &str {
+    if id == "knowledge_draft" {
+        "knowledge_draft_generation"
+    } else {
+        id
+    }
 }
 
 impl AgentRoutes {
-    pub(crate) fn workflow(&self, slot: &str) -> Result<&str, String> {
-        self.workflows
-            .get(slot)
-            .map(String::as_str)
-            .ok_or_else(|| format!("agents.conf: unknown workflow operation '{slot}'"))
-    }
-
-    /// Resolve a logical workflow operation to its embedded, allowlisted YAML.
-    /// The caller still supplies and verifies the compatible native handlers.
-    pub(crate) fn workflow_declaration(&self, slot: &str) -> Result<&'static str, String> {
-        let declaration = match self.workflow(slot)? {
-            "knowledge_draft" => include_str!("../../../workflows/knowledge_draft.yaml"),
-            "reference_aware_investigation" => {
-                include_str!("../../../workflows/reference_aware_investigation.yaml")
-            }
-            "reference_aware_preview" => {
-                include_str!("../../../workflows/reference_aware_preview.yaml")
-            }
-            "reference_aware_preview_fast" => {
-                include_str!("../../../workflows/reference_aware_preview_fast.yaml")
-            }
-            "refinement_turn" => include_str!("../../../workflows/refinement_turn.yaml"),
-            "report_generation" => include_str!("../../../workflows/report_generation.yaml"),
-            "report_task" => include_str!("../../../workflows/report_task.yaml"),
-            id => return Err(format!("agents.conf: unregistered workflow '{id}'")),
-        };
-        Ok(declaration)
-    }
-
     pub(crate) fn agent(&self, slot: &str) -> Result<&str, String> {
         self.agents
             .get(slot)
             .map(String::as_str)
             .ok_or_else(|| format!("agents.conf: unknown agent operation '{slot}'"))
+    }
+
+    pub(crate) fn atomic_agent(&self, id: &str) -> Result<&str, String> {
+        let target = self.agent(atomic_slot(id))?;
+        if agent_contract(target)?.2 != AgentKind::Atomic {
+            return Err(format!("agents.conf: atomic adapter required for '{id}'"));
+        }
+        Ok(target)
+    }
+
+    /// The native domain selects an operation; its configured agent may be a
+    /// workflow type. Actual step IDs come from the graph, not the profile.
+    pub(crate) fn workflow(&self, slot: &str) -> Result<&str, String> {
+        let target = self.agent(slot)?;
+        if agent_contract(target)?.2 != AgentKind::Workflow {
+            return Err(format!("agents.conf: workflow agent required for '{slot}'"));
+        }
+        Ok(target)
+    }
+
+    pub(crate) fn workflow_declaration(&self, slot: &str) -> Result<&'static str, String> {
+        workflow_declaration(self.workflow(slot)?)
     }
 }
 
@@ -83,11 +85,11 @@ fn profile_name_valid(value: &str) -> bool {
 }
 
 fn parse(text: &str, location: &str) -> Result<Config, String> {
-    let config: Config =
+    let mut config: Config =
         serde_yaml::from_str(text).map_err(|e| format!("agents.conf ({location}): {e}"))?;
-    if config.version != 1 {
+    if !matches!(config.version, 1 | 2) {
         return Err(format!(
-            "agents.conf ({location}): unsupported version {}; expected 1",
+            "agents.conf ({location}): unsupported version {}; expected 1 or 2",
             config.version
         ));
     }
@@ -95,6 +97,26 @@ fn parse(text: &str, location: &str) -> Result<Config, String> {
         return Err(format!(
             "agents.conf ({location}): at most {MAX_PROFILES} profiles are allowed"
         ));
+    }
+    for profile in config.profiles.values_mut() {
+        if config.version == 1 {
+            // v1 used separate maps; the only valid direct atomic mappings were
+            // identities. Migrate them in memory, preserving local files.
+            profile.agents = std::mem::take(&mut profile.agents)
+                .into_iter()
+                .map(|(key, agent)| (atomic_slot(&key).to_owned(), agent))
+                .collect();
+            for (slot, workflow) in profile.workflows.take().unwrap_or_default() {
+                let id = format!("{workflow}_workflow");
+                if profile.agents.insert(slot.clone(), id).is_some() {
+                    return Err(format!(
+                        "agents.conf ({location}): duplicate migrated operation '{slot}'"
+                    ));
+                }
+            }
+        } else if profile.workflows.is_some() {
+            return Err(format!("agents.conf ({location}): version 2 uses only agents; workflows is a version 1 field"));
+        }
     }
     Ok(config)
 }
@@ -140,7 +162,6 @@ fn extend_profiles(builtin: &mut Config, overlay: Config) -> Result<(), String> 
             profile.extends = incoming.extends;
         }
         profile.agents.extend(incoming.agents);
-        profile.workflows.extend(incoming.workflows);
     }
     if builtin.profiles.len() > MAX_PROFILES {
         return Err(format!(
@@ -150,41 +171,24 @@ fn extend_profiles(builtin: &mut Config, overlay: Config) -> Result<(), String> 
     Ok(())
 }
 
-/// The allowed native workflow IDs per logical operation. A configuration file
-/// cannot point at arbitrary workflow source files or introduce native handlers.
-fn workflow_compatible(slot: &str, workflow: &str) -> bool {
-    match slot {
-        "reference_aware_preview" => matches!(
-            workflow,
-            "reference_aware_preview" | "reference_aware_preview_fast"
-        ),
-        "knowledge_draft"
-        | "reference_aware_investigation"
-        | "refinement_turn"
-        | "report_generation"
-        | "report_task" => workflow == slot,
-        _ => false,
+/// Contract identity and version are checked independently of the concrete
+/// agent. A matching schema/field list does not authorize a different native
+/// execution graph: preserve the existing exact PromptId/provenance and domain
+/// handler invariants until that operation supplies a general executor.
+fn agent_compatible(slot: &str, baseline_id: &str, candidate: &str) -> Result<bool, String> {
+    let baseline = agent_contract(baseline_id)?;
+    let replacement = agent_contract(candidate)?;
+    if baseline.0 != slot || baseline != replacement {
+        return Ok(false);
     }
-}
-
-fn field_contract_equal(a: &[String], b: &[String]) -> bool {
-    a.iter().collect::<HashSet<_>>() == b.iter().collect::<HashSet<_>>()
-}
-
-fn agent_compatible(default_agent: &str, candidate: &str) -> Result<bool, String> {
-    let baseline = definition(default_agent).map_err(|e| format!("agents.conf: {e}"))?;
-    let replacement = definition(candidate).map_err(|e| format!("agents.conf: {e}"))?;
-    Ok(baseline.response == replacement.response
-        && baseline.schema == replacement.schema
-        && baseline.operation_kind == replacement.operation_kind
-        && field_contract_equal(&baseline.required_input, &replacement.required_input)
-        && field_contract_equal(&baseline.required_output, &replacement.required_output)
-        // Existing workflow consumers bind the concrete PromptId/version to
-        // durable provenance, while raw consumers have native semantic checks
-        // beyond field names. Do not advertise unsupported individual aliases.
-        // Compatible workflow variants can select a different typed agent and
-        // persist its actual identity, as Fast refinement does.
-        && baseline.id == replacement.id)
+    Ok(match baseline.2 {
+        AgentKind::Atomic => baseline_id == candidate,
+        AgentKind::Workflow if slot == "reference_aware_preview" => matches!(
+            candidate,
+            "reference_aware_preview_workflow" | "reference_aware_preview_fast_workflow"
+        ),
+        AgentKind::Workflow => baseline_id == candidate,
+    })
 }
 
 fn inherited_routes(
@@ -222,25 +226,12 @@ fn inherited_routes(
         let baseline = defaults.agents.get(slot).ok_or_else(|| {
             format!("agents.conf: profile '{name}' has unknown agent operation '{slot}'")
         })?;
-        if !agent_compatible(baseline, candidate)? {
+        if !agent_compatible(slot, baseline, candidate)? {
             return Err(format!(
                 "agents.conf: profile '{name}' agent '{candidate}' is incompatible with operation '{slot}'"
             ));
         }
         routes.agents.insert(slot.clone(), candidate.clone());
-    }
-    for (slot, candidate) in &profile.workflows {
-        if !defaults.workflows.contains_key(slot) {
-            return Err(format!(
-                "agents.conf: profile '{name}' has unknown workflow operation '{slot}'"
-            ));
-        }
-        if !workflow_compatible(slot, candidate) {
-            return Err(format!(
-                "agents.conf: profile '{name}' workflow '{candidate}' is incompatible with operation '{slot}'"
-            ));
-        }
-        routes.workflows.insert(slot.clone(), candidate.clone());
     }
     stack.pop();
     resolved.insert(name.into(), routes.clone());
@@ -255,7 +246,6 @@ fn load_profiles(config_override: Option<&str>) -> Result<BTreeMap<String, Agent
         .ok_or_else(|| "agents.conf: built-in default profile missing".to_string())?;
     let defaults = AgentRoutes {
         agents: embedded_default.agents.clone(),
-        workflows: embedded_default.workflows.clone(),
     };
     if let Some(text) = config_override {
         extend_profiles(&mut config, parse(text, "local override")?)?;
@@ -299,47 +289,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bundled_defaults_route_every_catalog_agent_and_fast_only_changes_preview_workflow() {
+    fn bundled_routes_select_atomic_or_workflow_agents_and_fast_changes_only_preview() {
         let profiles = load_profiles(None).unwrap();
         let default = &profiles["default"];
         let fast = &profiles["fast"];
-        assert_eq!(default.agents.len(), super::super::BUILTIN_AGENTS.len());
-        for &(id, _, _) in super::super::BUILTIN_AGENTS {
-            assert_eq!(default.agent(id).unwrap(), id);
+        assert_eq!(default.agents.len(), super::super::BUILTIN_AGENTS.len() - 1); // Fast variant
+        for &(id, _, prompt) in super::super::BUILTIN_AGENTS {
+            if prompt.is_some() {
+                assert_eq!(default.atomic_agent(id).unwrap(), id);
+            }
         }
-        assert_eq!(default.agents, fast.agents);
         assert_eq!(
             default.workflow("reference_aware_preview").unwrap(),
-            "reference_aware_preview"
+            "reference_aware_preview_workflow"
         );
         assert_eq!(
             fast.workflow("reference_aware_preview").unwrap(),
-            "reference_aware_preview_fast"
+            "reference_aware_preview_fast_workflow"
         );
-        let mut other = fast.workflows.clone();
+        let mut other = fast.agents.clone();
         other.insert(
             "reference_aware_preview".into(),
-            "reference_aware_preview".into(),
+            "reference_aware_preview_workflow".into(),
         );
-        assert_eq!(default.workflows, other);
+        assert_eq!(default.agents, other);
         assert!(default
             .workflow_declaration("reference_aware_preview")
             .unwrap()
-            .contains("id: reference_aware_preview"));
+            .contains("type: workflow"));
         assert!(fast
             .workflow_declaration("reference_aware_preview")
             .unwrap()
-            .contains("id: reference_aware_preview_fast"));
+            .contains("id: reference_aware_preview_fast_workflow"));
+        assert!(default.workflow("report_writer").is_err());
     }
 
     #[test]
-    fn local_overrides_inherit_and_are_read_next_to_settings() {
+    fn local_v1_override_migrates_in_memory_and_v2_uses_one_agent_map() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("settings.json");
         assert_eq!(available_profiles(&settings).unwrap(), ["default", "fast"]);
-        std::fs::write(
-            temp.path().join("agents.conf"),
-            r#"
+        let legacy = r#"
 version: 1
 profiles:
   mid:
@@ -351,9 +341,10 @@ profiles:
   simple:
     agents:
       report_writer: report_writer
-"#,
-        )
-        .unwrap();
+      knowledge_draft: knowledge_draft
+"#;
+        let path = temp.path().join("agents.conf");
+        std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
             ["default", "fast", "mid", "office", "simple"]
@@ -361,12 +352,28 @@ profiles:
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
             office.workflow("reference_aware_preview").unwrap(),
-            "reference_aware_preview"
+            "reference_aware_preview_workflow"
         );
-        assert_eq!(office.agent("report_writer").unwrap(), "report_writer");
         assert_eq!(
-            load_resolved(&settings, "simple").unwrap().workflows,
-            load_resolved(&settings, "default").unwrap().workflows
+            office.atomic_agent("knowledge_draft").unwrap(),
+            "knowledge_draft"
+        );
+        assert_eq!(
+            office.workflow("knowledge_draft").unwrap(),
+            "knowledge_draft_workflow"
+        );
+        assert_eq!(
+            load_resolved(&settings, "simple").unwrap().agents,
+            load_resolved(&settings, "default").unwrap().agents
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
+        std::fs::write(&path, "version: 2\nprofiles:\n  custom:\n    extends: default\n    agents: {reference_aware_preview: reference_aware_preview_fast_workflow}").unwrap();
+        assert_eq!(
+            load_resolved(&settings, "custom")
+                .unwrap()
+                .workflow("reference_aware_preview")
+                .unwrap(),
+            "reference_aware_preview_fast_workflow"
         );
         assert!(load_resolved(&settings, "unknown")
             .unwrap_err()
@@ -377,18 +384,19 @@ profiles:
     fn rejects_malformed_unknown_and_incompatible_routes_and_inheritance() {
         for (yaml, expected) in [
             ("version: 99\nprofiles: {}", "unsupported version"),
-            ("version: 1\nprofiles: []", "invalid type"),
-            ("version: 1\nunknown: true\nprofiles: {}", "unknown field"),
-            ("version: 1\nprofiles:\n  broken:\n    extends: missing", "unknown inherited profile"),
-            ("version: 1\nprofiles:\n  a:\n    extends: b\n  b:\n    extends: a", "inheritance cycle"),
-            ("version: 1\nprofiles:\n  broken:\n    agents: {missing: report_writer}", "unknown agent operation"),
-            ("version: 1\nprofiles:\n  broken:\n    agents: {report_writer: missing}", "unknown agent"),
-            ("version: 1\nprofiles:\n  broken:\n    agents: {report_writer: work_preview_finalizer}", "incompatible"),
-            ("version: 1\nprofiles:\n  broken:\n    agents: {report_writer: report_cleanup}", "incompatible"),
-            ("version: 1\nprofiles:\n  broken:\n    agents: {capture_assistance: completed_solution_chat}", "incompatible"),
-            ("version: 1\nprofiles:\n  broken:\n    workflows: {missing: report_generation}", "unknown workflow operation"),
-            ("version: 1\nprofiles:\n  broken:\n    workflows: {report_generation: reference_aware_preview_fast}", "incompatible"),
-            ("version: 1\nprofiles:\n  broken:\n    workflows: {reference_aware_preview: ../../script}", "incompatible"),
+            ("version: 2\nprofiles: []", "invalid type"),
+            ("version: 2\nunknown: true\nprofiles: {}", "unknown field"),
+            ("version: 2\nprofiles:\n  broken:\n    extends: missing", "unknown inherited profile"),
+            ("version: 2\nprofiles:\n  a:\n    extends: b\n  b:\n    extends: a", "inheritance cycle"),
+            ("version: 2\nprofiles:\n  broken:\n    agents: {missing: report_writer}", "unknown agent operation"),
+            ("version: 2\nprofiles:\n  broken:\n    agents: {report_writer: missing}", "unknown agent"),
+            ("version: 2\nprofiles:\n  broken:\n    agents: {report_writer: work_preview_finalizer}", "incompatible"),
+            ("version: 2\nprofiles:\n  broken:\n    agents: {report_writer: report_cleanup}", "incompatible"),
+            ("version: 2\nprofiles:\n  broken:\n    agents: {capture_assistance: completed_solution_chat}", "incompatible"),
+            ("version: 2\nprofiles:\n  broken:\n    agents: {report_generation: reference_aware_preview_fast_workflow}", "incompatible"),
+            ("version: 2\nprofiles:\n  broken:\n    agents: {reference_aware_preview: work_preview_fast}", "incompatible"),
+            ("version: 2\nprofiles:\n  broken:\n    workflows: {reference_aware_preview: reference_aware_preview_fast}", "version 1 field"),
+            ("version: 1\nprofiles:\n  broken:\n    workflows: {reference_aware_preview: ../../script}", "unknown agent"),
         ] {
             let error = load_profiles(Some(yaml)).unwrap_err();
             assert!(error.contains(expected), "{error}; expected {expected}");

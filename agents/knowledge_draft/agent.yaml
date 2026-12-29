@@ -1,10 +1,8 @@
 id: knowledge_draft
+type: atomic
+contract: knowledge_draft_generation
+contract_version: 1
 version: 11
-operation_kind: knowledge_generation
-response: json_schema
 model_task: completion_report
-required_input: [context]
-required_output: [article, ideas, qualityFindings]
-schema: knowledge_draft
 policies: [knowledge_writing]
 user_profile: true

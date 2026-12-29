@@ -1,7 +1,6 @@
 id: report_cleanup
+type: atomic
+contract: report_cleanup
+contract_version: 1
 version: 1
-response: json_object
 model_task: report_writing
-required_input: [context]
-required_output: [sections]
-schema: json_object

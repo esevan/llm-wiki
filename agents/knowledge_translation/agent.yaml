@@ -1,8 +1,6 @@
 id: knowledge_translation
+type: atomic
+contract: knowledge_translation
+contract_version: 1
 version: 1
-operation_kind: user_generation
-response: json_schema
 model_task: knowledge_translation
-required_input: [context]
-required_output: [markdown]
-schema: knowledge_translation

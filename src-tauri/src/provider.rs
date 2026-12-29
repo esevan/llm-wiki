@@ -79,7 +79,8 @@ async fn enrich(controller: &AgentController, input: &Value) -> Result<Value, St
     let id = PromptId::ProblemEnrichment.as_str();
     let mut result = controller.run_json(id, context, None).await?;
     let invoked = controller.route_slot(id)?;
-    result["_prompt"] = json!({"id":invoked,"version":crate::agents::definition(invoked)?.version});
+    let actual = crate::agents::definition(invoked)?;
+    result["_prompt"] = json!({"id":actual.id,"version":actual.version});
     Ok(result)
 }
 

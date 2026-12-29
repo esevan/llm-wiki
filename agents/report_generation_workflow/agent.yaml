@@ -1,0 +1,25 @@
+id: report_generation_workflow
+type: workflow
+contract: report_generation
+contract_version: 1
+version: 1
+steps:
+  - id: compress
+    agent: report_compression
+    when: compression_needed
+  - id: tasks
+    native: task_workflows
+    depends_on: [compress]
+  - id: screen
+    native: screen_approved
+    depends_on: [tasks]
+  - id: extras
+    agent: report_extra_selector
+    depends_on: [screen]
+  - id: assemble
+    native: assemble_candidate
+    depends_on: [extras]
+  - id: polish
+    agent: report_polish
+    depends_on: [assemble]
+    when: candidate_evidence

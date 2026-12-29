@@ -1,8 +1,6 @@
 id: derived_translation
+type: atomic
+contract: derived_translation
+contract_version: 1
 version: 1
-operation_kind: user_generation
-response: json_schema
 model_task: derived_translation
-required_input: [context]
-required_output: [translation_needed]
-schema: derived_translation

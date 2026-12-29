@@ -74,7 +74,7 @@ pub fn build(
         (_, "features") => "solution_assistance",
         _ => unreachable!(),
     };
-    let system = crate::agents::instructions(model_task)?;
+    let system = crate::agents::operation_prompt(model_task)?;
     if mode == "completed" && state != "completed" {
         let verified: bool = connection
             .query_row(
@@ -203,7 +203,7 @@ mod tests {
             assert_eq!(request.model_task, expected_agent);
             assert_eq!(
                 request.messages[0]["content"],
-                crate::agents::instructions(expected_agent).unwrap()
+                crate::agents::operation_prompt(expected_agent).unwrap()
             );
             assert_eq!(
                 request.messages[1]["content"],

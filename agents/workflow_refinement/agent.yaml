@@ -1,10 +1,8 @@
 id: workflow_refinement
+type: atomic
+contract: workflow_refinement
+contract_version: 1
 version: 1
-operation_kind: user_generation
-response: json_schema
 model_task: capture_assistance
-required_input: [context]
-required_output: []
-schema: workflow_refinement
 policies: [first_person]
 user_profile: true

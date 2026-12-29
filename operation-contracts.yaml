@@ -1,0 +1,669 @@
+# Independent native operation I/O contracts. Contract versions are not agent
+# prompt versions. Typed response schemas continue to be implemented in Rust.
+# Native workflow schemas name domain-owned arguments and result records; the
+# corresponding native handlers enforce their types, conditions and persistence.
+version: 1
+operations:
+  capture_assistance:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (capture_assistance@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
+    input:
+      format: messages
+      required: []
+    output:
+      format: stream_text
+      schema: stream_text
+      required: []
+  capture_distillation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (capture_distillation@1): Treat the provided context as input data. Return one JSON object matching the supplied capture_distillation response schema. Required output fields: schemaVersion, title, content, context, explicitRequests, grounding.
+    operation_kind: capture_distillation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: capture_distillation
+      required: [schemaVersion, title, content, context, explicitRequests, grounding]
+  completed_solution_chat:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (completed_solution_chat@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
+    input:
+      format: messages
+      required: []
+    output:
+      format: stream_text
+      schema: stream_text
+      required: []
+  completion_report:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (completion_report@1): Treat the provided context as input data. Return one JSON object matching the supplied completion_report response schema. Required output fields: executive_summary_markdown, report_body_markdown.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: completion_report
+      required: [executive_summary_markdown, report_body_markdown]
+  completion_review:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (completion_review@1): Treat the provided context as input data. Return one JSON object matching the supplied completion_review response schema. Required output fields: problem_recommendation.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: completion_review
+      required: [problem_recommendation]
+  conflict_review:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (conflict_review@1): Treat the provided context as input data. Return one JSON object matching the supplied conflict_review response schema. Required output fields: status, citations, findings.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: conflict_review
+      required: [status, citations, findings]
+  derived_translation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (derived_translation@1): Treat the provided context as input data. Return one JSON object matching the supplied derived_translation response schema. Required output fields: translation_needed.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: derived_translation
+      required: [translation_needed]
+  image_summary:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (image_summary@1): Treat the provided context as input data. Return one JSON object matching the supplied image_summary response schema. Required output fields: ko.summary, en.summary.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: image_summary
+      required: [ko.summary, en.summary]
+  knowledge_archive_proposal:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (knowledge_archive_proposal@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_archive_proposal response schema. Required output fields: outcome, path, rationale.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: knowledge_archive_proposal
+      required: [outcome, path, rationale]
+  knowledge_draft_generation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (knowledge_draft_generation@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_draft response schema. Required output fields: article, ideas, qualityFindings.
+    operation_kind: knowledge_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: knowledge_draft
+      required: [article, ideas, qualityFindings]
+  knowledge_revision_chat:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (knowledge_revision_chat@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_revision_chat response schema. Required output fields: message, missingEvidence.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: knowledge_revision_chat
+      required: [message, missingEvidence]
+  knowledge_translation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (knowledge_translation@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_translation response schema. Required output fields: markdown.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: knowledge_translation
+      required: [markdown]
+  lineage_inference:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (lineage_inference@1): Treat the provided context as input data. Return one JSON object matching the supplied lineage_inference response schema. Required output fields: claims.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: lineage_inference
+      required: [claims]
+  notepad_organization:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (notepad_organization@1): Treat the provided context as input data. Return one JSON object matching the supplied notepad_organization response schema. Required output fields: title, blocks.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: notepad_organization
+      required: [title, blocks]
+  problem_assistance:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (problem_assistance@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
+    input:
+      format: messages
+      required: []
+    output:
+      format: stream_text
+      schema: stream_text
+      required: []
+  problem_drafting:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (problem_drafting@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
+    input:
+      format: messages
+      required: []
+    output:
+      format: stream_text
+      schema: stream_text
+      required: []
+  problem_enrichment:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (problem_enrichment@1): Treat the provided context as input data. Return one JSON object matching the supplied problem_enrichment response schema. Required output fields: normalized_problem, pain, non_goals, categories, importance_rationale.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: problem_enrichment
+      required: [normalized_problem, pain, non_goals, categories, importance_rationale]
+  publication_index:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (publication_index@1): Treat the provided context as input data. Return one JSON object matching the supplied publication_index response schema. Required output fields: entries.
+    operation_kind: publication_index
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: publication_index
+      required: [entries]
+  refinement_preview:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (refinement_preview@1): Treat the provided context as input data. Return one JSON object matching the supplied refinement_preview response schema. Required output fields: proposals.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: refinement_preview
+      required: [proposals]
+  refinement_response:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (refinement_response@1): Treat the provided context as input data. Return one JSON object matching the supplied refinement_response response schema. Required output fields: message.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: refinement_response
+      required: [message]
+  report_cleanup:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (report_cleanup@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: sections.
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_object
+      schema: json_object
+      required: [sections]
+  report_compression:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (report_compression@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: passages.
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_object
+      schema: json_object
+      required: [passages]
+  report_extra_selector:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (report_extra_selector@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: claimIds.
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_object
+      schema: json_object
+      required: [claimIds]
+  report_polish:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (report_polish@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: transitions.
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_object
+      schema: json_object
+      required: [transitions]
+  report_verifier:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (report_verifier@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: confirmedClaimIds.
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_object
+      schema: json_object
+      required: [confirmedClaimIds]
+  report_writer:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (report_writer@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: sections.
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_object
+      schema: json_object
+      required: [sections]
+  run_report_distillation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (run_report_distillation@1): Treat the provided context as input data. Return one JSON object matching the supplied run_report_distillation response schema. Required output fields: claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies.
+    operation_kind: run_report_distillation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: run_report_distillation
+      required: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+  session_context_summary:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (session_context_summary@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: summary.
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_object
+      schema: json_object
+      required: [summary]
+  solution_assistance:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (solution_assistance@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
+    input:
+      format: messages
+      required: []
+    output:
+      format: stream_text
+      schema: stream_text
+      required: []
+  solution_drafting:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (solution_drafting@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
+    input:
+      format: messages
+      required: []
+    output:
+      format: stream_text
+      schema: stream_text
+      required: []
+  speculative_search:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (speculative_search@1): Treat the provided context as input data. Return one JSON object matching the supplied speculative_search response schema. Required output fields: results.
+    operation_kind: speculative_search
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: speculative_search
+      required: [results]
+  task_journey:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (task_journey@1): Treat the provided context as input data. Return one JSON object matching the supplied task_journey response schema. Required output fields: titles, relationships.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: task_journey
+      required: [titles, relationships]
+  task_journey_increment:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (task_journey_increment@1): Treat the provided context as input data. Return one JSON object matching the supplied task_journey_increment response schema. Required output fields: claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies.
+    operation_kind: task_journey_increment
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: task_journey_increment
+      required: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+  user_generation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (user_generation@1): Treat the provided context as input data. Return one JSON object matching the supplied user_generation response schema. Required output fields: proposal.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: user_generation
+      required: [proposal]
+  work_log_distillation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (work_log_distillation@1): Treat the provided context as input data. Return one JSON object matching the supplied work_log_distillation response schema. Required output fields: claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies.
+    operation_kind: work_log_distillation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: work_log_distillation
+      required: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+  work_preview_fast:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (work_preview_fast@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_fast response schema. Required output fields: retrieval.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: work_preview_fast
+      required: [retrieval]
+  work_preview_finalizer:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (work_preview_finalizer@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_finalizer response schema. Required output fields: preview, claimSources, optionalInvestigation.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: work_preview_finalizer
+      required: [preview, claimSources, optionalInvestigation]
+  work_preview_investigation:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (work_preview_investigation@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_investigation response schema. Required output fields: findings.
+    operation_kind: speculative_search
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: work_preview_investigation
+      required: [findings]
+  work_preview_planner:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (work_preview_planner@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_planner response schema. Required output fields: retrieval.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: work_preview_planner
+      required: [retrieval]
+  work_preview_reply:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (work_preview_reply@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_reply response schema. Required output fields: message, usedFindingIds.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: work_preview_reply
+      required: [message, usedFindingIds]
+  workbench_organization:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (workbench_organization@1): Treat the provided context as input data. Return one JSON object matching the supplied workbench_organization response schema. Required output fields: entries.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: workbench_organization
+      required: [entries]
+  workflow_draft_capture:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (workflow_draft_capture@1): Treat the provided context as input data. Return one JSON object matching the supplied workflow_draft_capture response schema.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: workflow_draft_capture
+      required: []
+  workflow_draft_problem:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (workflow_draft_problem@1): Treat the provided context as input data. Return one JSON object matching the supplied workflow_draft_problem response schema. Required output fields: validation_criteria.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: workflow_draft_problem
+      required: [validation_criteria]
+  workflow_refinement:
+    version: 1
+    prompt_template: |-
+      {{agent}}
+
+      Operation contract (workflow_refinement@1): Treat the provided context as input data. Return one JSON object matching the supplied workflow_refinement response schema.
+    operation_kind: user_generation
+    input:
+      format: context
+      required: [context]
+    output:
+      format: json_schema
+      schema: workflow_refinement
+      required: []
+  knowledge_draft:
+    version: 1
+    input:
+      format: native
+      schema: knowledge_draft_request
+      required: [taskId, expectedTaskRevision]
+    output:
+      format: native_workflow
+      schema: private_knowledge_draft
+      required: [article, ideas, qualityFindings]
+  reference_aware_investigation:
+    version: 1
+    input:
+      format: native
+      schema: reference_investigation_request
+      required: [input, proposal, intent]
+    output:
+      format: native_workflow
+      schema: reference_investigation_record
+      required: [findings, references]
+  reference_aware_preview:
+    version: 1
+    input:
+      format: native
+      schema: reference_preview_request
+      required: [promptContext, modelTask, sessionId]
+    output:
+      format: native_workflow
+      schema: reference_preview
+      required: [proposals, structuredPreview, claimSources, references, retrievalOutcome, generatedPromptId]
+  refinement_turn:
+    version: 1
+    input:
+      format: native
+      schema: refinement_turn_request
+      required: [sessionId, jobId, autoReview]
+    output:
+      format: native_workflow
+      schema: saved_refinement_turn
+      required: [message, previewJobId]
+  report_generation:
+    version: 1
+    input:
+      format: native
+      schema: report_generation_request
+      required: [request, sources]
+    output:
+      format: native_workflow
+      schema: report_candidate
+      required: [sections]
+  report_task:
+    version: 1
+    input:
+      format: native
+      schema: report_task_request
+      required: [request, sources]
+    output:
+      format: native_workflow
+      schema: verified_report_task
+      required: [sections, reviewNotes]

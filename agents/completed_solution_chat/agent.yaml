@@ -1,7 +1,6 @@
 id: completed_solution_chat
+type: atomic
+contract: completed_solution_chat
+contract_version: 1
 version: 1
-response: stream_text
 model_task: completed_solution_chat
-required_input: []
-required_output: []
-schema: stream_text
