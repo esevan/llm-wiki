@@ -1,0 +1,13 @@
+# Experimental fused reply + preview decision. Native queue boundary remains intact;
+# reference-bound or incompatible responses fall back to the ordinary route.
+id: refinement_turn_compact_workflow
+type: workflow
+contract: refinement_turn
+contract_version: 1
+version: 1
+steps:
+  - id: reply
+    agent: work_preview_turn_fast
+  - id: enqueue_preview
+    native: save_reply_and_enqueue_preview
+    depends_on: [reply]

@@ -437,6 +437,32 @@ impl AgentController {
         })
     }
 
+    fn reasoning_effort(&self, id: PromptId) -> Option<workflow::ReasoningEffort> {
+        self.routes.as_ref()?.transport(id.as_str()).reasoning_effort
+    }
+
+    fn apply_structured_transport(&self, id: PromptId, mut body: Value) -> Value {
+        if let Some(effort) = self.reasoning_effort(id) {
+            body["reasoning_effort"] = json!(effort);
+        }
+        body
+    }
+
+    /// An explicit configured preference rejected by the provider is a terminal
+    /// request error. Do not guess it was unsupported, lower it or retry without
+    /// it. Existing routes retain their prior error handling byte-for-byte.
+    pub(crate) fn configured_transport_rejection(
+        &self,
+        id: PromptId,
+        status: reqwest::StatusCode,
+    ) -> Option<String> {
+        if self.reasoning_effort(id).is_some() && matches!(status.as_u16(), 400 | 422) {
+            Some(format!("invalid_prompt_transport_option: provider rejected configured structured request ({status}); verify exact model support for reasoning_effort"))
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn structured_body(
         &self,
         id: PromptId,
@@ -455,12 +481,13 @@ impl AgentController {
         }
         let contract = contracts::get(&declared.contract, declared.contract_version)?;
         contracts::validate_input(&contract.input, &json!({"context":context}))?;
-        crate::workflow_foundation::structured_output::request_body(
+        let body = crate::workflow_foundation::structured_output::request_body(
             id,
             context,
             &self.model,
             content,
-        )
+        )?;
+        Ok(self.apply_structured_transport(id, body))
     }
 
     pub(crate) fn json_body(
@@ -619,11 +646,16 @@ impl AgentController {
                 return Err(format!("not a JSON agent: {id}"))
             }
         };
+        let body = if let Some(schema) = native_contract {
+            self.apply_structured_transport(schema, body)
+        } else {
+            body
+        };
         let response = self.send(body, token).await?;
         if !response.status().is_success() {
-            return Err(crate::workflow_foundation::structured_output::http_error(
-                response.status(),
-            ));
+            return Err(native_contract
+                .and_then(|schema| self.configured_transport_rejection(schema, response.status()))
+                .unwrap_or_else(|| crate::workflow_foundation::structured_output::http_error(response.status())));
         }
         let payload: Value = if let Some(token) = token {
             tokio::select! {

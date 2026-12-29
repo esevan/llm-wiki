@@ -515,7 +515,10 @@ async fn live_feature_workflow_v2_benchmark() {
     for profile in profiles.split(',') {
         for case in c["features"].as_array().unwrap() {
             let fid = string(case, "featureId");
-            if (profile != "fast"
+            if (!matches!(profile, "fast" | "latency_v2" | "latency_final" | "latency_v3")
+                && !(matches!(profile, "knowledge_text_catalog" | "knowledge_claim_compact") && fid == "knowledge_draft")
+                && !(profile == "preview_compact_facts" && fid == "reference_aware_preview")
+                && !(profile == "fused_turn_compact" && fid == "refinement_turn")
                 && !case["profiles"]
                     .as_array()
                     .unwrap()

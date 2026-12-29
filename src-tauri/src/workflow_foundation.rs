@@ -4,8 +4,13 @@ use std::fmt;
 use std::str::FromStr;
 
 mod knowledge_citations;
+mod knowledge_claim_compact;
+mod knowledge_text_catalog;
+pub(crate) mod history_citations;
 mod output_defaults;
 pub(crate) mod preview_references;
+mod preview_compact;
+mod fused_compact;
 pub(crate) mod structured_output;
 pub(crate) use output_defaults::normalize_prompt_output;
 pub fn prompt_definition(id: PromptId) -> &'static PromptDefinition {
@@ -401,6 +406,20 @@ pub fn build_prompt(id: PromptId, input: &Value) -> Result<BuiltPrompt, Contract
         content.push_str(crate::agents::USER_PROFILE_DATA);
         content.push_str(&profile.to_string());
     }
+    // The model sees a reversible text presentation; the caller retains the
+    // full canonical context for scoped schema and exact source restoration.
+    let context = if id == PromptId::KnowledgeDraft
+        && context["textCatalogWireFormat"] == "exact_text_catalog_v1"
+    {
+        if let Some(projected) = knowledge_text_catalog::project(&context) {
+            content.push_str(knowledge_text_catalog::INSTRUCTION);
+            projected
+        } else {
+            context
+        }
+    } else {
+        context
+    };
     content.push_str(crate::agents::CONTEXT_BOUNDARY);
     match context {
         Value::String(value) => content.push_str(&value),

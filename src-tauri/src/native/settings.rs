@@ -697,7 +697,7 @@ mod tests {
         );
         assert_eq!(
             agent_profile_settings(&path).unwrap()["profiles"],
-            json!(["default", "fast", "lean_report"])
+            json!(["capture_low_effort", "default", "fast", "fused_turn_compact", "history_alias", "knowledge_claim_compact", "knowledge_text_catalog", "latency_final", "latency_v2", "latency_v3", "lean_report", "preview_compact_facts"])
         );
         assert!(save_agent_profile(&path, &json!({})).is_err());
         assert!(save_agent_profile(&path, &json!({"agentProfile":true})).is_err());

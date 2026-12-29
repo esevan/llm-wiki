@@ -130,3 +130,38 @@ Task의 모든 세션 큐를 일시 정지하고 검토한 대기 항목을 취�
 대기 항목은 되돌리지 않으며, 큐는 사용자의 명시적인 결정을 위해 일시 정지
 상태로 유지합니다. 완료 화면에 다시 들어오면 이미 승인된 대기 요청을 이어서
 확인하며 중복 요청을 만들지 않습니다. Task 완료와 Knowledge 발행은 별개입니다.
+
+### 실험적 History 인용 전송
+
+선택적 `history_alias` Agent 프로필은 Run 기반 Task History Distillation
+기능에 `task_history_distillation_alias_workflow`를 지정합니다. 기존 Default
+워크플로, 표준 결과, Native 갱신 및 새로고침, 원본 근거 스냅샷은 그대로
+유지합니다. Provider에는 원본 manifest의 모든 필드와 사실을 전달하며,
+주 보고서 및 각 근거에 요청 범위의 짧은 별칭만 추가합니다. 인용에는
+별칭과 정확한 인용문을 반환하며 생략이 없는 근거의 전체 문구만 null로
+복사할 수 있습니다. 기존 스키마 및 시맨틱 검증 이전에 정확한 원본
+유형, ID, revision, locator와 인용문을 복원합니다.
+
+모델이 dependency 목록을 반복하여 생성하지 않습니다. Controller는
+Native dependency 인덱스와 동일한 claim, node, relationship, topic,
+completion 순회에 따라 표준 `dependencies` 배열을 결정적으로 복원합니다.
+새 판단을 추가하거나 근거를 제거하지 않습니다. 기존 입력 manifest와
+Native의 시간순서, currentness, source hash, 결정, 검증, 모순 및 저장
+검증을 그대로 적용합니다. 전송 실패 후 저장된 Run 사실을 표시하는
+Native fallback은 성공한 AI 출력이 아닙니다.
+
+`160cf0e`의 합성 Astra 결과 두 건을 오프라인 재인코딩하여 모든
+claim/근거의 정확한 ID 및 기존 dependency 배열의 순서를 보존했습니다.
+
+| 평가셋 | 원본 JSON 바이트 | 압축 JSON 바이트 | 감소율 |
+| --- | ---: | ---: | ---: |
+| V1 | 2,078 | 1,246 | 40.0% |
+| V2 | 3,660 | 1,540 | 57.9% |
+
+기존 측정의 Provider 출력은 각각 542/1,025 tokens(추론 21/12 tokens
+포함), 13.421/23.550초입니다. 바이트 감소율은 오프라인 근거이며
+실제 성능 개선을 측정한 결과가 아닙니다. 동일 모델·Provider Bridge·
+Native 검증·평가 기준에서 `BENCH_FEATURE_PROFILE=history_alias`,
+`BENCH_FEATURE_CASES=task_history_distillation`,
+`BENCH_FEATURE_CORPUS=v1` 또는 `v2`로 기존 고정 기능 평가를 실행해
+Default와 실제 사용 가능한 최종 출력 및 소요 시간을 비교합니다.

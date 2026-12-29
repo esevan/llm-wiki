@@ -126,7 +126,9 @@ fn source_attributions(result: &DistillationResult) -> Vec<SourceAttribution> {
     output
 }
 
-fn derived_dependencies(
+// Exact same edge traversal backs durable dependency indexing and the
+// optional compact model transport. No claim meaning or authority is inferred.
+fn dependency_edges_in_order(
     result: &DistillationResult,
 ) -> Vec<(
     crate::application::task_distillation_service::SourceCitation,
@@ -163,6 +165,29 @@ fn derived_dependencies(
             }
         }
     }
+    output
+}
+
+pub(crate) fn canonical_dependency_metadata(
+    result: &DistillationResult,
+) -> Vec<crate::application::task_distillation_service::SourceDependency> {
+    dependency_edges_in_order(result).into_iter().map(|(source, claim, relationship)| {
+        crate::application::task_distillation_service::SourceDependency {
+            source,
+            claim_ids: if claim.is_empty() { vec![] } else { vec![claim] },
+            relationship_ids: if relationship.is_empty() { vec![] } else { vec![relationship] },
+        }
+    }).collect()
+}
+
+fn derived_dependencies(
+    result: &DistillationResult,
+) -> Vec<(
+    crate::application::task_distillation_service::SourceCitation,
+    String,
+    String,
+)> {
+    let mut output = dependency_edges_in_order(result);
     output.sort_by(|a, b| {
         (
             &a.0.source_type,

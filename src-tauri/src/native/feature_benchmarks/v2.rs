@@ -246,6 +246,12 @@ async fn capture(app: &NativeApplication, input: &Value) -> Result<Outcome, Stri
         vec![],
     ))
 }
+/// Use the exact same frozen multimodal fixture for offline transport regression.
+pub(super) async fn capture_fixture_for_transport(app: &NativeApplication) -> Result<Outcome, String> {
+    let case = v2case("capture_intake");
+    capture(app, &case["input"]).await
+}
+
 async fn conflict(app: &NativeApplication, input: &Value) -> Result<Outcome, String> {
     let before = task_head(app)?;
     let created = native(app, "task-review.create", payload(input, "review")).await?;

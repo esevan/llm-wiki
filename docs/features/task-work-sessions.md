@@ -131,3 +131,43 @@ sent and cancelled queue items are not undone; queues stay paused for an explici
 user decision. Reopening completion resumes an already approved pending request
 without sending a duplicate begin. Completing a Task remains separate from
 Knowledge publication.
+
+### Experimental History citation transport
+
+The optional `history_alias` Agent profile selects
+`task_history_distillation_alias_workflow` for Run-backed Task History
+Distillation. The standard Default workflow, canonical result, native
+increment/refresh, and private source snapshot remain unchanged. The provider
+receives every original manifest field and fact, with short request-local
+aliases on the primary report and each source. A citation emits that alias
+and an exact quote; null copies the full excerpt only for a source without
+omission. Exact original type, ID, revision, locator and quote are restored
+before the existing shape and semantic validators.
+
+The model does not repeat the dependency list. The controller reconstructs
+the canonical `dependencies` array in the same deterministic claim, node,
+relationship, topic and completion traversal used by the native dependency
+index. It neither adds semantic claims nor removes evidence. The original
+input manifest and native chronology, currentness, source hash, decision,
+verification, contradiction and publication guards still apply. A transport
+failure that displays saved Run facts is a native fallback, not a successful
+AI result.
+
+Offline re-encoding of the two synthetic Astra outputs measured at
+`160cf0e` preserved all exact claim/source identities and the originally
+emitted dependency arrays in traversal order:
+
+| Corpus | Original JSON bytes | Compact JSON bytes | Reduction |
+| --- | ---: | ---: | ---: |
+| V1 | 2,078 | 1,246 | 40.0% |
+| V2 | 3,660 | 1,540 | 57.9% |
+
+The previous measured provider calls were 542/1,025 completion tokens
+(including 21/12 reasoning tokens), 13.421/23.550 seconds, respectively.
+The byte reduction is offline evidence only, not a measured latency gain.
+For a paired live trial, use the identical frozen additional-feature
+benchmark with `BENCH_FEATURE_PROFILE=history_alias`,
+`BENCH_FEATURE_CASES=task_history_distillation`,
+`BENCH_FEATURE_CORPUS=v1` or `v2` and the same provider bridge, native
+validation, actual model and grading. Compare real usable output and wall
+time against the Default profile, not just the size of the wire response.

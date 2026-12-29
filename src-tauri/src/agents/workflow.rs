@@ -1,8 +1,25 @@
 //! A bounded declarative workflow runner. Declarations select agents and the
 //! native handlers that a calling domain explicitly allows. A declaration
 //! cannot introduce executable code or bypass native persistence/validation.
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// Ordinary discrete provider request preferences. No model substitutions,
+/// arbitrary request fields, unconstrained budgets or disable-thinking value.
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReasoningEffort {
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TransportOptions {
+    #[serde(default)]
+    pub reasoning_effort: Option<ReasoningEffort>,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,6 +35,8 @@ pub(crate) struct Workflow {
     pub subworkflows: BTreeMap<String, String>,
     #[serde(default)]
     pub feature: Option<String>,
+    #[serde(default)]
+    pub transport: TransportOptions,
 }
 
 #[derive(Debug, Deserialize)]
@@ -71,6 +90,19 @@ impl Workflow {
                 .any(|(operation, agent)| !identifier(operation) || !identifier(agent))
         {
             return Err("invalid_workflow_header".into());
+        }
+        // Only a single direct typed JSON-schema call can currently inherit
+        // feature-level transport settings. Reject compound/native workflows
+        // rather than accepting a declaration that would be silently ignored.
+        if workflow.transport.reasoning_effort.is_some()
+            && (contract.output.format != super::ResponseKind::JsonSchema
+                || workflow.steps.len() != 1
+                || !workflow.subworkflows.is_empty()
+                || !matches!(&workflow.steps[0].agent, Some(Some(_)))
+                || workflow.steps[0].when.is_some()
+                || !workflow.steps[0].depends_on.is_empty())
+        {
+            return Err("unsupported_workflow_transport: requires a single typed JSON-schema agent".into());
         }
         let mut ids = HashSet::new();
         for step in &workflow.steps {
@@ -226,6 +258,27 @@ impl Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_options_are_typed_and_only_admitted_on_single_structured_calls() {
+        let graph = "id: example\ntype: workflow\nfeature: capture_intake\ncontract: capture_distillation\ncontract_version: 1\nversion: 1\ntransport:\n  reasoning_effort: low\nsteps:\n  - id: generate\n    agent: capture_distillation\n";
+        let parsed = Workflow::manifest(graph).unwrap();
+        assert_eq!(parsed.transport.reasoning_effort, Some(ReasoningEffort::Low));
+        for malformed in [
+            graph.replace("reasoning_effort: low", "reasoning_effort: none"),
+            graph.replace("reasoning_effort: low", "reasoning_effort: 100"),
+            graph.replace("reasoning_effort: low", "thinking_budget: 100"),
+            graph.replace("reasoning_effort: low", "model: some-other-model"),
+            graph.replace("    agent: capture_distillation", "    native: anything"),
+            graph.replace("    agent: capture_distillation", "    agent: capture_distillation\n    when: eligible"),
+            format!("{graph}  - id: another\n    agent: capture_distillation\n"),
+            graph.replace("contract: capture_distillation", "contract: reference_aware_preview"),
+        ] {
+            assert!(Workflow::manifest(&malformed).is_err(), "accepted {malformed}");
+        }
+        let unchanged = Workflow::manifest(&graph.replace("transport:\n  reasoning_effort: low\n", "")).unwrap();
+        assert_eq!(unchanged.transport, TransportOptions::default());
+    }
 
     #[test]
     fn nullable_steps_require_explicit_null_and_a_safe_operation() {

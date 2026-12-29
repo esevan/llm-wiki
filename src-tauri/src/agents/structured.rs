@@ -196,6 +196,9 @@ async fn provider_json_with_images_inner(
         tracking.call_completed()?;
     }
     if !response.status().is_success() {
+        if let Some(error) = controller.configured_transport_rejection(prompt_id, response.status()) {
+            return Err(error);
+        }
         return Err(if images.is_empty() {
             crate::workflow_foundation::structured_output::http_error(response.status())
         } else {

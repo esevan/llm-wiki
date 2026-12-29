@@ -174,6 +174,30 @@ pub(crate) fn request_body(
     } else {
         crate::agents::wire_instruction(id)
     };
+    let claim_note;
+    let note = if super::knowledge_claim_compact::enabled(id, context) {
+        claim_note = format!("{note}{}", super::knowledge_claim_compact::INSTRUCTION);
+        claim_note.as_str()
+    } else { note };
+    let history_note;
+    let note = if super::history_citations::enabled(id, context) {
+        history_note = format!("{note}{}", super::history_citations::WIRE_INSTRUCTION);
+        history_note.as_str()
+    } else {
+        note
+    };
+    // Keep the exact machine-readable context as the trailing part of the
+    // prompt. The compact wire note is an instruction, not context data.
+    if super::preview_compact::enabled(id, context) || super::fused_compact::enabled(id, context) {
+        let text = content.as_str().map(str::to_owned).or_else(|| {
+            content.as_array().and_then(|a| a.first()).and_then(|v| v["text"].as_str()).map(str::to_owned)
+        }).ok_or("missing compact preview prompt")?;
+        let mut text = text;
+        let boundary = text.find(crate::agents::CONTEXT_BOUNDARY).ok_or("missing prompt context boundary")?;
+        let instruction = if super::preview_compact::enabled(id, context) { super::preview_compact::instruction(context) } else { format!("\n{}", super::fused_compact::INSTRUCTION) };
+        text.insert_str(boundary, &instruction);
+        if content.is_string() { content = json!(text); } else { content[0]["text"] = json!(text); }
+    }
     if !note.is_empty() {
         if let Some(text) = content.as_str() {
             content = json!(format!("{text}{note}"));
@@ -195,8 +219,18 @@ pub(crate) fn request_body(
             crate::agents::contracts::for_prompt(id).output.schema["properties"]["findings"]
                 .clone();
     }
+    if super::preview_compact::enabled(id, context) {
+        super::preview_compact::wire_schema(&mut response_schema)?;
+    }
+    if super::fused_compact::enabled(id, context) { super::fused_compact::wire_schema(&mut response_schema)?; }
     if super::knowledge_citations::enabled(id, context) {
         super::knowledge_citations::wire_schema(id, context, &mut response_schema)?;
+    }
+    if super::knowledge_claim_compact::enabled(id, context) {
+        super::knowledge_claim_compact::wire_schema(id, &mut response_schema)?;
+    }
+    if super::history_citations::enabled(id, context) {
+        super::history_citations::wire_schema(id, context, &mut response_schema)?;
     }
     Ok(
         json!({"model":model,"messages":[{"role":"user","content":content}],"stream":false,
@@ -287,8 +321,36 @@ pub(crate) fn parse_completion(
     } else {
         parsed
     };
+    if super::fused_compact::enabled(id, context) {
+        let mut wire = schema(id, context)?;
+        super::fused_compact::wire_schema(&mut wire)?;
+        validate_shape(&wire, &wire, &parsed, "", false).map_err(|e|format!("invalid_prompt_output: compact fused wire: {e}"))?;
+        super::fused_compact::restore(&mut parsed).map_err(|e|format!("invalid_prompt_output: compact fused wire: {e}"))?;
+    }
+    if super::preview_compact::enabled(id, context) {
+        let mut wire = schema(id, context)?;
+        super::preview_compact::wire_schema(&mut wire)?;
+        validate_shape(&wire, &wire, &parsed, "", false)?;
+        super::preview_compact::restore(&mut parsed)?;
+    }
+    if super::knowledge_claim_compact::enabled(id, context) {
+        let mut wire = schema(id, context)?;
+        super::knowledge_citations::wire_schema(id, context, &mut wire)?;
+        super::knowledge_claim_compact::wire_schema(id, &mut wire)?;
+        if let Some(claims) = parsed["article"].get("claimBindings").and_then(Value::as_array) {
+            for claim in claims {
+                validate_shape(&wire, &wire["$defs"]["ClaimBinding"], claim, ".article.claimBindings", false)?;
+            }
+        }
+    }
     if super::knowledge_citations::enabled(id, context) {
         super::knowledge_citations::restore(context, &mut parsed)?;
+    }
+    if super::knowledge_claim_compact::enabled(id, context) {
+        super::knowledge_claim_compact::restore(&mut parsed)?;
+    }
+    if super::history_citations::enabled(id, context) {
+        super::history_citations::restore(context, &mut parsed)?;
     }
     // Optional Knowledge metadata may be malformed even when useful prose is
     // complete. Repair it before shape validation, retaining rejected values as
@@ -345,6 +407,9 @@ pub(crate) fn parse_completion(
         }
     })?;
     let mut decoded = decode(id, parsed)?;
+    if super::history_citations::enabled(id, context) {
+        super::history_citations::restore_dependencies(&mut decoded)?;
+    }
     if id == PromptId::WorkPreviewFinalizer {
         super::preview_references::restore(context, &mut decoded)?;
     }

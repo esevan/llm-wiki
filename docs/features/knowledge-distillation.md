@@ -135,3 +135,19 @@ against the saved content hash; failed validation may fall back to the full
 proposal, but no second provider request is queued after a transport timeout.
 All existing source, image, finality, persistence and user-review boundaries
 remain. Default retains its original generation and revision path.
+
+### Experimental text catalog
+
+`knowledge_text_catalog` extends Fast and changes only duplicate exact prompt strings. Reversible aliases keep source identities literal and full canonical context for validation. No semantic output or speed improvement is claimed before actual model testing.
+
+### Experimental exact claim metadata
+
+`knowledge_claim_compact` independently extends `latency_v2` for Knowledge
+creation. The body Markdown remains the full authored text. A claim statement
+can explicitly select its own exact source quote by index, or retain a literal
+statement. A body locator can identify an inclusive span of the full Markdown
+with two exact unique markers, or remain literal. The controller rejects
+unknown indices, missing/ambiguous markers, and reversed spans, restores the
+canonical fields, and uses the original evidence, quality, finality and native
+persistence checks. No semantic content or source authorization is inferred or
+removed. Live performance and quality need independent measurement.

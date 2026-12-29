@@ -1,7 +1,7 @@
 //! Versioned profile routing. Settings select one profile; configuration may only
 //! select user-facing features. Native helpers are implementation details.
 use super::{
-    agent_contract, contracts, workflow::Workflow, workflow_declaration, AgentKind, ResponseKind,
+    agent_contract, contracts, workflow::{TransportOptions, Workflow}, workflow_declaration, AgentKind, ResponseKind,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -63,6 +63,7 @@ pub(crate) struct AgentRoutes {
     // separate. The latter is not read directly from v3 settings.
     features: BTreeMap<String, String>,
     agents: BTreeMap<String, String>,
+    transport: BTreeMap<String, TransportOptions>,
 }
 
 /// A feature name is stable independently of native adapter names. Existing
@@ -142,6 +143,10 @@ fn atomic_slot(id: &str) -> &str {
 }
 
 impl AgentRoutes {
+    pub(crate) fn transport(&self, slot: &str) -> TransportOptions {
+        self.transport.get(slot).copied().unwrap_or_default()
+    }
+
     pub(crate) fn feature_agent(&self, feature: &str) -> Result<&str, String> {
         self.features
             .get(feature)
@@ -185,11 +190,22 @@ impl AgentRoutes {
         Workflow::parse_for(self.workflow_declaration(slot)?, native, flags)
     }
     pub(crate) fn fast_preview_enabled(&self) -> Result<bool, String> {
-        Ok(self.workflow("reference_aware_preview")? == "reference_aware_preview_fast_workflow")
+        Ok(matches!(self.workflow("reference_aware_preview")?, "reference_aware_preview_fast_workflow" | "reference_aware_preview_prefetch_workflow" | "reference_aware_preview_compact_workflow" | "reference_aware_preview_compact_facts_workflow"))
+    }
+    pub(crate) fn prefetch_preview_enabled(&self) -> Result<bool, String> {
+        Ok(matches!(self.workflow("reference_aware_preview")?, "reference_aware_preview_prefetch_workflow" | "reference_aware_preview_compact_workflow" | "reference_aware_preview_compact_facts_workflow"))
+    }
+    pub(crate) fn compact_preview_wire_enabled(&self) -> Result<bool, String> {
+        Ok(matches!(self.workflow("reference_aware_preview")?, "reference_aware_preview_compact_workflow" | "reference_aware_preview_compact_facts_workflow"))
+    }
+    pub(crate) fn compact_preview_facts_enabled(&self) -> Result<bool, String> {
+        Ok(self.workflow("reference_aware_preview")? == "reference_aware_preview_compact_facts_workflow")
     }
     pub(crate) fn preview_workflow(&self, fast: bool) -> Result<Workflow, String> {
         let declaration = if !fast && self.fast_preview_enabled()? {
             workflow_declaration("reference_aware_preview_workflow")?
+        } else if self.prefetch_preview_enabled()? {
+            workflow_declaration("reference_aware_preview_fast_workflow")?
         } else {
             self.workflow_declaration("reference_aware_preview")?
         };
@@ -475,6 +491,7 @@ fn legacy_agent_compatible(slot: &str, baseline_id: &str, candidate: &str) -> Re
 /// choosing an arbitrary graph would bypass persistence/provenance checks.
 fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, String> {
     let mut agents = legacy_native_defaults();
+    let mut transport = BTreeMap::new();
     if features.len() != FEATURES.len() {
         return Err("agents.conf: all 13 feature routes must be configured".into());
     }
@@ -498,11 +515,11 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
             let compatible = match contract_id {
                 "reference_aware_preview" => matches!(
                     candidate.as_str(),
-                    "reference_aware_preview_workflow" | "reference_aware_preview_fast_workflow"
+                    "reference_aware_preview_workflow" | "reference_aware_preview_fast_workflow" | "reference_aware_preview_prefetch_workflow" | "reference_aware_preview_compact_workflow" | "reference_aware_preview_compact_facts_workflow"
                 ),
                 "refinement_turn" => matches!(
                     candidate.as_str(),
-                    "refinement_turn_workflow" | "refinement_turn_fused_workflow"
+                    "refinement_turn_workflow" | "refinement_turn_fused_workflow" | "refinement_turn_compact_workflow"
                 ),
                 "report_generation" => matches!(
                     candidate.as_str(),
@@ -512,7 +529,7 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 ),
                 "knowledge_draft" => matches!(
                     candidate.as_str(),
-                    "knowledge_draft_workflow" | "knowledge_draft_compact_workflow"
+                    "knowledge_draft_workflow" | "knowledge_draft_compact_workflow" | "knowledge_draft_text_catalog_workflow" | "knowledge_draft_claim_compact_workflow"
                 ),
 
                 "reference_aware_investigation" => matches!(
@@ -666,9 +683,10 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 "agents.conf: incompatible one-step workflow for feature '{feature}'"
             ));
         }
+        if graph.transport.reasoning_effort.is_some() { transport.insert(contract_id.into(), graph.transport); }
         agents.insert(contract_id.into(), steps[0].agent_id()?.into());
     }
-    Ok(AgentRoutes { features, agents })
+    Ok(AgentRoutes { features, agents, transport })
 }
 
 fn inherited_routes(
@@ -1097,7 +1115,7 @@ profiles:
         fs::write(&custom, "extends: fast\nagents: {}").unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["custom", "default", "fast", "lean_report"]
+            ["capture_low_effort", "custom", "default", "fast", "fused_turn_compact", "history_alias", "knowledge_claim_compact", "knowledge_text_catalog", "latency_final", "latency_v2", "latency_v3", "lean_report", "preview_compact_facts"]
         );
         crate::native::settings::save_agent_profile(
             &settings,
@@ -1350,7 +1368,7 @@ profiles:
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "lean_report"]
+            ["capture_low_effort", "default", "fast", "fused_turn_compact", "history_alias", "knowledge_claim_compact", "knowledge_text_catalog", "latency_final", "latency_v2", "latency_v3", "lean_report", "preview_compact_facts"]
         );
         let legacy = r#"
 version: 1
@@ -1370,7 +1388,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "lean_report", "mid", "office", "simple"]
+            ["capture_low_effort", "default", "fast", "fused_turn_compact", "history_alias", "knowledge_claim_compact", "knowledge_text_catalog", "latency_final", "latency_v2", "latency_v3", "lean_report", "mid", "office", "preview_compact_facts", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
@@ -1419,6 +1437,57 @@ profiles:
         let atomic = &profiles["atomic_capture"];
         assert_eq!(atomic.features["capture_intake"], "capture_distillation");
         assert_eq!(default.agents, atomic.agents);
+        let combined = &profiles["latency_v2"];
+        let mut combined_expected = profiles["fast"].features.clone();
+        for (feature, workflow) in [
+            ("task_refinement_preview", "reference_aware_preview_prefetch_workflow"),
+            ("knowledge_draft", "knowledge_draft_text_catalog_workflow"),
+            ("task_history_distillation", "task_history_distillation_alias_workflow"),
+        ] { combined_expected.insert(feature.into(), workflow.into()); }
+        assert_eq!(combined.features.len(), 13);
+        assert_eq!(combined.features, combined_expected);
+        let compact = &profiles["latency_v3"];
+        let mut expected = combined.features.clone();
+        expected.insert("task_refinement_preview".into(), "reference_aware_preview_compact_workflow".into());
+        assert_eq!(compact.features, expected);
+        assert!(compact.compact_preview_wire_enabled().unwrap());
+        assert!(!combined.compact_preview_wire_enabled().unwrap());
+        let facts=&profiles["preview_compact_facts"];
+        let mut expected=combined.features.clone();expected.insert("task_refinement_preview".into(),"reference_aware_preview_compact_facts_workflow".into());assert_eq!(facts.features,expected);
+        assert!(facts.compact_preview_facts_enabled().unwrap());assert!(!compact.compact_preview_facts_enabled().unwrap());
+        let fused=&profiles["fused_turn_compact"];
+        let mut expected=combined.features.clone();expected.insert("task_refinement_turn".into(),"refinement_turn_compact_workflow".into());assert_eq!(fused.features,expected);
+        let claim_compact = &profiles["knowledge_claim_compact"];
+        let mut expected = combined.features.clone();
+        expected.insert("knowledge_draft".into(), "knowledge_draft_claim_compact_workflow".into());
+        assert_eq!(claim_compact.features, expected);
+        assert!(!claim_compact.compact_preview_wire_enabled().unwrap());
+        let low = &profiles["capture_low_effort"];
+        let mut expected = combined.features.clone();
+        expected.insert("capture_intake".into(), "capture_intake_low_effort_workflow".into());
+        assert_eq!(low.features, expected);
+        assert_eq!(combined.agents, low.agents);
+        assert_eq!(low.transport.len(), 1);
+        assert_eq!(low.transport("capture_distillation").reasoning_effort, Some(super::super::workflow::ReasoningEffort::Low));
+        assert!(profiles.iter().filter(|(id, _)| !matches!(id.as_str(), "capture_low_effort" | "latency_final")).all(|(_, routes)| routes.transport.is_empty()));
+        let final_profile = &profiles["latency_final"];
+        let mut expected = combined.features.clone();
+        expected.insert("task_refinement_preview".into(), "reference_aware_preview_compact_facts_workflow".into());
+        expected.insert("task_refinement_turn".into(), "refinement_turn_compact_workflow".into());
+        expected.insert("capture_intake".into(), "capture_intake_low_effort_workflow".into());
+        assert_eq!(final_profile.features, expected);
+        assert_eq!(final_profile.features.len(), 13);
+        assert_eq!(final_profile.transport, low.transport);
+        assert_eq!(final_profile.features["knowledge_draft"], "knowledge_draft_text_catalog_workflow");
+        let history = &profiles["history_alias"];
+        let mut history_expected = profiles["fast"].features.clone();
+        history_expected.insert("task_history_distillation".into(), "task_history_distillation_alias_workflow".into());
+        assert_eq!(history.features, history_expected);
+        assert_eq!(history.atomic_agent("run_report_distillation").unwrap(), profiles["fast"].atomic_agent("run_report_distillation").unwrap());
+        let catalog = &profiles["knowledge_text_catalog"];
+        let mut expected = profiles["fast"].features.clone();
+        expected.insert("knowledge_draft".into(), "knowledge_draft_text_catalog_workflow".into());
+        assert_eq!(catalog.features, expected);
         let lean = &profiles["lean_report"];
         assert_eq!(
             lean.workflow("report_generation").unwrap(),

@@ -46,3 +46,16 @@ schemas describe the same limits without requiring provider-specific length keyw
 validation enforces the limits. Provider context/output-token limits can still prevent generation.
 
 Related specification: [Automatic Capture Distillation](../../specs/016-capture-auto-distillation/spec.md).
+
+### Experimental reasoning effort
+
+The independent `capture_low_effort` profile inherits `latency_v2` and changes
+only Capture intake: its one-step workflow declares
+`transport.reasoning_effort: low`. The common controller forwards the typed
+preference through the same provider request, model, user content, images and
+canonical response schema. Existing profiles omit the preference. Unsupported
+transport combinations are rejected at declaration time; configured provider
+HTTP 400/422 is terminal rather than retrying without the setting. This does not
+assert provider support or reduced reasoning on a particular model. Evaluate
+actual native output, provider-reported usage, quality and elapsed time before
+adopting this experiment.

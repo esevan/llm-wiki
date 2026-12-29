@@ -151,3 +151,38 @@ finalization gates for required or explicitly selected references. Investigation
 uses request-local IDs restored to exact document revisions before validation.
 Invalid output or changed context uses the established guarded path; no proposal
 is automatically applied. Default keeps the original workflow.
+
+### Experimental compact preview wire
+
+The opt-in `latency_v3` profile extends `latency_v2` and changes only its
+prefetched preview representation. The finalizer emits short claim keys (`id`,
+`r`, `role`) and can use `null` for no optional investigation. The controller
+restores the canonical typed fields and no-investigation state before the
+existing source membership, revision and persistence validations. The original
+Fast fallback, full preview text, explicit source roles, and human review
+boundary remain intact. This experiment does not impose output-length caps.
+Its effect on live quality and elapsed time must be measured independently.
+
+`preview_compact_facts` independently tests the same compact preview transport
+with additional fact-preservation guidance: keep material costs, quantities,
+intermediate totals and permission-sensitive actions while removing repetitive
+prose, not detail. `fused_turn_compact` independently keeps the fused reply and
+preview generation contract, with explicit `null` representations for no
+retrieval and no optional investigation. Omitting these required fields is
+rejected; actual needed retrieval retains its original structured intent.
+Both variants inherit `latency_v2`; native scope, revision, source and save
+checks remain unchanged. Neither is a measured speed or quality guarantee.
+
+`latency_final` combines the measured candidate routes: fact-preserving
+compact preview, compact fused turn, and the independent Capture low-effort
+preference with `latency_v2`'s exact-input Knowledge text catalogue and History
+citation aliases. The slower Knowledge claim-compact experiment is excluded.
+Default and Fast remain unchanged; select `latency_final` explicitly in AI
+settings to use it. On 2026-12-29 the exact Astra 6.3 paired V1/V2 evaluation
+(source `18e911d528c4`) measured 25 common-success cases: mean quality
+98.00 to 98.08 and mean elapsed time 15.49 to 13.98 seconds. The candidate
+completed all 26 cases, with 13 at or below 10 seconds; Fast completed 25,
+with 11 at or below 10 seconds. The unmatched failure was on an unchanged
+Report Cleanup route. Preview V1 quality declined from 99 to 95. Knowledge
+remained the main latency bottleneck, and the 10-second suite target was not
+achieved. The profile remains experimental, not a replacement for Fast.

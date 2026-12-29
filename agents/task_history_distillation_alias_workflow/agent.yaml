@@ -1,0 +1,17 @@
+id: task_history_distillation_alias_workflow
+type: workflow
+feature: task_history_distillation
+contract: run_report_distillation
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: run_report_distillation
+  # Durable native worker applies an increment after distillation.
+  - id: increment
+    native: apply_task_journey_increment
+    depends_on: [generate]
+  # Independent native refresh of the journey's grounded lineage.
+  - id: refresh_lineage
+    agent: task_journey
+    when: lineage_refresh

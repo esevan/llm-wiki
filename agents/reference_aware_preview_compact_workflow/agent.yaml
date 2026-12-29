@@ -1,0 +1,12 @@
+# Compact typed finalizer with read-only retrieval from recorded user text; a miss returns to the guarded Fast path.
+id: reference_aware_preview_compact_workflow
+type: workflow
+contract: reference_aware_preview
+contract_version: 1
+version: 1
+steps:
+  - id: prefetch
+    native: prefetch_exact_references
+  - id: finalize
+    agent: work_preview_finalizer
+    depends_on: [prefetch]

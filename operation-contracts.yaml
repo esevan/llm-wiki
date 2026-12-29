@@ -586,6 +586,30 @@ operations:
               description: Null copies the full exact catalog quote; a string must be a contiguous exact substring.
           required: [citationId, quote]
           additionalProperties: false
+        compact_claim_statement:
+          anyOf:
+            - type: string
+            - type: object
+              properties:
+                sourceRefIndex:
+                  type: integer
+                  minimum: 0
+                  description: Zero-based index in this claim's own sourceRefs; copies the exact selected quote.
+              required: [sourceRefIndex]
+              additionalProperties: false
+        compact_claim_locator:
+          anyOf:
+            - type: string
+            - type: object
+              properties:
+                start:
+                  type: string
+                  description: Exact nonempty unique starting marker in bodyMarkdown.
+                end:
+                  type: string
+                  description: Exact nonempty unique ending marker in bodyMarkdown, at or after start.
+              required: [start, end]
+              additionalProperties: false
       schema:
         $defs:
           Applicability:
@@ -2334,6 +2358,18 @@ operations:
     output:
       format: json_schema
       schema_name: run_report_distillation
+      schema_variants:
+        compact_history_citation:
+          type: object
+          properties:
+            sourceAlias:
+              type: string
+              description: Exact request-local alias of one immutable source.
+            quote:
+              type: [string, 'null']
+              description: Exact contiguous source quote; null copies a complete non-omitted source excerpt.
+          required: [sourceAlias, quote]
+          additionalProperties: false
       schema: &ref_6
         $defs:
           CompletionSnapshot:

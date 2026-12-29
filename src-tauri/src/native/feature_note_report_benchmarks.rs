@@ -131,7 +131,7 @@ async fn live_feature_note_report_benchmark() {
     let selected = std::env::var("BENCH_WORKFLOW_CASES").ok();
     let profile = std::env::var("BENCH_FEATURE_PROFILE").unwrap_or_else(|_| "default".into());
     assert!(
-        matches!(profile.as_str(), "default" | "fast"),
+        matches!(profile.as_str(), "default" | "fast" | "latency_v2" | "latency_final" | "latency_v3"),
         "unsupported note/report benchmark profile"
     );
     let c = corpus();

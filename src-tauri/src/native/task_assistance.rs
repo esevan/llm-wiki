@@ -1068,7 +1068,8 @@ async fn run_refinement_response(
     // Bind a fused decision to the exact pre-reply context, including pixels and
     // draft/head revision; an intervening edit must regenerate normally.
     let routes = crate::agents::profiles::resolve(settings_path)?;
-    let fused_selected = routes.workflow("refinement_turn")? == "refinement_turn_fused_workflow"
+    let compact_fused = routes.workflow("refinement_turn")? == "refinement_turn_compact_workflow";
+    let fused_selected = (compact_fused || routes.workflow("refinement_turn")? == "refinement_turn_fused_workflow")
         && routes.fast_preview_enabled()?;
     let initial_context = context.clone();
     let initial_head = if fused_selected {
@@ -1194,11 +1195,13 @@ async fn run_refinement_response(
                         return Err("workflow_refinement_reply_contract_mismatch".into());
                     }
                     if agent == PromptId::WorkPreviewTurnFast && fused_eligible {
+                        let mut fused_context = json!({"locale":locale,"session":context.clone()});
+                        if compact_fused { fused_context["fusedWireFormat"] = json!("compact_intents_v1"); }
                         match provider_json_with_images(
                             settings_path,
                             task_kind,
                             agent,
-                            json!({"locale":locale,"session":context.clone()}),
+                            fused_context,
                             &images,
                             None,
                         )
@@ -3034,12 +3037,16 @@ async fn generate_knowledge_candidate(
 ) -> Result<Value, String> {
     let routes = crate::agents::profiles::resolve(settings_path)?;
     let knowledge_route = routes.workflow("knowledge_draft")?;
-    let compact_context = knowledge_route == "knowledge_draft_compact_workflow";
+    let claim_compact = knowledge_route == "knowledge_draft_claim_compact_workflow";
+    let text_catalog = claim_compact || knowledge_route == "knowledge_draft_text_catalog_workflow";
+    let compact_context = text_catalog || knowledge_route == "knowledge_draft_compact_workflow";
     let mut context = if compact_context {
         crate::native::knowledge_distillation::compact_generation_context(&snapshot)
     } else {
         crate::native::knowledge_distillation::generation_context(&snapshot)
     };
+    if text_catalog { context["textCatalogWireFormat"] = json!("exact_text_catalog_v1"); }
+    if claim_compact { context["claimWireFormat"] = json!("exact_claim_spans_v1"); }
     let mut rejected: Option<Value> = None;
     for attempt in 0..2 {
         let (text_context, images) = image_context(&context);

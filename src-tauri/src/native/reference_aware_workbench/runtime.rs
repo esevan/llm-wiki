@@ -523,6 +523,37 @@ pub(crate) fn recoverable_fast_error(error: &str) -> bool {
     .any(|prefix| error.starts_with(prefix))
 }
 
+/// Bounded search hints from actual user-entered text only. The full original
+/// context still goes to the finalizer. These are search queries, not findings.
+fn prefetch_plan(context: &Value) -> Option<Value> {
+    let mut queries = Vec::<String>::new();
+    // Preserve an adjacent title phrase as a lexical hint rather than requiring
+    // every generic title token to occur in a document. It is never generated
+    // or inferred from the query; actual retrieval returns exact source units.
+    if let Some(title) = context["taskSnapshot"]["title"].as_str() {
+        let words: Vec<&str> = title.split_whitespace().collect();
+        if words.len() > 2 {
+            let hint = words[words.len()-2..].join(" ");
+            if !hint.is_empty() && hint.chars().count() <= 500 { queries.push(hint); }
+        }
+    }
+    for value in [
+        &context["taskSnapshot"]["title"],
+        &context["taskSnapshot"]["detail"],
+        &context["originalCapture"]["text"],
+    ].into_iter().chain(context["messages"].as_array().into_iter().flatten().rev()
+        .filter(|message| message["role"] == "user").map(|message| &message["body"])) {
+        if let Some(text) = value.as_str() {
+            let query: String = text.trim().chars().take(500).collect();
+            if !query.is_empty() && !queries.contains(&query) { queries.push(query); }
+            if queries.len() == 4 { break; }
+        }
+    }
+    (!queries.is_empty()).then(|| json!({"retrieval":{"needed":true,
+        "reason":"Read-only search of recorded request text before drafting; not a relevance or adequacy judgment",
+        "queries":queries,"aspects":[],"filters":{},"requery":null},"generationStatus":"complete"}))
+}
+
 pub(crate) async fn prepare(
     db: &Path,
     settings: &Path,
@@ -532,23 +563,42 @@ pub(crate) async fn prepare(
 ) -> Result<Value, String> {
     let routes = crate::agents::profiles::resolve(settings)?;
     let fast_requested = routes.fast_preview_enabled()?;
+    // Existing source-bound sessions and fused replies stay on their original
+    // guarded workflow. A prefetch miss spends no model call before fallback.
+    let mut prefetch_miss_ms = None;
+    if routes.prefetch_preview_enabled()? && input.get("fusedTurnDecision").is_none()
+        && fast_eligible(db, input)? {
+        let start = std::time::Instant::now();
+        match prepare_flow(db, settings, vault_root, semantic, input, &routes, false, true).await {
+            Ok(result) => return Ok(result),
+            Err(error) if error == "prefetch_requires_planner" => {
+                prefetch_miss_ms = Some(start.elapsed().as_millis());
+            }
+            Err(error) => return Err(error),
+        }
+    }
     if fast_requested && fast_eligible(db, input)? {
         let start = std::time::Instant::now();
-        match prepare_flow(db, settings, vault_root, semantic, input, &routes, true).await {
-            Ok(result) => return Ok(result),
+        match prepare_flow(db, settings, vault_root, semantic, input, &routes, true, false).await {
+            Ok(mut result) => {
+                if let Some(ms) = prefetch_miss_ms { result["stageTimings"]["prefetchMissMs"] = json!(ms); }
+                return Ok(result);
+            }
             Err(error) if error == "fast_candidate_fallback" => {
                 let failed_fast_ms = start.elapsed().as_millis();
                 let mut result =
-                    prepare_flow(db, settings, vault_root, semantic, input, &routes, false).await?;
+                    prepare_flow(db, settings, vault_root, semantic, input, &routes, false, false).await?;
                 result["generationMode"] = json!("fast_fallback");
                 result["stageTimings"]["fastDecisionMs"] = json!(failed_fast_ms);
+                if let Some(ms) = prefetch_miss_ms { result["stageTimings"]["prefetchMissMs"] = json!(ms); }
                 return Ok(result);
             }
             Err(error) => return Err(error),
         }
     }
     let mut result =
-        prepare_flow(db, settings, vault_root, semantic, input, &routes, false).await?;
+        prepare_flow(db, settings, vault_root, semantic, input, &routes, false, false).await?;
+    if let Some(ms) = prefetch_miss_ms { result["stageTimings"]["prefetchMissMs"] = json!(ms); }
     if fast_requested {
         result["generationMode"] = json!("fast_reference_guard");
     }
@@ -563,11 +613,14 @@ async fn prepare_flow(
     input: &Value,
     routes: &AgentRoutes,
     fast: bool,
+    prefetch: bool,
 ) -> Result<Value, String> {
     let context = json!({"locale":input["locale"],"session":input["promptContext"]});
     let images = input["images"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let task = string(input, "modelTask")?;
-    let flow = routes.preview_workflow(fast)?;
+    let flow = if prefetch {
+        routes.native_workflow("reference_aware_preview", &["prefetch_exact_references"], &[])?
+    } else { routes.preview_workflow(fast)? };
     let mut planner: Option<Value> = None;
     let mut retrieved: Option<(String, Vec<Value>)> = None;
     let mut output: Option<Value> = None;
@@ -586,6 +639,18 @@ async fn prepare_flow(
         let started = std::time::Instant::now();
         if step.native.is_some() {
             match step.native_id()? {
+                "prefetch_exact_references" => {
+                    if !prefetch || planner.is_some() || retrieved.is_some() { return Err("invalid_prefetch_graph".into()); }
+                    let plan = prefetch_plan(&input["promptContext"]).ok_or("prefetch_requires_planner")?;
+                    let intent = validate_planner(&plan)?;
+                    let (outcome, mut refs) = retrieve(db, vault_root, semantic, &intent)?;
+                    if outcome != "results" || refs.is_empty() { return Err("prefetch_requires_planner".into()); }
+                    crate::workflow_foundation::preview_references::assign(&mut refs)?;
+                    planner = Some(plan);
+                    retrieved = Some((outcome, refs));
+                    retrieval_ms = started.elapsed().as_millis();
+                    generation_mode = "prefetch_finalizer";
+                }
                 "retrieve_exact_references" => {
                     let plan = planner.as_ref().ok_or("workflow_plan_required")?;
                     if retrieved.is_some() {
@@ -729,10 +794,18 @@ async fn prepare_flow(
                 if output.is_some() {
                     return Err("workflow_duplicate_finalization".into());
                 }
+                let finalizer_context = json!({"context":context,"planner":{"retrieval":plan["retrieval"],"generationStatus":plan["generationStatus"]},"retrievalOutcome":outcome,"references":refs});
+                // Encode only opaque reference IDs; parse_completion still validates
+                // the exact scoped catalogue and restores document/version/section.
+                // Persisted reference tuples and source freshness checks are unchanged.
+                let mut finalizer_context = if prefetch {
+                    crate::workflow_foundation::preview_references::InvestigationAliases::encode(&finalizer_context)?.0
+                } else { finalizer_context };
+                if prefetch && routes.compact_preview_wire_enabled()? {
+                    finalizer_context["previewWireFormat"] = json!(if routes.compact_preview_facts_enabled()? { "compact_facts_v2" } else { "compact_v1" });
+                }
                 let (result, metrics) = provider_json_with_images_measured(
-                    settings, task, agent,
-                    json!({"context":context,"planner":{"retrieval":plan["retrieval"],"generationStatus":plan["generationStatus"]},"retrievalOutcome":outcome,"references":refs}),
-                    images, None,
+                    settings, task, agent, finalizer_context, images, None,
                 ).await?;
                 output = Some(result);
                 stage_metrics["finalizer"] = metrics;
@@ -743,6 +816,12 @@ async fn prepare_flow(
     }
     let (outcome, refs) = retrieved.ok_or("workflow_retrieval_required")?;
     let mut output = output.ok_or("workflow_finalization_required")?;
+    // An evidence-independent or partial prefetch candidate does not establish
+    // retrieval adequacy. Let the existing planning path decide; no retry on
+    // transport errors, and no candidate persisted before the fallback.
+    if prefetch && (output["generationStatus"] != "complete" || output["claimSources"].as_array().is_none_or(Vec::is_empty)) {
+        return Err("prefetch_requires_planner".into());
+    }
     retain_recorded_assumptions(&mut output);
     let fields = finalize(&output, &refs)
         .map_err(|error| format!("preview_reference_membership: {error}"))?;

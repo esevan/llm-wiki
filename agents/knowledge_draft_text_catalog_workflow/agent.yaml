@@ -1,0 +1,16 @@
+# The evidence preparation handler reuses or queues a durable refresh job if
+# needed; generation cannot run until the exact Task evidence is current.
+id: knowledge_draft_text_catalog_workflow
+type: workflow
+contract: knowledge_draft
+contract_version: 1
+version: 1
+steps:
+  - id: prepare
+    native: prepare_knowledge_evidence
+  - id: generate
+    agent: knowledge_draft
+    depends_on: [prepare]
+  - id: finalize
+    native: save_private_draft
+    depends_on: [generate]

@@ -1365,11 +1365,17 @@ fn profile_provider(
                 let reference = &context["references"][0];
                 assert_eq!(context["retrievalOutcome"], "results");
                 assert!(reference["excerpt"].as_str().unwrap().contains("approval"));
+                if matches!(context["previewWireFormat"].as_str(), Some("compact_v1" | "compact_facts_v2")) {
+                    if context["previewWireFormat"] == "compact_facts_v2" { assert!(request["messages"][0]["content"].as_str().unwrap().contains("keep recorded subtotals and totals explicit")); }
+                    assert_eq!(request["response_format"]["json_schema"]["schema"]["properties"]["claimSources"]["items"]["properties"]["r"]["enum"][0],"R1");
+                    output = json!({"preview":fields(),"claimSources":[{"id":"constraints:approval","r":reference["referenceId"],"role":"constraint"}],"optionalInvestigation":null});
+                } else {
                 output = json!({"preview":fields(),"claimSources":[{"claimId":"constraints:approval","referenceId":reference["referenceId"],"role":"constraint"}],"optionalInvestigation":complete_intent(false)});
+                }
             }
             log.lock()
                 .unwrap()
-                .push(json!({"agent":agent,"context":context}));
+                .push(json!({"agent":agent,"context":context,"requestBytes":length}));
             if delay_last && i + 1 == count {
                 ready_tx.send(()).unwrap();
                 go_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1687,6 +1693,7 @@ async fn fast_profile_retrieval_preserves_exact_sources_and_finalizer_provenance
     assert_eq!(workspace["retrievalOutcome"], "results");
     let contexts = seen.lock().unwrap();
     assert_eq!(contexts.len(), 2);
+    println!("FAST_RETRIEVAL_WIRE_BYTES {}", contexts.iter().filter_map(|v|v["requestBytes"].as_u64()).sum::<u64>());
     let reference = &contexts[1]["context"]["references"][0];
     for field in ["documentId", "documentVersion", "section"] {
         assert_eq!(
@@ -1824,4 +1831,102 @@ async fn cancelled_fast_call_cannot_persist_a_preview_or_change_the_task() {
         .unwrap(),
         1
     );
+}
+
+#[tokio::test]
+async fn prefetch_profile_single_native_call_preserves_exact_references() {
+    let f = Fixture::new().await;
+    // Exact lexical hit in this offline fixture (no embedding model).
+    database::open(&f.db).unwrap().execute("UPDATE task_revisions SET title='approval' WHERE task_id=?", [&f.task]).unwrap();
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"latency_v2"})).unwrap();
+    let (seen, _, _, server) = profile_provider(&f, vec![("work_preview_finalizer", json!({"fixtureBind":true}))], false);
+    queue_profile_preview(&f, crate::native::jobs::JobRegistry::default()).await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let workspace = f.op("task-refinement.reference-workspace", json!({})).unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+    assert_eq!(workspace["generationMode"], "prefetch_finalizer");
+    assert_eq!(workspace["retrievalOutcome"], "results");
+    let contexts = seen.lock().unwrap();
+    assert_eq!(contexts.len(), 1);
+    let reference = &contexts[0]["context"]["references"][0];
+    assert_eq!(reference["referenceId"], "R1");
+    assert_ne!(workspace["preview"]["current"]["references"][0]["referenceId"], "R1");
+    for field in ["documentId", "documentVersion", "section"] {
+        assert_eq!(workspace["preview"]["current"]["references"][0][field], reference[field]);
+    }
+    assert_eq!(database::open(&f.db).unwrap().query_row("SELECT prompt_id FROM work_preview_versions", [], |r| r.get::<_, String>(0)).unwrap(), "work_preview_finalizer");
+    println!("PREFETCH_WIRE_BYTES {}", contexts[0]["requestBytes"]);
+}
+
+#[tokio::test]
+async fn prefetch_miss_falls_back_to_planner_that_finds_only_relevant_source() {
+    let f = Fixture::new().await;
+    database::open(&f.db).unwrap().execute("UPDATE task_revisions SET title='Zygomorphic', detail='Quincunx' WHERE task_id=?", [&f.task]).unwrap();
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"latency_v2"})).unwrap();
+    let (seen, _, _, server) = profile_provider(&f, vec![("work_preview_fast", json!({"retrieval":complete_intent(true),"candidate":null})), ("work_preview_finalizer",json!({"fixtureBind":true}))], false);
+    queue_profile_preview(&f, crate::native::jobs::JobRegistry::default()).await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let workspace = f.op("task-refinement.reference-workspace", json!({})).unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+    assert_eq!(workspace["generationMode"], "fast_retrieval");
+    assert_eq!(workspace["retrievalOutcome"], "results");
+    let contexts = seen.lock().unwrap();
+    assert_eq!(contexts.len(), 2);
+    assert_eq!(contexts[0]["agent"], "work_preview_fast");
+    assert_eq!(contexts[1]["context"]["references"][0]["documentId"], "approval-doc");
+    println!("PREFETCH_MISS_FAST_WIRE_BYTES {}", contexts.iter().filter_map(|v|v["requestBytes"].as_u64()).sum::<u64>());
+}
+
+#[tokio::test]
+async fn compact_prefetch_profile_restores_native_preview_and_source_tuple() {
+    let f = Fixture::new().await;
+    database::open(&f.db).unwrap().execute("UPDATE task_revisions SET title='approval' WHERE task_id=?", [&f.task]).unwrap();
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"latency_v3"})).unwrap();
+    let (seen, _, _, server) = profile_provider(&f, vec![("work_preview_finalizer", json!({"fixtureBind":true}))], false);
+    queue_profile_preview(&f, crate::native::jobs::JobRegistry::default()).await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let workspace = f.op("task-refinement.reference-workspace", json!({})).unwrap();
+    assert_eq!(workspace["generation"]["status"], "completed");
+    assert_eq!(workspace["generationMode"], "prefetch_finalizer");
+    let contexts = seen.lock().unwrap();
+    assert_eq!(contexts.len(), 1);
+    assert_eq!(contexts[0]["context"]["previewWireFormat"], "compact_v1");
+    let canonical = &workspace["preview"]["current"]["references"][0];
+    assert_ne!(canonical["referenceId"], "R1");
+    for field in ["documentId", "documentVersion", "section"] {
+        assert_eq!(canonical[field], contexts[0]["context"]["references"][0][field]);
+    }
+}
+
+#[tokio::test]
+async fn compact_fused_turn_keeps_one_call_and_canonical_persisted_decision() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"fused_turn_compact"})).unwrap();
+    let mut candidate = no_reference_candidate(); candidate["optionalInvestigation"] = Value::Null;
+    let (seen, _, _, server) = profile_provider(&f, vec![("work_preview_turn_fast",json!({"message":"I will prepare the contract draft.","usedFindingIds":[],"decision":{"retrieval":null,"candidate":candidate}}))],false);
+    f.message("compact-turn").await; f.wait_jobs(1).await; server.join().unwrap();
+    assert_eq!(seen.lock().unwrap().len(),1);
+    assert_eq!(seen.lock().unwrap()[0]["context"]["fusedWireFormat"],"compact_intents_v1");
+    let workspace=f.op("task-refinement.reference-workspace",json!({})).unwrap();
+    assert_eq!(workspace["generation"]["status"],"completed");
+    assert_eq!(workspace["generationMode"],"fast_direct");
+    assert_eq!(workspace["preview"]["current"]["fields"]["title"],"Original contract");
+    assert_eq!(database::open(&f.db).unwrap().query_row("SELECT prompt_id FROM work_preview_versions",[],|r|r.get::<_,String>(0)).unwrap(),"work_preview_turn_fast");
+}
+#[tokio::test]
+async fn compact_facts_preview_keeps_exact_native_claim_and_one_call() {
+    let f=Fixture::new().await;
+    database::open(&f.db).unwrap().execute("UPDATE task_revisions SET title='approval' WHERE task_id=?",[&f.task]).unwrap();
+    settings::save_agent_profile(&f.settings,&json!({"agentProfile":"preview_compact_facts"})).unwrap();
+    let (seen,_,_,server)=profile_provider(&f,vec![("work_preview_finalizer",json!({"fixtureBind":true}))],false);
+    queue_profile_preview(&f,crate::native::jobs::JobRegistry::default()).await;f.wait_jobs(1).await;server.join().unwrap();
+    let workspace=f.op("task-refinement.reference-workspace",json!({})).unwrap();
+    assert_eq!(workspace["generation"]["status"],"completed");
+    assert_eq!(workspace["generationMode"],"prefetch_finalizer");
+    let contexts=seen.lock().unwrap();assert_eq!(contexts.len(),1);assert_eq!(contexts[0]["context"]["previewWireFormat"],"compact_facts_v2");
+    let canonical=&workspace["preview"]["current"]["references"][0];
+    for field in ["documentId","documentVersion","section"] {assert_eq!(canonical[field],contexts[0]["context"]["references"][0][field]);}
 }

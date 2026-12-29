@@ -1035,7 +1035,7 @@ async fn run_inner(
         .map_err(|error| format!("Embedding refresh task failed: {error}"))??;
         return complete_without_provider(db_path, job_id, result);
     }
-    let context = if task == "knowledge_translation" {
+    let mut context = if task == "knowledge_translation" {
         let path = input
             .get("path")
             .and_then(Value::as_str)
@@ -1064,6 +1064,15 @@ async fn run_inner(
     } else {
         input.clone()
     };
+    if task == "run_report_distillation" {
+        // This marker belongs only to the native route, never incoming content.
+        context.as_object_mut().ok_or("invalid history context")?.remove("historyWireFormat");
+        if crate::agents::profiles::resolve(settings_path)?
+            .feature_agent("task_history_distillation")? == "task_history_distillation_alias_workflow"
+        {
+            crate::workflow_foundation::history_citations::prepare_context(&mut context)?;
+        }
+    }
     let prompt_id = PromptId::for_job(&task, &entity_type);
     let prompt = if let Some(prompt_id) = prompt_id {
         build_prompt(
@@ -1122,9 +1131,9 @@ async fn run_inner(
                 &body,
             )
         }),
-        Ok(value) => Err(crate::workflow_foundation::structured_output::http_error(
-            value.status(),
-        )),
+        Ok(value) => Err(prompt_id
+            .and_then(|id| controller.configured_transport_rejection(id, value.status()))
+            .unwrap_or_else(|| crate::workflow_foundation::structured_output::http_error(value.status()))),
         Err(error) => Err(error.to_string()),
     };
     if task == "run_report_distillation" {
