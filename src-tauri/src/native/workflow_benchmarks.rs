@@ -428,7 +428,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if profile == "default" && selected("knowledge_draft") {
+        if matches!(profile, "default" | "latency") && selected("knowledge_draft") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let at = start();
             let input = json!({"title":fact("title"),"capture":fact("capture"),"logs":[fact("log1"),fact("log2"),fact("log3")],"completion":fact("completion")});
@@ -455,7 +455,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if matches!(profile, "default" | "lean_report") && selected("report_generation") {
+        if matches!(profile, "default" | "lean_report" | "latency") && selected("report_generation") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             add_task(&app, "workshop", true);
             let at = start();

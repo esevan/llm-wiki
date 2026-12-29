@@ -37,3 +37,7 @@ non-goals as a separate, bounded specification source, identified by its
 revision and `non_goals` field. This preserves documented action restrictions
 and approval boundaries even when long task detail is abbreviated. It does
 not infer permissions from task status or change the report verification flow.
+
+### Writer-grounded report experiment
+
+The `latency` profile uses a single grounded writer per selected Task without claiming independent model review. Native source/quote/scope checks and report persistence remain unchanged. Evidence records identify writer-grounded statements and report review notes disclose the selected strategy. The Default profile retains independent review.

@@ -558,6 +558,39 @@ pub(crate) fn generation_context(snapshot: &Value) -> Value {
     context
 }
 
+/// Lossless provider presentation: repeated catalog entries with identical
+/// sourceRef are redundant because contentPointer is diagnostic only. The
+/// frozen evidence snapshot and complete sourceManifest stay unchanged.
+pub(crate) fn compact_generation_context(snapshot: &Value) -> Value {
+    let mut context = generation_context(snapshot);
+    if let Some(entries) = context["citationCatalog"].as_array_mut() {
+        let mut seen = BTreeSet::new();
+        entries.retain(|entry| seen.insert(entry["sourceRef"].to_string()));
+        for (index, entry) in entries.iter_mut().enumerate() {
+            entry["citationId"] = json!(format!("C{}", index + 1));
+            // The diagnostic pointer is not part of SourceRef identity.
+            // Every content field stays present in sourceManifest.
+            if let Some(fields) = entry.as_object_mut() {
+                fields.remove("contentPointer");
+            }
+        }
+    }
+    context["citationWireFormat"] = json!("catalog_id_v1");
+    // Expose an exact structural precondition already enforced by
+    // validate_result; this is not an AI judgment about work or decisions.
+    let current = snapshot["journey"]["completionSnapshots"]
+        .as_array()
+        .and_then(|entries| entries.last())
+        .is_some_and(|entry| entry["status"] == "current");
+    context["finalityPreconditions"] = json!({
+        "canonicalCompletionSnapshotCurrent": current,
+        "finalOutcomesAllowedByCompletionPrecondition": current,
+        "comparisonDecisionArticleAllowedByCompletionPrecondition": current,
+        "note": "A false completion precondition requires empty article.finalOutcomes; comparison_decision is then not a valid article type. A true value alone does not authorize a final outcome: exact adopted topic/node and decided claim authority are still required."
+    });
+    context
+}
+
 fn normalize(value: &str) -> String {
     value
         .split_whitespace()
@@ -1726,6 +1759,33 @@ mod tests {
             source_refs: vec![reference],
         });
         result
+    }
+
+    #[test]
+    fn compact_knowledge_context_retains_every_exact_citation_identity_and_source() {
+        let snapshot = json!({
+            "sourceManifest": [{"type":"task_revision","id":"task","revision":"1","locator":"definition",
+                "content":{"first":"same exact text","second":"same exact text","third":"other material detail"}}],
+            "journey":{"completionSnapshots":[]},
+            "generationSnapshotHash":"unchanged",
+            "task":{"title":"original title"}
+        });
+        let full = generation_context(&snapshot);
+        let compact = compact_generation_context(&snapshot);
+        assert_eq!(compact["sourceManifest"], full["sourceManifest"]);
+        assert_eq!(compact["generationSnapshotHash"], full["generationSnapshotHash"]);
+        assert_eq!(compact["task"], full["task"]);
+        assert_eq!(compact["imageCatalog"], full["imageCatalog"]);
+        let identities = |v: &Value| v["citationCatalog"].as_array().unwrap().iter()
+            .map(|entry| entry["sourceRef"].to_string()).collect::<BTreeSet<_>>();
+        assert_eq!(identities(&compact), identities(&full));
+        assert_eq!(compact["citationCatalog"].as_array().unwrap().len(), 2);
+        assert_eq!(full["citationCatalog"].as_array().unwrap().len(), 3);
+        assert_eq!(compact["finalityPreconditions"]["canonicalCompletionSnapshotCurrent"], false);
+        assert_eq!(compact["finalityPreconditions"]["finalOutcomesAllowedByCompletionPrecondition"], false);
+        let mut snapshot = snapshot;
+        snapshot["journey"]["completionSnapshots"] = json!([{"status":"current"}]);
+        assert_eq!(compact_generation_context(&snapshot)["finalityPreconditions"]["canonicalCompletionSnapshotCurrent"], true);
     }
 
     #[test]

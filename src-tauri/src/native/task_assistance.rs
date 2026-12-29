@@ -2953,7 +2953,13 @@ async fn generate_knowledge_candidate(
     snapshot: Value,
     agent: PromptId,
 ) -> Result<Value, String> {
-    let mut context = crate::native::knowledge_distillation::generation_context(&snapshot);
+    let routes = crate::agents::profiles::resolve(settings_path)?;
+    let compact_context = routes.workflow("knowledge_draft")? == "knowledge_draft_compact_workflow";
+    let mut context = if compact_context {
+        crate::native::knowledge_distillation::compact_generation_context(&snapshot)
+    } else {
+        crate::native::knowledge_distillation::generation_context(&snapshot)
+    };
     let mut rejected: Option<Value> = None;
     for attempt in 0..2 {
         let (text_context, images) = image_context(&context);
@@ -3010,6 +3016,18 @@ async fn generate_knowledge_candidate(
             "rejectedCandidate": candidate["generationResult"],
             "sourcePolicy": "Use only exact original sourceManifest quotes. Do not concatenate JSON fields as a quote. Completion alone is not proof of a decided or verified claim. Keep unsupported conclusions out; retain supported reported facts, unresolved work and limits. Repair bindings without replacing useful subject matter with recording commentary or blanket verification disclaimers. Keep supported prose synthesis using bodyLocator while retaining original statement and quotes. Never invent or change evidence."
         });
+        if compact_context {
+            // The identical full findings are already included in
+            // rejectedCandidate.qualityFindings. Keep the complete candidate
+            // and every diagnostic exactly once, rather than sending twice.
+            if let Some(feedback) = context["validationFeedback"].as_object_mut() {
+                let duplicate = feedback.get("findings") == feedback.get("rejectedCandidate")
+                    .and_then(|value| value.get("qualityFindings"));
+                if duplicate {
+                    feedback.remove("findings");
+                }
+            }
+        }
     }
     unreachable!("bounded Knowledge generation loop always returns")
 }

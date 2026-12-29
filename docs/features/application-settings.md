@@ -65,3 +65,5 @@ process-level override is supplied.
 Structured AI operations require an OpenAI-compatible Chat Completions endpoint and model supporting strict `response_format` JSON Schema. Every structured request sends its actual schema; the model-list connection test alone does not prove this capability. A provider rejection is reported explicitly and never retried without the schema. There is no new model call or schema-free fallback. Other vendors' native API formats are not adapters supported by this application. Free-form streamed chat and Codex Task execution keep their existing text contracts.
 
 The protocol follows the [official Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs). Custom compatible endpoints must honor the same contract; local tests do not establish compatibility with every provider or model.
+
+The experimental `latency` profile changes only Reports and Knowledge draft. It retains a writer-grounded evidence label instead of claiming independent report verification, and uses a compact, lossless Knowledge citation transport. It is not a measured quality or latency guarantee.

@@ -166,7 +166,11 @@ pub(crate) fn request_body(
     model: &str,
     mut content: Value,
 ) -> Result<Value, String> {
-    let note = crate::agents::wire_instruction(id);
+    let note = if super::knowledge_citations::enabled(id, context) {
+        super::knowledge_citations::WIRE_INSTRUCTION
+    } else {
+        crate::agents::wire_instruction(id)
+    };
     if !note.is_empty() {
         if let Some(text) = content.as_str() {
             content = json!(format!("{text}{note}"));
@@ -187,6 +191,9 @@ pub(crate) fn request_body(
         response_schema["properties"]["findings"] =
             crate::agents::contracts::for_prompt(id).output.schema["properties"]["findings"]
                 .clone();
+    }
+    if super::knowledge_citations::enabled(id, context) {
+        super::knowledge_citations::wire_schema(id, context, &mut response_schema)?;
     }
     Ok(
         json!({"model":model,"messages":[{"role":"user","content":content}],"stream":false,
@@ -277,6 +284,9 @@ pub(crate) fn parse_completion(
     } else {
         parsed
     };
+    if super::knowledge_citations::enabled(id, context) {
+        super::knowledge_citations::restore(context, &mut parsed)?;
+    }
     // Optional Knowledge metadata may be malformed even when useful prose is
     // complete. Repair it before shape validation, retaining rejected values as
     // warnings; all core/schema and domain authority checks still run below.

@@ -1,0 +1,16 @@
+id: report_task_grounded_workflow
+type: workflow
+contract: report_task
+contract_version: 1
+version: 1
+steps:
+  - id: draft
+    operation: report_writer
+    agent: report_writer_grounded
+  - id: screen
+    native: screen_draft
+    depends_on: [draft]
+  - id: finalize
+    native: finalize_writer_grounded
+    depends_on: [screen]
+    when: eligible_claims

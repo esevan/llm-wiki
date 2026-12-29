@@ -574,6 +574,18 @@ operations:
     output:
       format: json_schema
       schema_name: knowledge_draft
+      schema_variants:
+        compact_source_ref:
+          type: object
+          properties:
+            citationId:
+              type: string
+              description: Exact citation ID from the immutable catalog.
+            quote:
+              type: [string, 'null']
+              description: Null copies the full exact catalog quote; a string must be a contiguous exact substring.
+          required: [citationId, quote]
+          additionalProperties: false
       schema:
         $defs:
           Applicability:

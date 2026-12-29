@@ -184,3 +184,27 @@ semantic review Agent and native application of that review's typed IDs.
 The native stage checks permitted source IDs and preserves existing claim
 and heading filtering; it is not itself a semantic verifier. The Default
 and existing Lean report strategies, prompts and model-call order are unchanged.
+
+
+## Latency experiment
+
+The `latency` profile inherits Default except Knowledge draft and Reports.
+It is experimental and does not assert an independently verified Report:
+the grounded writer evaluates the supplied records, native validates source,
+quote, period and scope, and each rendered binding records
+`verificationMode: writer_grounded`. The extra-section selector can only
+select these existing structurally admissible claims; it cannot invent new
+ones. Final presentation is a typed no-op. Default retains independent
+review and its existing rendering and provenance behavior.
+
+Knowledge uses the same full immutable source snapshot, writing strategy
+and canonical article contract. The transport deduplicates identical
+citation identities, sends request-scoped citation IDs, and restores
+canonical source references before the existing exact evidence validator.
+A null quote copies the full immutable catalog quote. A shorter string must
+be a contiguous exact substring; unknown IDs and invented quotes are rejected.
+When the canonical completion snapshot is absent or not current, the
+wire contract prohibits unsupported final outcomes. Repair retains the
+full candidate and all diagnostic findings, removing duplicate copies only.
+The experiment must be compared against Default on the same feature
+fixtures for both quality/reliability and elapsed time before adoption.

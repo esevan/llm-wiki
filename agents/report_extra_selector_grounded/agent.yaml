@@ -1,0 +1,6 @@
+id: report_extra_selector_grounded
+type: atomic
+contract: report_extra_selector
+contract_version: 1
+version: 1
+model_task: report_writing

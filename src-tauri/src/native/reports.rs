@@ -354,6 +354,13 @@ fn screen_draft(
                     if matches!(block, Block::Extra { .. }) {
                         section.heading = None;
                     }
+                    // The writer-grounded status is native-only provenance;
+                    // never accept it as a raw provider assertion.
+                    for claim in &mut section.claims {
+                        if claim.status == "writer_grounded" {
+                            claim.status = "omitted".into();
+                        }
+                    }
                     let before = section.claims.len();
                     section.claims.retain(|c| {
                         !c.id.is_empty()
@@ -441,16 +448,14 @@ async fn execute_report_task(
         .collect::<Vec<_>>();
     let routes = crate::agents::profiles::resolve(settings_path)?;
     let workflow =
-        routes.native_workflow(
-            "report_task", &["screen_draft", "finalize_reviewed_claims"], &["eligible_claims"]
-        )?;
+        routes.native_workflow("report_task", &["screen_draft", "finalize_reviewed_claims", "finalize_writer_grounded"], &["eligible_claims"])?;
     let mut flags = HashMap::new();
     let mut drafted: Option<DraftEnvelope> = None;
     let mut screening: Option<Candidate> = None;
     let mut result: Option<(ModelOutput, Vec<report::ReviewNote>)> = None;
     let mut eligible: HashSet<String> = HashSet::new();
-    // The workflow selects the semantic reviewer. Native applies its
-    // typed contract result in a separate explicit finalization stage.
+    // Agent execution and native application of its typed result are separate
+    // workflow nodes. Default still selects independent semantic review.
     let mut review_result: Option<(Verification, HashSet<String>, bool)> = None;
     let mut finalization_done = false;
     for step in workflow.steps() {
@@ -575,6 +580,30 @@ async fn execute_report_task(
                 let heading_ids = headings.iter().map(|(id, ..)| (*id).to_owned()).collect::<HashSet<_>>();
                 review_result = Some((verified, heading_ids, step.disabled_output("report_verifier")?.is_some()));
             }
+            "finalize_writer_grounded" => {
+                if finalization_done || eligible.is_empty() {
+                    return Err("invalid_report_workflow_order".into());
+                }
+                let (output, _) = result.as_mut().ok_or("report_workflow_missing_screening")?;
+
+                    // Model claims have only the writer's analysis. Native
+                    // keeps structurally valid bindings and tags that provenance;
+                    // no independent confirmation IDs exist or are manufactured.
+                    if review_result.is_some() || routes.atomic_agent("report_writer")? != "report_writer_grounded" {
+                        return Err("invalid_writer_grounded_workflow".into());
+                    }
+                    for section in &mut output.sections {
+                        section.heading = None;
+                        for claim in &mut section.claims {
+                            claim.status = if eligible.contains(&claim.id) {
+                                "writer_grounded"
+                            } else {
+                                "omitted"
+                            }.into();
+                        }
+                    }
+                    finalization_done = true;
+            }
             "finalize_reviewed_claims" => {
                 if finalization_done || eligible.is_empty() {
                     return Err("invalid_report_workflow_order".into());
@@ -582,8 +611,8 @@ async fn execute_report_task(
                 let (output, notes) = result.as_mut().ok_or("report_workflow_missing_screening")?;
                 let (verified, heading_ids, verifier_disabled) =
                     review_result.take().ok_or("report_workflow_missing_review_result")?;
-                // A reviewer can retain only the supplied, locally eligible
-                // IDs. The native projection cannot add or rewrite claims.
+                // A verifier can retain only a supplied and locally eligible heading, never
+                // add one. Unknown IDs (including extra-section IDs) have no effect.
                 let approved_headings = verified.confirmed_heading_block_ids.into_iter()
                     .filter(|id| heading_ids.contains(id))
                     .collect::<HashSet<_>>();
@@ -752,6 +781,7 @@ impl ReportRun<'_> {
         let mut first_failure = None;
         let mut verified = Vec::new();
         let routes = crate::agents::profiles::resolve(self.settings)?;
+        let writer_grounded = routes.workflow("report_task")? == "report_task_grounded_workflow";
         let workflow = routes.native_workflow(
             "report_generation",
             &["task_workflows", "screen_approved", "assemble_candidate"],
@@ -871,7 +901,7 @@ impl ReportRun<'_> {
                         )
                         .map_err(err)
                     };
-                    let approved = report::candidate(request, sources, clone_output(&output)?)?;
+                    let approved = report::candidate_with_mode(request, sources, clone_output(&output)?, writer_grounded)?;
                     if approved.evidence.is_empty() {
                         if let Some(error) = first_failure
                             .take()
@@ -988,7 +1018,7 @@ impl ReportRun<'_> {
                     {
                         return Err("invalid_report_workflow_order".into());
                     }
-                    let mut candidate = report::candidate(
+                    let mut candidate = report::candidate_with_mode(
                         request,
                         sources,
                         std::mem::replace(
@@ -997,6 +1027,7 @@ impl ReportRun<'_> {
                                 sections: Vec::new(),
                             },
                         ),
+                        writer_grounded,
                     )?;
                     for note in notes.drain(..) {
                         candidate
@@ -1047,6 +1078,12 @@ impl ReportRun<'_> {
         }
         let mut candidate = result.ok_or("report_workflow_missing_candidate")?;
         candidate.review_notes.extend(compression_notes);
+        if writer_grounded && !candidate.evidence.is_empty() {
+            candidate.review_notes.push(report::ReviewNote {
+                block_id: String::new(), title: String::new(),
+                code: "writer_grounded_report".into(),
+            });
+        }
         Ok(candidate)
     }
 }
@@ -2927,6 +2964,49 @@ mod tests {
             sent["messages"][0]["content"].as_str().unwrap().trim(),
             agents::operation_prompt("report_writer").unwrap().trim()
         );
+    }
+
+    #[tokio::test]
+    async fn writer_grounded_report_keeps_sources_without_claiming_independent_review() {
+        let (_root, app) = fixture();
+        let conn = database::open(&app.db_path).unwrap();
+        task_fixture(&conn, "choose", "in_progress");
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('fixture','choose','Recorded 12 migrations.','2025-10-01')", []).unwrap();
+        let input = projected_request("choose");
+        let request: Request = serde_json::from_value(input.clone()).unwrap();
+        let sources = WikiEvidenceCollector.collect(&conn, &request, 65_536).unwrap();
+        let source = sources.iter().find(|s| s.kind == SourceKind::WorkLog).unwrap();
+        settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":"latency"})).unwrap();
+        let claim = |id: &str, status: &str, quote: &str| json!({
+            "id":id,"status":status,"kind":"fact","text":quote,"sourceId":source.id,"quote":quote
+        });
+        // One writer response only. Invalid/missing quotations and fabricated
+        // native-only provenance cannot pass structural screening.
+        let (base_url, observed) = crate::workflow_foundation::structured_output::test_server::serve(
+            json!({"sections":[{"blockId":"task","heading":"Invented heading","claimIds":[],"claims":[
+                claim("supported","confirmed","Recorded 12 migrations."),
+                claim("unsupported","confirmed","Invented 99 migrations."),
+                claim("raw-native","writer_grounded","Recorded 12 migrations.")
+            ]}]}),
+            200,
+        ).await;
+        settings::save_provider(&app.settings_path, &json!({"base_url":base_url,"model":"fixture","api_key":"fixture"})).unwrap();
+        let id = input["operationId"].as_str().unwrap().to_owned();
+        let response = app.execute_workflow(super::super::NativeOperation{name:"report.generate".into(),input}).await;
+        assert_eq!(response.status,200,"{}",response.body);
+        let report = wait_for(&app, &id, "saved").await;
+        let evidence = report["evidence"].as_array().unwrap();
+        assert_eq!(evidence.len(), 1);
+        assert_eq!(evidence[0]["verificationMode"], "writer_grounded");
+        let md = report["markdown"].as_str().unwrap();
+        assert!(md.contains("Recorded 12 migrations."));
+        assert!(!md.contains("Invented"));
+        let notes = report["reviewNotes"].as_array().unwrap();
+        assert!(notes.iter().any(|note| note["code"]=="writer_grounded_report"));
+        assert!(notes.iter().any(|note| note["code"]=="polish_disabled"));
+        let sent = observed.await.unwrap();
+        assert_eq!(sent["messages"][0]["content"].as_str().unwrap().trim(),
+            agents::operation_prompt("report_writer_grounded").unwrap().trim());
     }
 
     #[tokio::test]

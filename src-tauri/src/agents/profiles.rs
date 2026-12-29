@@ -324,8 +324,9 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 ),
                 "report_generation" => matches!(
                     candidate.as_str(),
-                    "report_generation_workflow" | "report_generation_lean_workflow"
+                    "report_generation_workflow" | "report_generation_lean_workflow" | "report_generation_grounded_workflow"
                 ),
+                "knowledge_draft" => matches!(candidate.as_str(), "knowledge_draft_workflow" | "knowledge_draft_compact_workflow"),
                 _ => *candidate == baseline,
             };
             if kind != AgentKind::Workflow || !compatible {
@@ -342,11 +343,29 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 if graph.subworkflows.len() != 1
                     || !matches!(
                         nested.as_str(),
-                        "report_task_workflow" | "report_task_lean_workflow"
+                        "report_task_workflow" | "report_task_lean_workflow" | "report_task_grounded_workflow"
                     )
                     || agent_contract(nested)? != ("report_task", 1, AgentKind::Workflow)
                 {
                     return Err("invalid report task subworkflow".into());
+                }
+                if nested == "report_task_grounded_workflow" {
+                    if candidate != "report_generation_grounded_workflow" {
+                        return Err("invalid grounded report workflow binding".into());
+                    }
+                    let nested_graph = Workflow::manifest(workflow_declaration(nested)?)?;
+                    for (flow, step_id, operation, expected) in [
+                        (&nested_graph, "draft", "report_writer", "report_writer_grounded"),
+                        (&graph, "extras", "report_extra_selector", "report_extra_selector_grounded"),
+                    ] {
+                        let step = flow.steps().iter().find(|step| step.id == step_id)
+                            .ok_or("missing report agent step")?;
+                        let selected = step.agent_id()?;
+                        if selected != expected || agent_contract(selected)? != (operation, 1, AgentKind::Atomic) {
+                            return Err("invalid grounded report agent binding".into());
+                        }
+                        agents.insert(operation.into(), selected.into());
+                    }
                 }
                 agents.insert("report_task".into(), nested.clone());
             } else if !graph.subworkflows.is_empty() {
@@ -503,7 +522,7 @@ mod tests {
         }
         assert_eq!(default.agents.len(), contracts::all().len());
         for &(id, _, prompt) in super::super::BUILTIN_AGENTS {
-            if prompt.is_some() {
+            if prompt.is_some() && !id.ends_with("_grounded") {
                 assert_eq!(default.atomic_agent(id).unwrap(), id);
             }
         }
@@ -538,7 +557,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "lean_report"]
+            ["default", "fast", "latency", "lean_report"]
         );
         let legacy = r#"
 version: 1
@@ -558,7 +577,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "lean_report", "mid", "office", "simple"]
+            ["default", "fast", "latency", "lean_report", "mid", "office", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
@@ -607,6 +626,11 @@ profiles:
         let atomic = &profiles["atomic_capture"];
         assert_eq!(atomic.features["capture_intake"], "capture_distillation");
         assert_eq!(default.agents, atomic.agents);
+        let latency = &profiles["latency"];
+        assert_eq!(latency.atomic_agent("report_writer").unwrap(), "report_writer_grounded");
+        assert_eq!(latency.atomic_agent("report_extra_selector").unwrap(), "report_extra_selector_grounded");
+        assert_eq!(latency.workflow("report_task").unwrap(), "report_task_grounded_workflow");
+        assert_eq!(latency.workflow("knowledge_draft").unwrap(), "knowledge_draft_compact_workflow");
         let lean = &profiles["lean_report"];
         assert_eq!(
             lean.workflow("report_generation").unwrap(),

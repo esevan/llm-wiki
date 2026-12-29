@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::fmt;
 use std::str::FromStr;
 
+mod knowledge_citations;
 mod output_defaults;
 pub(crate) mod preview_references;
 pub(crate) mod structured_output;
