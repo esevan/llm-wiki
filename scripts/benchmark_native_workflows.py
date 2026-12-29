@@ -19,6 +19,23 @@ import urllib.parse
 import urllib.request
 
 
+def transport_error_kind(exc):
+    """Only classify typed timeout exceptions as timeout; never record exception text."""
+    if isinstance(exc, TimeoutError):
+        return "timeout"
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+        return "timeout"
+    return "transport_error"
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
@@ -47,6 +64,12 @@ def main():
     agent_prompts = {}
     call_index = 0
     root = Path(__file__).resolve().parent.parent
+    harness_commit = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], text=True, capture_output=True, check=False)
+    harness_ref = harness_commit.stdout.strip() if harness_commit.returncode == 0 else None
+    harness_hash = sha256_file(Path(__file__).resolve())
+    runtime_ref = os.environ.get("BENCH_SOURCE_REF")
+    binary_hash = sha256_file(args.binary.resolve())
+    provider_timeout_seconds = max(args.timeout, 120) + 10
     for path in (root / "agents").glob("*/*.md"):
         if path.name not in ("prompt.md", "AGENT.md"):
             continue
@@ -124,17 +147,18 @@ def main():
                 if secret:
                     headers["Authorization"] = "Bearer " + secret
                 http_status = 599
+                transport_kind = None
                 response_body = b'{"error":{"message":"local benchmark request failed"}}'
                 try:
                     req = urllib.request.Request(target_url, data=data, headers=headers, method="POST")
-                    with urllib.request.urlopen(req, timeout=max(args.timeout, 120) + 10) as r:
+                    with urllib.request.urlopen(req, timeout=provider_timeout_seconds) as r:
                         http_status = r.status
                         response_body = r.read()
                 except urllib.error.HTTPError as e:
                     http_status = e.code
                     response_body = e.read()
-                except (TimeoutError, OSError):
-                    pass
+                except (TimeoutError, OSError) as exc:
+                    transport_kind = transport_error_kind(exc)
                 try:
                     reply = json.loads(response_body)
                 except ValueError:
@@ -148,6 +172,13 @@ def main():
                     "stage": stage,
                     "systemHash": hashlib.sha256(system.encode()).hexdigest(),
                     "httpStatus": http_status,
+                    "transportErrorKind": transport_kind,
+                    "timeoutSeconds": provider_timeout_seconds,
+                    "nativeTimeoutSeconds": args.timeout,
+                    "harnessRef": harness_ref,
+                    "harnessFileSha256": harness_hash,
+                    "runtimeSourceRef": runtime_ref,
+                    "binarySha256": binary_hash,
                     "startedEpochMs": start_ms,
                     "endedEpochMs": time.time_ns() // 1_000_000,
                     "elapsedMs": round((time.monotonic() - clock) * 1000),
@@ -160,7 +191,14 @@ def main():
                 if args.capture_io:
                     # Never log provider headers or error bodies; successful model
                     # content and exact benchmark request fields are sufficient.
-                    choices = reply.get("choices") if 200 <= http_status < 300 else None
+                    # Keep only public model response content and finish metadata; never retain
+                    # private reasoning fields or tool traces in benchmark evidence.
+                    choices = None
+                    if 200 <= http_status < 300 and isinstance(reply.get("choices"), list):
+                        choices = []
+                        for choice in reply["choices"]:
+                            msg = choice.get("message") or {}
+                            choices.append({**{k: choice[k] for k in ("index", "finish_reason", "native_finish_reason") if k in choice}, "message": {k: msg[k] for k in ("role", "content") if k in msg}})
                     io_row = {**row, "request": synthetic_io(request),
                               "responseChoices": synthetic_io(choices)}
                     with io_path.open("a", encoding="utf-8") as f:
