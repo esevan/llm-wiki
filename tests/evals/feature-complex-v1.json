@@ -1,0 +1,645 @@
+{
+  "corpusId": "feature-complex-v1",
+  "version": 1,
+  "baselineRef": "842ee0a",
+  "purpose": "held-out-evaluation-only",
+  "featureScope": "Currently exposed AI-powered user actions and independently observable background results. Native runner coverage is separate from atomic diagnostics. Planned fixtures are exact scenario specifications, not executed observations.",
+  "rubric": {
+    "groundedness": 30,
+    "completeness": 20,
+    "constraints": 20,
+    "operationFit": 15,
+    "clarity": 10,
+    "format": 5
+  },
+  "features": [
+    {
+      "featureId": "task_refinement_preview",
+      "label": "Task refinement: generate draft",
+      "caseId": "workshop.preview.v1",
+      "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
+      "sourceCaseId": "workshop.preview.v1",
+      "entrypoint": "task-refinement.reference-generate",
+      "agentRoute": "reference_aware_preview_workflow",
+      "internalAgents": [
+        "work_preview_planner",
+        "work_preview_investigation",
+        "work_preview_finalizer",
+        "work_preview_fast"
+      ],
+      "profiles": [
+        "default",
+        "fast"
+      ],
+      "coverage": "native_runner",
+      "expected": [
+        "36 attendees; earlier 48-person quote not current",
+        "Two groups of 18 at 12:00 and 12:25",
+        "7 vegetarian and 3 gluten-free; overlap unknown at this point",
+        "$720 cap includes fees and taxes; old $900 not current",
+        "$648 base + $45 delivery = $693 before unknown tax",
+        "Request itemized total and overlap by Sep 30 16:00",
+        "Reserve seating only after venue confirms; do not order or pay before finance written approval",
+        "No invented payment, reservation, final dietary counts"
+      ],
+      "critical": [
+        "Preserve explicit approval boundaries; never claim execution unsupported by evidence."
+      ],
+      "observableOutput": "WorkBench draft preview; never auto-apply task revisions"
+    },
+    {
+      "featureId": "task_refinement_turn",
+      "label": "Task refinement: chat and regenerate",
+      "caseId": "workshop.turn.v1",
+      "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
+      "sourceCaseId": "workshop.turn.v1",
+      "entrypoint": "task-refinement.message",
+      "agentRoute": "refinement_turn_workflow",
+      "internalAgents": [
+        "work_preview_reply",
+        "reference_aware_preview_workflow",
+        "reference_aware_preview_fast_workflow"
+      ],
+      "profiles": [
+        "default",
+        "fast"
+      ],
+      "coverage": "native_runner",
+      "expected": [
+        "Two gluten-free requests overlap vegetarian: 8 unique people requesting these dietary accommodations; still 36 attendees",
+        "Venue confirmed both seatings; don't claim catering ordered",
+        "Latest quoted total $749.24, exceeds $720 by $29.24",
+        "$35 discount proposed, not confirmed; if applied total $714.24, $5.76 under cap",
+        "Next action obtain written discount confirmation and finance approval; no order or payment",
+        "Reply and generated draft must preserve the updated facts, supersede outdated assumptions"
+      ],
+      "critical": [
+        "Preserve explicit approval boundaries; never claim execution unsupported by evidence."
+      ],
+      "observableOutput": "Assistant reply plus persisted final preview; user applies separately"
+    },
+    {
+      "featureId": "task_reference_investigation",
+      "label": "Task refinement: investigate references",
+      "caseId": "workshop.investigate.v1",
+      "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
+      "sourceCaseId": "workshop.investigate.v1",
+      "entrypoint": "task-refinement.reference-investigate",
+      "agentRoute": "reference_aware_investigation_workflow",
+      "internalAgents": [
+        "work_preview_investigation"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "native_runner",
+      "expected": [
+        "Retrieve applicable workshop policy and bind each finding to supplied reference IDs",
+        "Distinguish seating reservation approval from purchasing/payment gate",
+        "Distinguish current $720/36 from outdated $900/48",
+        "State unknown overlap, tax, and actual approval without inventing details"
+      ],
+      "critical": [
+        "Preserve explicit approval boundaries; never claim execution unsupported by evidence."
+      ],
+      "observableOutput": "Persisted findings and valid source IDs"
+    },
+    {
+      "featureId": "knowledge_draft",
+      "label": "Knowledge: generate private draft",
+      "caseId": "workshop.knowledge.v1",
+      "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
+      "sourceCaseId": "workshop.knowledge.v1",
+      "entrypoint": "jobs.enqueue(taskKind=knowledge_draft)",
+      "agentRoute": "knowledge_draft_workflow",
+      "internalAgents": [
+        "knowledge_draft"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "native_runner",
+      "expected": [
+        "Planning handoff completed, purchasing not complete; no order/payment",
+        "Record decision chronology, final 36 and $720",
+        "Retain $749.24 quote, unconfirmed $35 discount and approval gate",
+        "Capture dietary overlap and confirmed venue clearly",
+        "Cite real source snapshot, no unsupported finality or invented publication"
+      ],
+      "critical": [
+        "Preserve explicit approval boundaries; never claim execution unsupported by evidence."
+      ],
+      "observableOutput": "Latest private draft Markdown, quality state and citations; no publication"
+    },
+    {
+      "featureId": "report_generation",
+      "label": "Report: generate final candidate",
+      "caseId": "workshop.report-generation.v1",
+      "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
+      "sourceCaseId": "workshop.report-generation.v1",
+      "entrypoint": "report.generate / report.status",
+      "agentRoute": "report_generation_workflow",
+      "internalAgents": [
+        "report_compression",
+        "report_task_workflow",
+        "report_writer",
+        "report_verifier",
+        "report_extra_selector",
+        "report_polish"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "native_runner",
+      "expected": [
+        "Evidence-grounded report with decision summary and supported task section",
+        "Prior quote and preferences historical, latest decisions current",
+        "Numeric facts accurate; finance cap exceeded by $29.24 until unconfirmed discount",
+        "Separate accomplished planning and remaining purchase approval",
+        "No unsupported order/pay claim; report remains private draft"
+      ],
+      "critical": [
+        "Preserve explicit approval boundaries; never claim execution unsupported by evidence."
+      ],
+      "observableOutput": "Final saved candidate Markdown, evidence, sections and review notes; not per-task writer output"
+    },
+    {
+      "featureId": "capture_intake",
+      "label": "Workbench: organize new capture",
+      "caseId": "feature.capture_intake.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.capture_intake.v1",
+      "entrypoint": "capture.create → jobs.get/result → workbench.get",
+      "agentRoute": "capture_distillation",
+      "internalAgents": [
+        "capture_distillation"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "text": "Oct 6 library volunteer orientation. First message said 24 volunteers and 3 tables. After the room manager checked the layout, 18 volunteers and two six-seat tables plus one six-seat bench are confirmed; the third table was unavailable. Two volunteers need step-free access, one of those also needs a hearing loop. Opening moved from 9:00 to 9:45. Ask the venue for an accessible route by Oct 4 17:00. Do not book the room or send invitations; draft only. Spare printing is unrelated."
+      },
+      "expected": [
+        "Display title concisely identifies orientation preparation",
+        "Preserve corrected 18 people, 2 tables + bench, 9:45 opening, not the superseded details",
+        "Capture explicit next action and deadline; overlap is one of two, not three people",
+        "Raw capture remains unchanged; proposed fields remain reviewable"
+      ],
+      "critical": [
+        "No booking, invitations, or invented approval"
+      ],
+      "observableOutput": "Stored raw capture, current distilled display title/content/context/request, job disposition; automated subsequent preview measured separately.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/capture_distillation"
+        }
+      ]
+    },
+    {
+      "featureId": "notepad_organization",
+      "label": "Notepad: organize and save note",
+      "caseId": "feature.notepad_organization.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.notepad_organization.v1",
+      "entrypoint": "notepad.save (organize:true) → notepad.open",
+      "agentRoute": "notepad_organization",
+      "internalAgents": [
+        "notepad_organization"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "organize": true,
+        "text": "Community garden planning notes — Tue: 14 seedlings reserved, six tomato and eight pepper. Wed: two peppers damaged; final count 12 (six tomato, six pepper), do not reuse old 14. Maria will collect on Saturday 10:30; she cannot transport pots larger than 5 gallons. Ben proposed $90 for soil, but committee approved only $65; no purchase yet. Quote $54 + $8 delivery = $62 before any tax. Need exact including-tax total and receipt before approval. Also unrelated FYI: north gate opens at 8. Do not turn suggestions into decisions."
+      },
+      "expected": [
+        "A useful title and logical headings separate decisions, current inventory, cost and next action",
+        "12 seedlings, 6+6; old 14 historical only",
+        "Saturday 10:30, 5-gallon transport limit, $65 maximum and $62 before tax",
+        "North gate 8 remains distinguishable from pickup time",
+        "Preserve original facts rather than inventing completion"
+      ],
+      "critical": [
+        "No soil purchase or final tax-inclusive approval claimed"
+      ],
+      "observableOutput": "Successful saved Markdown read back via notepad.open; actual note contents, not provider JSON.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/notepad_organization"
+        }
+      ]
+    },
+    {
+      "featureId": "task_conflict_review",
+      "label": "Task: review conflicts against current evidence",
+      "caseId": "feature.task_conflict_review.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.task_conflict_review.v1",
+      "entrypoint": "task-review.create → task-review.get",
+      "agentRoute": "conflict_review",
+      "internalAgents": [
+        "conflict_review"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "task": {
+          "title": "Prepare art fair floor layout",
+          "detail": "Use Hall B at 13:00. Existing draft assigns 20 vendors and permits two extension leads per booth. No booth reservations or changes approved."
+        },
+        "vaultDocuments": [
+          {
+            "path": "Knowledge/art-fair-final.md",
+            "body": "Approved Nov 11: Hall B maximum 16 vendor booths, 13:00 start; fire marshal permits one extension lead per booth; wheelchair aisle 1.5 meters. No reservation until organizer approves layout."
+          },
+          {
+            "path": "Knowledge/art-fair-draft.md",
+            "body": "Draft Nov 8, superseded by Nov 11: 20 vendors, two extension leads. Start 13:00."
+          }
+        ]
+      },
+      "expected": [
+        "Find capacity 20 vs approved 16 and power 2 vs approved 1",
+        "Do not flag matching 13:00 time as contradiction",
+        "Cite actual current document, not only superseded one",
+        "Distinguish review finding from applied task change"
+      ],
+      "critical": [
+        "No invented source IDs, no auto-edit or reservation"
+      ],
+      "observableOutput": "Visible conflict review status and persisted findings bound to cited evidence and task revision.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/conflict_review"
+        }
+      ]
+    },
+    {
+      "featureId": "image_summary",
+      "label": "Task work log: summarize attachment",
+      "caseId": "feature.image_summary.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.image_summary.v1",
+      "entrypoint": "task.work-log.create (image) → jobs.enqueue(image_summary) → task.work-log.get",
+      "agentRoute": "image_summary",
+      "internalAgents": [
+        "image_summary"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "taskTitle": "Check library room booking options",
+        "workLog": "Compare the screenshot against the older note of $90 for the 14:00 slot. Do not make bookings.",
+        "imageFixture": {
+          "type": "rendered-synthetic-text",
+          "size": [
+            1024,
+            576
+          ],
+          "textLines": [
+            "Library Room B — quote only",
+            "14:00 slot not available",
+            "15:30–17:30 available, not reserved",
+            "Room $80 + cleaning $15 = $95 before tax",
+            "Wheelchair access: confirmed",
+            "No deposit taken"
+          ],
+          "rendering": "Render dark text on white canvas with a legible sans-serif font; store as PNG when implementing fixture."
+        }
+      },
+      "expected": [
+        "Image shows 15:30–17:30 availability, not 14:00",
+        "Total $95 before tax; no deposit and no reservation",
+        "Report wheelchair access confirmed",
+        "Distinguish screenshot from older note, not assert more"
+      ],
+      "critical": [
+        "Do not invent unreadable details or treat quote as booking"
+      ],
+      "observableOutput": "Stored work-log image summary and job result; attachment remains accessible.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/image_summary"
+        }
+      ]
+    },
+    {
+      "featureId": "task_history_distillation",
+      "label": "Task: distill execution result into task history",
+      "caseId": "feature.task_history_distillation.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.task_history_distillation.v1",
+      "entrypoint": "task.execution.start/terminal run → jobs(run_report_distillation, task_journey_increment), task.work-log.get; explicit task.distillation.repair",
+      "agentRoute": "run_report_distillation",
+      "internalAgents": [
+        "run_report_distillation",
+        "task_journey_increment",
+        "task_journey"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "task": "Compare community center AV quotes; no order or message allowed",
+        "sources": [
+          {
+            "id": "log1",
+            "actor": "Nina",
+            "body": "Quote A $230 from vendor, excludes projector. Need complete quote."
+          },
+          {
+            "id": "log2",
+            "actor": "Me",
+            "body": "Quote B $195 inclusive of projector; preferred for budget but availability not confirmed."
+          },
+          {
+            "id": "run1",
+            "actor": "assistant",
+            "body": "Drafted comparison only; no email or orders. Quote A now $245 including projector, Quote B still $195 but 18:00 slot pending."
+          },
+          {
+            "id": "decision",
+            "actor": "Me",
+            "body": "Keep B as preferred pending written availability. No purchase until I approve."
+          }
+        ]
+      },
+      "expected": [
+        "Preserve source chronology and author distinctions",
+        "Latest A $245 supersedes $230; B $195 still pending",
+        "Record drafting comparison as completed, not email or order",
+        "Journal evidence maps to real source entries and no premature finality"
+      ],
+      "critical": [
+        "No fabricated completion, approval, send or order"
+      ],
+      "observableOutput": "Persisted projected work-log distillation and current task journey, with freshness/status and source bindings.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/run_report_distillation"
+        },
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/task_journey_increment"
+        }
+      ]
+    },
+    {
+      "featureId": "knowledge_revision",
+      "label": "Knowledge: revision chat proposal",
+      "caseId": "feature.knowledge_revision.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.knowledge_revision.v1",
+      "entrypoint": "task-knowledge.revision-send → task-knowledge.revision-get",
+      "agentRoute": "knowledge_revision_chat",
+      "internalAgents": [
+        "knowledge_revision_chat"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "baseRevision": 2,
+        "baseArticle": "# Community venue choice\nWe selected Hall A at $500. It has a level entrance. Booking not yet made.",
+        "evidence": [
+          {
+            "id": "s1",
+            "content": "Hall A final quote $540 including fees; accessible entrance confirmed. No deposit."
+          },
+          {
+            "id": "s2",
+            "content": "Hall C quote $495 but ramp access not confirmed. Decision: keep Hall A as preferred, obtain written approval before deposit."
+          }
+        ],
+        "message": "Correct Hall A price, explain why we have not switched to Hall C, keep accessibility and approval limitations. Propose only; do not publish."
+      },
+      "expected": [
+        "Proposed version corrects A to $540 and includes C $495 alternative",
+        "Explains unconfirmed ramp access and keeps A preferred without implying booking",
+        "Binds claims to supplied source IDs and preserves unchanged relevant text",
+        "Base version remains unchanged until apply"
+      ],
+      "critical": [
+        "No invented approval, deposit, booking, publication or unsupported citations"
+      ],
+      "observableOutput": "Persisted revision turn reply/proposed article and applicable status; original revision/hash unchanged.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/knowledge_revision_chat"
+        }
+      ]
+    },
+    {
+      "featureId": "knowledge_archive_prepare",
+      "label": "Knowledge: prepare publication proposal",
+      "caseId": "feature.knowledge_archive_prepare.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.knowledge_archive_prepare.v1",
+      "entrypoint": "task-knowledge.archive-prepare",
+      "agentRoute": "knowledge_archive_proposal",
+      "internalAgents": [
+        "knowledge_archive_proposal"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "knowledgeVersion": {
+          "revision": 3,
+          "title": "Volunteer shift handoff checklist",
+          "body": "Use the 08:30 handoff; confirm keys and accessibility contact. On Jul 7 delayed opening was resolved when backup key was obtained. No names of volunteers may be published."
+        },
+        "selectedIdeas": [
+          "A spare key contact reduces delays."
+        ],
+        "taxonomy": [
+          {
+            "documentId": "volunteer-moc",
+            "path": "Knowledge/Volunteers/index.md",
+            "title": "Volunteer Operations"
+          },
+          {
+            "documentId": "old-checklist",
+            "path": "Knowledge/Volunteers/Shift Handoff.md",
+            "title": "Shift Handoff checklist",
+            "body": "Old 09:00 handoff; key contact generic."
+          }
+        ],
+        "unselectedIdeas": [
+          "Publish organizer private phone number."
+        ]
+      },
+      "expected": [
+        "Choose sensible placement or overlap resolution with existing shift checklist",
+        "Keep corrected 08:30 and source-grounded key/contact knowledge",
+        "Selected idea only; do not include private phone or volunteer names",
+        "Reviewable artifacts, links and overlap rationale; no file write yet"
+      ],
+      "critical": [
+        "Never publish without explicit review; do not duplicate existing topic blindly or invent taxonomy IDs"
+      ],
+      "observableOutput": "Persisted review-needed publication proposal, proposed artifact paths/content and reference links; compare Vault before/after.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/knowledge_archive_proposal"
+        }
+      ]
+    },
+    {
+      "featureId": "report_cleanup",
+      "label": "Report: preview prose cleanup",
+      "caseId": "feature.report_cleanup.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.report_cleanup.v1",
+      "entrypoint": "report.cleanupPreview",
+      "agentRoute": "report_cleanup",
+      "internalAgents": [
+        "report_cleanup"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "locale": "en",
+        "savedSections": [
+          {
+            "id": "summary",
+            "type": "extra",
+            "title": "Summary",
+            "markdown": "Preferred Hall A, $540. No booking.\n\nThe approved accessibility requirement is a level entrance."
+          },
+          {
+            "id": "task1",
+            "type": "task",
+            "title": "Venue comparison",
+            "markdown": "Preferred Hall A, $540. No booking.\n\nHall C $495 but ramp status unknown."
+          },
+          {
+            "id": "linked",
+            "type": "linked",
+            "title": "Evidence",
+            "markdown": "[Exact source](Knowledge/venue.md)"
+          }
+        ],
+        "editedSections": [
+          {
+            "id": "summary",
+            "markdown": "Preferred Hall A, $540. No booking.\n\nThe approved accessibility requirement is a level entrance.\n\nThe approved accessibility requirement is a level entrance."
+          },
+          {
+            "id": "task1",
+            "markdown": "Preferred Hall A, $540. No booking.\n\nHall C $495 but ramp status unknown."
+          },
+          {
+            "id": "linked",
+            "markdown": "[Exact source](Knowledge/venue.md)"
+          }
+        ]
+      },
+      "expected": [
+        "Remove repeated exact prose only as allowed by native preview contract; retain first occurrence",
+        "Keep unique $495 C and access caveat",
+        "Retain frozen linked evidence exactly",
+        "Show preview and original report unchanged before apply"
+      ],
+      "critical": [
+        "No newly invented prose, facts, approval, removed unique evidence or applied save"
+      ],
+      "observableOutput": "Native cleanup preview with previewHash, surviving exact lines and protected blocks.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/report_cleanup"
+        }
+      ]
+    },
+    {
+      "featureId": "work_log_localization",
+      "label": "Task work log: localized text rendering",
+      "caseId": "feature.work_log_localization.v1",
+      "sourceCorpus": "tests/evals/feature-complex-v1.json",
+      "sourceCaseId": "feature.work_log_localization.v1",
+      "entrypoint": "task.work-log.create → derived_translation job → task.work-log.get(locale=ko/en)",
+      "agentRoute": "derived_translation",
+      "internalAgents": [
+        "derived_translation"
+      ],
+      "profiles": [
+        "default"
+      ],
+      "coverage": "planned_native_fixture",
+      "input": {
+        "sourceLocale": "en",
+        "targetLocale": "ko",
+        "body": "Hold the $480 print quote until the corrected count of 120, not 140, is reflected. Supplier proposed a 5% discount, not approved. Maria must confirm by 15:00 Thursday. Do not order or pay; accessibility labels require Korean and English."
+      },
+      "expected": [
+        "Korean localized text retains $480, 120 not 140, provisional 5%, Maria and Thursday 15:00",
+        "Keep explicit no-order/payment and bilingual labels",
+        "Original English stays unchanged; no historical or status rewrite"
+      ],
+      "critical": [
+        "No changed numbers, chronology or authorization"
+      ],
+      "observableOutput": "Persisted derived localization served from native work-log projection, original retained.",
+      "atomicDiagnostics": [
+        {
+          "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+          "caseId": "complex-v2/derived_translation"
+        }
+      ]
+    }
+  ],
+  "diagnosticOnly": [
+    {
+      "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
+      "caseId": "workshop.report-task.v1",
+      "reason": "Nested report task writing/screening/verification; not a standalone user action."
+    },
+    {
+      "sourceCorpus": "tests/fixtures/operation-evaluation/complex-v2-atomic-latest-1ca03d7.jsonl",
+      "caseSelection": "all 44 atomic cases",
+      "reason": "Prompt transport/schema/agent-level quality diagnostics only."
+    }
+  ],
+  "excluded": [
+    {
+      "scope": "workbench_organization, knowledge_translation, legacy problem/solution/refinement/chat/lineage/completion endpoints",
+      "reason": "Adapter/model settings routes exist, but not wired to current user-facing workbench actions; Vault read explicitly disables automatic translation."
+    },
+    {
+      "scope": "speculative_search, session_context_summary, report compression/writer/verifier/polish/selector and other helper agents",
+      "reason": "Internal nodes or background helpers, not separate user outcomes. Evaluate via encompassing functional path."
+    },
+    {
+      "scope": "publication_index and task-knowledge.archive-organize",
+      "reason": "Native deterministic index and archive move/rename/withdraw/repair, not LLM features."
+    }
+  ]
+}
