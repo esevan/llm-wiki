@@ -272,6 +272,29 @@ Gemma 일부 transport_error는 설정된 브리지 190초 경계에서 발생�
 
 </details>
 
+### 보고서 근거 `non_goals` 수정 재측정 (별도 cohort)
+
+실행 코드 `850072f358afca6bcfa8f9e0e11f97888033a300` · 5회 연속 회귀 검증, 각 585개 통과. Astra Default 보고서 생성 V1/V2 2개 실측만 기록합니다. 이전 결과/실험과 합산하지 않습니다.
+
+[정규화 결과 2행](tests/evals/results/non-goals-850072f-wire.jsonl)
+
+| 평가/기능 | Astra 6.3 Default |
+|---|---|
+| V1 보고서 생성 | 70→0 / 24.418s |
+| V2 보고서 생성 | 69 / 55.480s |
+
+V1 근거 수정으로 실제 writer/verifier 입력에 주문/결제 금지 및 서면 승인 조건이 포함됨을 확인했습니다. 그러나 저장 보고서는 여전히 해당 미래 행동 제약 및 완료된 계획 인계 사실을 누락하여 핵심 조건 2개 실패, 보정 0점입니다. V2는 핵심 조건 모두 통과했으나 시설/접근성/일정 등 다수 사실 누락으로 완전성 개선이 필요합니다. 실제 선택 계약은 V1 4개 + V2 11개 모두 정확히 일치하고 prompt 선언 응답 스키마를 통과했습니다.
+
+<details>
+<summary>근거 수정 재측정 6개 품질 차원·토큰·상태 상세</summary>
+
+| 평가 사례 | 모델 | 원점수/보정 | 근거/완전성/제약/기능/명료성/형식 | Wall s | Input/Output/Total tokens | 호출 | 상태 |
+|---|---|---|---|---:|---|---|---|
+| V1 report_generation | gpt-6.3-astra | 70/0 | 30/11/10/8/6/5 | 24.418 | 5362/760/6122 | 4 | completed; critical fail |
+| V2 report_generation | gpt-6.3-astra | 69/69 | 30/8/15/7/6/3 | 55.480 | 13627/1403/15030 | 11 | completed; critical pass |
+
+</details>
+
 <!-- canonical-feature-evaluation:end -->
 
 <details>

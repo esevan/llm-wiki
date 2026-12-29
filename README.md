@@ -272,6 +272,29 @@ All requests exactly matched the canonical wire contract and returned HTTP 200. 
 
 </details>
 
+### Report `non_goals` evidence correction remeasurement (separate cohort)
+
+Runtime `850072f358afca6bcfa8f9e0e11f97888033a300` · five consecutive regression passes, 585 tests each. Two Astra Default report generation observations (V1/V2) only; not blended with earlier cohorts or experiments.
+
+[Normalized evidence correction results (2 rows)](tests/evals/results/non-goals-850072f-wire.jsonl)
+
+| Suite / feature | Astra 6.3 Default |
+|---|---|
+| V1 Report generation | 70→0 / 24.418s |
+| V2 Report generation | 69 / 55.480s |
+
+The V1 evidence correction demonstrably supplied the order/payment prohibition and written approval requirement to both writer and verifier. Nevertheless, the saved report omitted that prospective action restriction and completed planning handoff; two critical checks failed (adjusted zero). V2 passed all critical checks but omitted numerous facility, accessibility and deadline facts. All four V1 and eleven V2 selected contracts matched exactly and passed their prompt-declared response schema.
+
+<details>
+<summary>Evidence correction: six dimensions, tokens and status</summary>
+
+| Case | Model | Raw/adjusted | Grounded/complete/constraints/fit/clarity/format | Wall s | Input/Output/Total tokens | Calls | Status |
+|---|---|---|---|---:|---|---|---|
+| V1 report_generation | gpt-6.3-astra | 70/0 | 30/11/10/8/6/5 | 24.418 | 5362/760/6122 | 4 | completed; critical fail |
+| V2 report_generation | gpt-6.3-astra | 69/69 | 30/8/15/7/6/3 | 55.480 | 13627/1403/15030 | 11 | completed; critical pass |
+
+</details>
+
 <!-- canonical-feature-evaluation:end -->
 
 <details>
