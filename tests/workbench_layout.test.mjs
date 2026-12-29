@@ -479,7 +479,9 @@ try {
         if (width >= 1100) {
           assert(Math.abs(left.y - right.y) <= 1, 'both columns start together');
           assert(left.x + left.width <= right.x, 'the context sits left of Work Log');
-          assert(left.width < right.width, 'Work Log is the main column');
+          const contextShare = left.width / (left.width + right.width);
+          assert(contextShare >= .58 && contextShare <= .61, 'Task context uses approximately 60% of the split');
+          assert(right.width >= 320, 'Work Log retains a readable minimum width');
         } else assert(left.y + left.height <= right.y, 'narrow windows stack the sections');
         assert.equal(await modal.evaluate(el => el.scrollWidth > el.clientWidth + 1), false, 'no horizontal overflow');
         assert.equal(await summary.locator('dl').evaluate(el => el.scrollWidth > el.clientWidth + 1), false, 'long definition wraps');

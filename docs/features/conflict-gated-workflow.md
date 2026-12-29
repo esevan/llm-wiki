@@ -40,8 +40,9 @@ dialog is open; `Escape` or **Close Task detail** returns focus to the opener wh
 available. Escape applies only to the topmost dialog even if focus leaves it, including during
 loading or a load error. Unsaved-change confirmation and mutation-time close restrictions remain
 in effect. The detail includes **Work**, **Refine**, and **Review**: Work places the current Task
-definition, checklist, and decisions on the left and the Work Log on the right, stacking them
-in narrow windows. Refine reads the definition and enters an explicit edit mode; Review groups
+definition, checklist, and decisions on the left and the Work Log on the right. On wide
+windows the Task context uses about 60% of the split, while the log retains a minimum
+width of 320px; narrow windows stack the sections. Refine reads the definition and enters an explicit edit mode; Review groups
 readiness, conflict review, completion, and Knowledge. The dialog keeps its own scroll
 surface and uses the available window height on narrow screens. Task-local drafts and the selected
 tab remain available while the Workbench is open. The definition is read-only here,

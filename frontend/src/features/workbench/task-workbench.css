@@ -1550,7 +1550,8 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
   object-fit: contain;
 }
 @container (min-width: 780px) {
-  .task-work-layout { grid-template-columns: minmax(280px, clamp(280px, 32%, 540px)) minmax(0, 1fr); }
+  /* Prioritize the current Task while keeping the log composer readable. */
+  .task-work-layout { grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); }
 }
 /* On sufficiently roomy desktops give both columns the remaining modal
    height. The outer dialog still scrolls if exceptional header or draft
