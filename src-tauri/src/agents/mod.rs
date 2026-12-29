@@ -430,6 +430,13 @@ impl AgentController {
         &self.model
     }
 
+    fn investigation_aliases_enabled(&self) -> Result<bool, String> {
+        self.routes.as_ref().map_or(Ok(false), |routes| {
+            Ok(routes.workflow("reference_aware_investigation")?
+                == "reference_aware_investigation_alias_workflow")
+        })
+    }
+
     pub(crate) fn structured_body(
         &self,
         id: PromptId,

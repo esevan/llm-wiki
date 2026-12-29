@@ -158,13 +158,31 @@ async fn provider_json_with_images_inner(
     if controller.model().trim().is_empty() {
         return Err("Configure a model in AI setup before using AI".into());
     }
-    let prompt = build_prompt(
+    let encoded = if prompt_id == PromptId::WorkPreviewInvestigation
+        && controller.investigation_aliases_enabled()?
+    {
+        Some(
+            crate::workflow_foundation::preview_references::InvestigationAliases::encode(&context)?,
+        )
+    } else {
+        None
+    };
+    let wire_context = encoded.as_ref().map_or(&context, |(wire, _)| wire);
+    let mut prompt = build_prompt(
         prompt_id,
-        &settings::prompt_input(settings_path, prompt_id, context.clone())?,
+        &settings::prompt_input(settings_path, prompt_id, wire_context.clone())?,
     )
     .map_err(|error| error.to_string())?
     .content;
-    let body = controller.structured_body(prompt_id, &context, provider_content(prompt, images))?;
+    if encoded.is_some() {
+        const ALIAS_WIRE: &str = "\nTransport encoding: references use request-local aliases such as R1. Copy only the exact supplied referenceId values into referenceIds; aliases are not source titles and belong only in that output field.";
+        let boundary = prompt
+            .find(super::CONTEXT_BOUNDARY)
+            .ok_or("missing prompt context boundary")?;
+        prompt.insert_str(boundary, ALIAS_WIRE);
+    }
+    let body =
+        controller.structured_body(prompt_id, wire_context, provider_content(prompt, images))?;
     let mut metrics = if measured {
         request_metrics(controller.model(), &body)
     } else {
@@ -189,8 +207,17 @@ async fn provider_json_with_images_inner(
         .await
         .map_err(|error| error.to_string())?;
     let mut result = crate::workflow_foundation::structured_output::parse_completion(
-        prompt_id, &context, &payload,
+        prompt_id,
+        wire_context,
+        &payload,
     )?;
+    if let Some((_, aliases)) = encoded {
+        aliases.restore(&mut result)?;
+        let schema = crate::workflow_foundation::structured_output::schema(prompt_id, &context)?;
+        crate::workflow_foundation::structured_output::validate_shape(
+            &schema, &schema, &result, "", false,
+        )?;
+    }
     if matches!(
         prompt_id,
         PromptId::WorkPreviewPlanner | PromptId::WorkPreviewFinalizer

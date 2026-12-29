@@ -1,0 +1,12 @@
+id: reference_aware_investigation_alias_workflow
+type: workflow
+contract: reference_aware_investigation
+contract_version: 1
+version: 1
+steps:
+  - id: retrieve
+    native: retrieve_exact_references
+  - id: investigate
+    agent: work_preview_investigation
+    depends_on: [retrieve]
+    when: has_references

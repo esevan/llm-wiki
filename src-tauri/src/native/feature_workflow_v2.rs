@@ -517,7 +517,8 @@ async fn live_feature_workflow_v2_benchmark() {
             let fid = string(case, "featureId");
             let experiment = (profile == "latency" && matches!(fid, "knowledge_draft" | "report_generation"))
                 || (matches!(profile,"latency_batch" | "latency_compact_report") && fid == "report_generation")
-                || (profile == "latency_blocks" && fid == "knowledge_draft");
+                || (profile == "latency_blocks" && fid == "knowledge_draft")
+                || (profile == "reference_alias" && fid == "reference_aware_investigation");
             if (!experiment && !case["profiles"].as_array().unwrap().iter().any(|p| {
                 p == profile || (profile == "fused_turn" && p == "fast" && matches!(fid,"reference_aware_preview" | "refinement_turn"))
             })) || selected.as_ref().is_some_and(|v| !v.split(',').any(|x|x==fid))

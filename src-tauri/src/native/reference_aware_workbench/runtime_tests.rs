@@ -123,6 +123,7 @@ fn provider_variant(
         &json!({"base_url":format!("http://{address}"),"model":"fixture","api_key":"test"}),
     )
     .unwrap();
+    let alias_profile = settings::agent_profile(&f.settings).unwrap() == "reference_alias";
     let seen = Arc::new(Mutex::new(vec![]));
     let log = seen.clone();
     let (ready_tx, ready_rx) = mpsc::channel();
@@ -217,6 +218,13 @@ fn provider_variant(
                     "Each referenceIds entry must match a supplied reference's referenceId"
                 ));
                 assert!(!r["referenceId"].as_str().unwrap().is_empty());
+                if alias_profile {
+                    assert_eq!(r["referenceId"], "R1");
+                    assert_ne!(r["documentId"], "R1");
+                    assert!(
+                        prompt.contains("Transport encoding: references use request-local aliases")
+                    );
+                }
                 json!({"findings":[{"priority":"critical","summary":"Approval is required before sending","referenceIds":[r["referenceId"]]}]})
             } else {
                 match i % 3 {
@@ -703,6 +711,33 @@ async fn mention_drafts_lookup_and_sending_preserve_exact_bindings() {
         mention["documentVersion"]
     );
     assert_eq!(mention_draft(&c, &f.session).unwrap()["text"], "");
+}
+
+#[tokio::test]
+async fn alias_profile_preserves_persisted_exact_reference_identity() {
+    let f = Fixture::new().await;
+    settings::save_agent_profile(&f.settings, &json!({"agentProfile":"reference_alias"})).unwrap();
+    let (_, _, _, server) = provider(&f, 1, false, true);
+    f.message("reference-alias").await;
+    f.wait_jobs(1).await;
+    server.join().unwrap();
+    let c = database::open(&f.db).unwrap();
+    let mut findings = Value::Null;
+    for _ in 0..300 {
+        findings = current_findings(&c, &f.session).unwrap();
+        if !findings.as_array().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let reference = &findings[0]["references"][0];
+    assert_eq!(reference["documentId"], "approval-doc");
+    let exact = format!(
+        "{}:{}:{}",
+        reference["documentId"], reference["documentVersion"], reference["section"]
+    );
+    assert_eq!(reference["referenceId"], exact);
+    assert!(reference["excerpt"].as_str().unwrap().contains("approval"));
 }
 
 #[tokio::test]

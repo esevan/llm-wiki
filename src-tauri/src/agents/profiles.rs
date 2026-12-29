@@ -335,6 +335,12 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                     "report_generation_workflow" | "report_generation_lean_workflow" | "report_generation_grounded_workflow" | "report_generation_batch_grounded_workflow" | "report_generation_compact_workflow"
                 ),
                 "knowledge_draft" => matches!(candidate.as_str(), "knowledge_draft_workflow" | "knowledge_draft_compact_workflow" | "knowledge_draft_blocks_workflow"),
+
+                "reference_aware_investigation" => matches!(
+                    candidate.as_str(),
+                    "reference_aware_investigation_workflow"
+                        | "reference_aware_investigation_alias_workflow"
+                ),
                 _ => *candidate == baseline,
             };
             if kind != AgentKind::Workflow || !compatible {
@@ -612,7 +618,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "revision_patch", "revision_patch_compact"]
+            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "reference_alias", "revision_patch", "revision_patch_compact"]
         );
         let legacy = r#"
 version: 1
@@ -632,7 +638,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "revision_patch", "revision_patch_compact", "simple"]
+            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "reference_alias", "revision_patch", "revision_patch_compact", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(

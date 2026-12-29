@@ -390,7 +390,9 @@ async fn live_complex_workflow_benchmark() {
         }
         // Shared feature routes: measure once. The lean report profile changes
         // only report generation and does not repeat unrelated features.
-        if profile == "default" && selected("reference_aware_investigation") {
+        if matches!(profile, "default" | "reference_alias")
+            && selected("reference_aware_investigation")
+        {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             reference_aware_workbench::bench_seed_preview(&app.db_path,&session,&json!({"title":fact("title"),"description":fact("capture"),"background":"Earlier 48-meal quote superseded","goal":"Get confirmed quote and dietary labels","scope":"Planning only","nonGoals":"No order or payment","constraints":["Finance written approval required","Maximum $720 including fees and tax"],"completionCriteria":["Written quote and confirmed dietary overlap"],"initialApproach":["Query workshop catering approval policy"],"assumptions":[]})).unwrap();
