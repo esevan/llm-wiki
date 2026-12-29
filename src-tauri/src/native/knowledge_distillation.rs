@@ -127,6 +127,7 @@ pub struct Idea {
     #[serde(default)]
     pub related_topic_keys: Vec<String>,
 }
+pub(crate) const QUALITY_FINDING_SEVERITIES: &[&str] = &["warning", "blocking"];
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct QualityFinding {
@@ -554,13 +555,6 @@ pub(crate) fn generation_context(snapshot: &Value) -> Value {
     }
     context["citationCatalog"] = json!(entries);
     context["imageCatalog"] = json!(super::knowledge_images::catalog(snapshot));
-    context["generationRules"] = json!({
-        "citationSelection": "Copy a citationCatalog sourceRef as a unit. Its quote is a decoded individual string, not JSON, adjacent fields, a paraphrase, or text borrowed from another manifest source. contentPointer is diagnostic only; preserve the sourceRef locator.",
-        "applicability": "Optional source-bounded reuse guidance. It may be empty for an experience essay. Do not require claim formatting, source-quote wording or assumption bindings to write natural grounded prose. Retain actual source identities when supplied; preserve material limits and never fabricate decisions, verified results or experiences.",
-        "writingStyle": "Detailed first-person experience essay: what I did, recorded decisions and reasons, results, failed attempts, uncertainty and lessons. Natural grounded paraphrases are allowed; do not invent experiences or imply independent verification.",
-        "userAuthorship": "User-authored writing and user reports are primary sources. External citations are optional. Do not add missing-reference findings merely for absent citations. Express AI reuse interpretations as guidance, not observed outcomes; use attribution only where it changes meaning.",
-        "finality": "Task completion records workflow state only. finalOutcomes may be empty even for a completed Task. Use reported source facts and preserve unresolved topics when no current adopted topic with an authoritative decided claim exists."
-    });
     context
 }
 
@@ -1082,7 +1076,7 @@ fn assess_candidate(
         }
     }
     for finding in &result.quality_findings {
-        if !matches!(finding.severity.as_str(), "blocking" | "warning") {
+        if !QUALITY_FINDING_SEVERITIES.contains(&finding.severity.as_str()) {
             return Err("invalid_knowledge: quality finding severity is invalid".into());
         }
     }

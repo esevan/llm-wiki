@@ -4,4 +4,3 @@ contract: completion_review
 contract_version: 1
 version: 2
 model_task: completion_review
-wire_policy: wire_generic

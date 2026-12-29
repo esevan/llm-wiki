@@ -4,5 +4,4 @@ contract: workflow_draft_problem
 contract_version: 1
 version: 1
 model_task: solution_drafting
-policies: [first_person]
 user_profile: true

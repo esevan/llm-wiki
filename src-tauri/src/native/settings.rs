@@ -113,14 +113,7 @@ pub(crate) fn prompt_input(
     id: crate::workflow_foundation::PromptId,
     context: Value,
 ) -> Result<Value, String> {
-    let mut input = json!({"context": context});
-    if crate::agents::definition(id.as_str())?.user_profile {
-        let profile = read(settings_path)?.user_profile;
-        if !profile.name.is_empty() || !profile.aliases.is_empty() {
-            input["userProfile"] = json!(profile);
-        }
-    }
-    Ok(input)
+    crate::agents::prompt_input(settings_path, id, context)
 }
 
 #[derive(Clone, Deserialize, Serialize)]

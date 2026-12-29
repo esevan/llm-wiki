@@ -6,17 +6,8 @@ use std::collections::BTreeSet;
 fn text() -> Value {
     json!({"type":"string"})
 }
-fn capture_text(limit: usize) -> Value {
-    json!({"type":"string","maxLength":limit,"description":format!("At most {limit} Unicode scalar values after trimming. This is a maximum, not a target length.")})
-}
 fn list(item: Value) -> Value {
     json!({"type":"array","items":item})
-}
-fn strings() -> Value {
-    list(text())
-}
-fn nullable(value: Value) -> Value {
-    json!({"anyOf":[value,{"type":"null"}]})
 }
 fn object(fields: &[(&str, Value)]) -> Value {
     let properties: Map<String, Value> = fields
@@ -24,95 +15,6 @@ fn object(fields: &[(&str, Value)]) -> Value {
         .map(|(k, v)| (k.to_string(), v.clone()))
         .collect();
     json!({"type":"object","required":properties.keys().collect::<Vec<_>>(),"properties":properties,"additionalProperties":false})
-}
-fn localized(value: Value) -> Value {
-    object(&[("ko", value.clone()), ("en", value)])
-}
-fn task_fields() -> Value {
-    object(&[
-        (
-            "title",
-            json!({"type":"string","minLength":1,"maxLength":70}),
-        ),
-        ("detail", text()),
-        ("outcome", text()),
-        ("scope", text()),
-        ("nonGoals", text()),
-        ("validationCriteria", text()),
-    ])
-}
-// Strict JSON Schema cannot describe open-key objects. This explicit wire
-// object is a lossless representation, decoded only in declared generic fields.
-fn generic_value() -> Value {
-    json!({"$ref":"#/$defs/JsonValue"})
-}
-fn generic_object() -> Value {
-    object(&[(
-        "_entries",
-        list(object(&[("key", text()), ("value", generic_value())])),
-    )])
-}
-fn legacy_proposals() -> Value {
-    let mut patch = task_fields();
-    for field in patch["properties"].as_object_mut().unwrap().values_mut() {
-        *field = nullable(field.clone());
-    }
-    let task = task_fields();
-    let mut subtask = task.clone();
-    for (key, value) in [
-        ("parentTaskId", text()),
-        ("expectedTaskRevision", json!({"type":"integer"})),
-        ("boundaryReason", text()),
-    ] {
-        subtask["properties"][key] = value;
-    }
-    let specs = [
-        (
-            "task_patch",
-            object(&[
-                ("patch", patch),
-                ("expectedTaskRevision", json!({"type":"integer"})),
-                ("hierarchyContextHash", nullable(text())),
-            ]),
-        ),
-        ("new_task", task.clone()),
-        ("subtask", subtask),
-        (
-            "problem_snapshot",
-            object(&[
-                ("statement", text()),
-                ("detail", text()),
-                ("category", text()),
-                ("note", text()),
-                ("problemId", nullable(text())),
-            ]),
-        ),
-        (
-            "task_problem_link",
-            object(&[
-                ("taskId", nullable(text())),
-                ("problemId", text()),
-                ("problemRevision", json!({"type":"integer"})),
-                ("relationship", text()),
-                ("note", text()),
-            ]),
-        ),
-    ];
-    let variants = specs
-        .into_iter()
-        .map(|(kind, payload)| {
-            let mut fields = vec![
-                ("id", text()),
-                ("type", json!({"type":"string","enum":[kind]})),
-                ("payload", payload),
-            ];
-            if matches!(kind, "task_patch" | "new_task" | "subtask") {
-                fields.push(("localizedFields", localized(task.clone())));
-            }
-            object(&fields)
-        })
-        .collect::<Vec<_>>();
-    object(&[("proposals", list(json!({"anyOf":variants})))])
 }
 fn generic_decode(value: &Value) -> Result<Value, String> {
     match value {
@@ -144,55 +46,6 @@ fn generic_decode(value: &Value) -> Result<Value, String> {
         _ => Ok(value.clone()),
     }
 }
-fn intent() -> Value {
-    let reason = json!({"type":"string","minLength":1,"pattern":"\\S"});
-    let queries = |min, max| {
-        json!({"type":"array","minItems":min,"maxItems":max,
-        "items":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"}})
-    };
-    let branch = |needed: bool| {
-        object(&[
-            ("needed", json!({"type":"boolean","enum":[needed]})),
-            ("reason", reason.clone()),
-            (
-                "queries",
-                queries(if needed { 1 } else { 0 }, if needed { 4 } else { 0 }),
-            ),
-            (
-                "aspects",
-                json!({"type":"array","items":{"type":"string","enum":["content","applicability","decision","exploration"]}}),
-            ),
-            (
-                "filters",
-                object(&[
-                    (
-                        "informationTypes",
-                        json!({"type":"array","maxItems":16,"items":{"type":"string"}}),
-                    ),
-                    (
-                        "statuses",
-                        json!({"type":"array","maxItems":16,"items":{"type":"string"}}),
-                    ),
-                ]),
-            ),
-            (
-                "requery",
-                if needed {
-                    nullable(object(&[
-                        ("reason", reason.clone()),
-                        ("queries", queries(1, 2)),
-                    ]))
-                } else {
-                    json!({"type":"null"})
-                },
-            ),
-        ])
-    };
-    json!({"anyOf":[branch(false),branch(true)]})
-}
-fn derive<T: schemars::JsonSchema>() -> Value {
-    serde_json::to_value(schemars::schema_for!(T)).expect("schema serialization")
-}
 fn ids(context: &Value, key: &str) -> BTreeSet<String> {
     let mut result = BTreeSet::new();
     fn walk(v: &Value, key: &str, out: &mut BTreeSet<String>) {
@@ -218,326 +71,70 @@ fn ids(context: &Value, key: &str) -> BTreeSet<String> {
 }
 /// Wire schemas are complete; legacy omission recovery still runs only after type checks.
 pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
-    let value = match id {
-        PromptId::WorkPreviewPlanner => object(&[("retrieval", intent())]),
+    let spec = &crate::agents::contracts::for_prompt(id).output;
+    let mut value = spec.schema.clone();
+    match id {
         PromptId::WorkPreviewFast => {
-            // Reuse the exact finalizer shape, but no source references have
-            // been retrieved at this stage. Empty claimSources is mandatory.
-            let candidate = schema(PromptId::WorkPreviewFinalizer, &Value::Null)?;
-            object(&[("retrieval", intent()), ("candidate", nullable(candidate))])
+            value["properties"]["candidate"]["anyOf"][0] =
+                schema(PromptId::WorkPreviewFinalizer, &Value::Null)?;
         }
         PromptId::WorkPreviewFinalizer => {
-            let mut fields = vec![
-                (
-                    "title",
-                    json!({"type":"string","minLength":1,"maxLength":70}),
-                ),
-                ("description", text()),
-                ("background", text()),
-                ("goal", text()),
-                ("scope", text()),
-                ("nonGoals", text()),
-            ];
-            fields.extend([("constraints",strings()),("completionCriteria",strings()),("initialApproach",strings()),("assumptions",list(object(&[("id",text()),("text",text()),("basis",json!({"type":"string","enum":["user_context","source","model_inference"]})),("sourceClaimIds",strings())])))]);
-            object(&[
-                ("preview", object(&fields)),
-                (
-                    "claimSources",
-                    super::preview_references::claim_schema(context)?,
-                ),
-                ("optionalInvestigation", intent()),
-            ])
+            value["properties"]["claimSources"] = super::preview_references::claim_schema(context)?;
         }
-        PromptId::WorkPreviewReply => object(&[("message", text()), ("usedFindingIds", strings())]),
-        PromptId::RefinementResponse => object(&[("message", text())]),
-        PromptId::WorkPreviewInvestigation => object(&[(
-            "findings",
-            list(object(&[
-                (
-                    "priority",
-                    json!({"type":"string","enum":["critical","supporting","ancillary"]}),
-                ),
-                ("summary", text()),
-                ("referenceIds", strings()),
-            ])),
-        )]),
-        PromptId::NotepadOrganization => object(&[
-            ("title", text()),
-            (
-                "blocks",
-                list(object(&[
-                    ("heading", text()),
-                    ("text", text()),
-                    (
-                        "images",
-                        list(object(&[
-                            ("id", json!({"type":"integer"})),
-                            ("alt", text()),
-                        ])),
-                    ),
-                ])),
-            ),
-        ]),
-        PromptId::KnowledgeRevisionChat => {
-            derive::<crate::native::knowledge_revision_chat::Reply>()
-        }
-        PromptId::KnowledgeDraft => {
-            derive::<crate::native::knowledge_distillation::GenerationResult>()
-        }
-        PromptId::KnowledgeArchiveProposal => {
-            derive::<crate::domain::knowledge_archive::Organization>()
-        }
-        PromptId::WorkLogDistillation
-        | PromptId::RunReportDistillation
-        | PromptId::TaskJourneyIncrement => {
-            derive::<crate::application::task_distillation_service::DistillationResult>()
-        }
-        PromptId::ProblemEnrichment => object(&[
-            ("normalized_problem", text()),
-            ("pain", text()),
-            ("non_goals", strings()),
-            ("categories", strings()),
-            ("importance_rationale", text()),
-        ]),
-        PromptId::ImageSummary => localized(object(&[("summary", text())])),
-        PromptId::KnowledgeTranslation => object(&[("markdown", text())]),
-        PromptId::DerivedTranslation => object(&[
-            ("translation_needed", json!({"type":"boolean"})),
-            (
-                "source_locale",
-                nullable(json!({"type":"string","enum":["ko","en"]})),
-            ),
-            ("ko", nullable(text())),
-            ("en", nullable(text())),
-        ]),
-        PromptId::WorkflowDraftCapture => {
-            localized(object(&[("title", text()), ("detail", text())]))
-        }
-        PromptId::WorkflowDraftProblem => object(&[
-            ("validation_criteria", text()),
-            (
-                "ko",
-                object(&[("title", text()), ("detail", text()), ("outcome", text())]),
-            ),
-            (
-                "en",
-                object(&[("title", text()), ("detail", text()), ("outcome", text())]),
-            ),
-        ]),
         PromptId::WorkflowRefinement => {
             fn problems(v: &Value) -> bool {
                 v.get("entityType").and_then(Value::as_str) == Some("problems")
                     || v.as_object().is_some_and(|o| o.values().any(problems))
             }
             if problems(context) {
-                localized(object(&[("title", text()), ("detail", text())]))
-            } else {
-                object(&[("title", text())])
+                value = spec
+                    .schema_variants
+                    .get("problem")
+                    .ok_or("missing problem schema variant")?
+                    .clone();
             }
         }
         PromptId::TaskJourney => {
+            let item = value["properties"]["titles"]["additionalProperties"].clone();
             let mut properties = Map::new();
-            fn events(v: &Value, out: &mut Map<String, Value>) {
+            fn events(v: &Value, item: &Value, out: &mut Map<String, Value>) {
                 if let Some(a) = v.get("events").and_then(Value::as_array) {
                     for e in a {
                         if let Some(id) = e["id"].as_str() {
-                            out.insert(id.into(), localized(text()));
+                            out.insert(id.into(), item.clone());
                         }
                     }
                 }
                 if let Some(o) = v.as_object() {
                     for child in o.values() {
-                        events(child, out)
+                        events(child, item, out)
                     }
                 }
             }
-            events(context, &mut properties);
-            object(&[
-                (
-                    "titles",
-                    json!({"type":"object","properties":properties,"additionalProperties":false}),
-                ),
-                (
-                    "relationships",
-                    list(object(&[
-                        ("from", text()),
-                        ("to", text()),
-                        (
-                            "kind",
-                            json!({"type":"string","enum":["supersedes","derived_from","depends_on"]}),
-                        ),
-                        ("rationale", text()),
-                        (
-                            "evidence",
-                            list(object(&[("eventId", text()), ("quote", text())])),
-                        ),
-                    ])),
-                ),
-            ])
+            events(context, &item, &mut properties);
+            value["properties"]["titles"] = json!({"type":"object","required":properties.keys().collect::<Vec<_>>(),"properties":properties,"additionalProperties":false});
         }
-        PromptId::LineageInference => object(&[
-            (
-                "claims",
-                list(object(&[
-                    ("text", text()),
-                    ("evidence_ids", strings()),
-                    ("claim_key", text()),
-                    ("confidence", text()),
-                ])),
-            ),
-            ("evidence_ids", strings()),
-        ]),
-        PromptId::WorkbenchOrganization => object(&[(
-            "entries",
-            list(object(&[
-                ("entity_type", text()),
-                ("entity_id", text()),
-                ("category", text()),
-                ("attention_rank", json!({"type":"integer"})),
-                ("rationale", text()),
-            ])),
-        )]),
-        PromptId::ConflictReview => object(&[
-            (
-                "status",
-                json!({"type":"string","enum":["clear","findings","insufficient_evidence"]}),
-            ),
-            (
-                "citations",
-                list(object(&[("path", text()), ("excerpt", text())])),
-            ),
-            (
-                "findings",
-                list(object(&[
-                    ("id", text()),
-                    ("path", text()),
-                    ("summary", text()),
-                ])),
-            ),
-        ]),
-        PromptId::CompletionReport => object(&[
-            ("executive_summary_markdown", text()),
-            ("report_body_markdown", text()),
-        ]),
-        PromptId::CaptureDistillation => {
-            use crate::native::capture_distillation::{
-                CONTENT_LIMIT, CONTEXT_LIMIT, REQUEST_COUNT_LIMIT, REQUEST_LIMIT, TITLE_LIMIT,
-            };
-            object(&[
-                ("schemaVersion", json!({"type":"integer","enum":[1]})),
-                ("title", capture_text(TITLE_LIMIT)),
-                ("content", capture_text(CONTENT_LIMIT)),
-                ("context", capture_text(CONTEXT_LIMIT)),
-                (
-                    "explicitRequests",
-                    json!({"type":"array","maxItems":REQUEST_COUNT_LIMIT,
-                    "description":format!("At most {REQUEST_COUNT_LIMIT} explicitly supported requests."),"items":capture_text(REQUEST_LIMIT)}),
-                ),
-                (
-                    "grounding",
-                    list(object(&[("field", text()), ("sourceRefs", strings())])),
-                ),
-            ])
-        }
-        PromptId::RefinementPreview => legacy_proposals(),
-        PromptId::CompletionReview => object(&[
-            ("resolution", text()),
-            ("executive_summary", text()),
-            ("what_changed", generic_value()),
-            ("criteria_review", generic_value()),
-            ("remaining_checklist", generic_value()),
-            ("decision_rationale", text()),
-            ("problem_recommendation", text()),
-            ("capture_recommendation", text()),
-        ]),
-        PromptId::PublicationIndex => object(&[("entries", list(generic_value()))]),
-        PromptId::SpeculativeSearch => object(&[("results", list(generic_value()))]),
-        PromptId::UserGeneration => object(&[("proposal", generic_object())]),
-    };
-    let mut value = value;
-    if matches!(
-        id,
-        PromptId::CompletionReview
-            | PromptId::PublicationIndex
-            | PromptId::SpeculativeSearch
-            | PromptId::UserGeneration
-    ) {
-        value["$defs"]["JsonValue"] = json!({"anyOf":[{"type":"null"},{"type":"string"},{"type":"number"},{"type":"boolean"},{"type":"array","items":generic_value()},generic_object()]});
-    }
-    if id == PromptId::KnowledgeArchiveProposal {
-        value["properties"]["outcome"]["enum"] =
-            json!(["new", "update", "merge", "conflict", "supersede"]);
-    }
-    if id == PromptId::WorkPreviewFinalizer {
-        for key in ["description", "background", "goal", "scope", "nonGoals"] {
-            value["properties"]["preview"]["properties"][key]["maxLength"] = json!(12000);
-        }
-        for key in ["constraints", "completionCriteria", "initialApproach"] {
-            value["properties"]["preview"]["properties"][key]["maxItems"] = json!(32);
-            value["properties"]["preview"]["properties"][key]["items"]["maxLength"] = json!(12000);
-        }
-    }
-    let targets = ids(context, "semanticTargetRevisions");
-    if matches!(
-        id,
         PromptId::WorkLogDistillation
-            | PromptId::RunReportDistillation
-            | PromptId::TaskJourneyIncrement
-    ) {
-        value["$defs"]["TopicState"]["properties"]["topicKey"]["description"] = json!("Return changed topics only. Existing topic keys are reserved by distillationInput.existingTopicStates. Change an existing key only when its non-null current node and all replacement endpoints are inside affectedSemanticIds; otherwise omit it unchanged. New topic keys must not collide with reserved keys.");
-        let target_ids = &mut value["$defs"]["NodeChange"]["properties"]["targetIds"];
-        if targets.is_empty() {
-            target_ids["maxItems"] = json!(0);
-        } else {
-            target_ids["items"]["enum"] = json!(targets);
+        | PromptId::RunReportDistillation
+        | PromptId::TaskJourneyIncrement => {
+            let targets = ids(context, "semanticTargetRevisions");
+            let node = &mut value["$defs"]["NodeChange"]["properties"];
+            let item = node["expectedTargetRevisions"]["additionalProperties"].clone();
+            let properties: Map<String, Value> = targets
+                .iter()
+                .map(|id| (id.clone(), item.clone()))
+                .collect();
+            node["expectedTargetRevisions"] = json!({"type":"object","required":properties.keys().collect::<Vec<_>>(),"properties":properties,"additionalProperties":false});
+            let target_ids = &mut node["targetIds"];
+            if targets.is_empty() {
+                target_ids["maxItems"] = json!(0);
+            } else {
+                target_ids["items"]["enum"] = json!(targets);
+            }
         }
+        _ => {}
     }
-    strictify(&mut value, &targets)?;
     Ok(value)
-}
-fn strictify(value: &mut Value, targets: &BTreeSet<String>) -> Result<(), String> {
-    if let Some(o) = value.as_object_mut() {
-        o.remove("$schema");
-        o.remove("default");
-        o.remove("format");
-        if o.get("type") == Some(&json!("object")) {
-            if !o.contains_key("properties") {
-                // The only exported dynamic map is expectedTargetRevisions. Null denotes
-                // an unused known target on the wire, removed before canonical validation.
-                if o.get("additionalProperties").is_some_and(Value::is_object) {
-                    o.insert(
-                        "properties".into(),
-                        Value::Object(
-                            targets
-                                .iter()
-                                .map(|id| (id.clone(), nullable(json!({"type":"integer"}))))
-                                .collect(),
-                        ),
-                    );
-                } else {
-                    o.insert("properties".into(), json!({}));
-                }
-            }
-            let required = o["properties"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .map(|k| json!(k))
-                .collect::<Vec<_>>();
-            o.insert("required".into(), json!(required));
-            o.insert("additionalProperties".into(), json!(false));
-        }
-        for (key, child) in o.iter_mut() {
-            if key != "enum" && key != "required" {
-                strictify(child, targets)?
-            }
-        }
-    } else if let Some(a) = value.as_array_mut() {
-        for child in a {
-            strictify(child, targets)?
-        }
-    }
-    Ok(())
 }
 // Some strict-schema providers/models reject maxLength/maxItems. Retain the
 // limits in descriptions on the wire and enforce them locally for every provider.
@@ -565,7 +162,7 @@ pub(crate) fn request_body(
     model: &str,
     mut content: Value,
 ) -> Result<Value, String> {
-    let note = crate::agents::wire_policy(id)?;
+    let note = crate::agents::wire_instruction(id);
     if !note.is_empty() {
         if let Some(text) = content.as_str() {
             content = json!(format!("{text}{note}"));
@@ -777,7 +374,7 @@ pub(crate) fn validate_fast_output(output: &Value) -> Result<(), String> {
 
 // Validate the exact schema subset emitted above. Missing fields remain compatible
 // with established local defaults; supplied wrong types/unknown fields never pass.
-fn validate_shape(
+pub(crate) fn validate_shape(
     root: &Value,
     schema: &Value,
     value: &Value,
@@ -876,6 +473,13 @@ fn validate_shape(
             return Err(fail("array exceeds schema item limit"));
         }
     }
+    if let Some(number) = value.as_f64() {
+        if schema["minimum"].as_f64().is_some_and(|min| number < min)
+            || schema["maximum"].as_f64().is_some_and(|max| number > max)
+        {
+            return Err(fail("number outside schema bounds"));
+        }
+    }
     if let Some(o) = value.as_object() {
         let properties = schema["properties"].as_object();
         if !allow_missing {
@@ -896,6 +500,14 @@ fn validate_shape(
                 validate_shape(root, s, v, &format!("{path}.{key}"), allow_missing)?
             } else if schema["additionalProperties"] == false {
                 return Err(fail(&format!("unknown field {key}")));
+            } else if schema["additionalProperties"].is_object() {
+                validate_shape(
+                    root,
+                    &schema["additionalProperties"],
+                    v,
+                    &format!("{path}.{key}"),
+                    allow_missing,
+                )?;
             }
         }
     }
@@ -1319,8 +931,10 @@ mod tests {
             super::super::build_prompt(PromptId::CaptureDistillation, &json!({"context":{}}))
                 .unwrap()
                 .content;
-        assert!(prompt.contains("20000 Unicode scalar values"));
-        assert!(prompt.contains("10000 Unicode scalar values"));
+        // Exact bounds are declared only in the contract and adapted to the
+        // provider schema descriptions; strategy retains the writing intent.
+        assert!(!prompt.contains("20000 Unicode scalar values"));
+        assert!(!prompt.contains("10000 Unicode scalar values"));
         assert!(prompt.contains("exclusive end"));
         assert!(prompt.contains("maximums, not target lengths"));
         let valid = json!({"schemaVersion":1,"title":"test","content":"","context":"","explicitRequests":[],"grounding":[{"field":"title","sourceRefs":["text:0-4"]}]});

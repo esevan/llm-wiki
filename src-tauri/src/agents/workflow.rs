@@ -155,6 +155,24 @@ impl Workflow {
 }
 
 impl Step {
+    pub(crate) fn operation_id(&self) -> Result<&str, String> {
+        if let Some(operation) = &self.operation {
+            return Ok(operation);
+        }
+        Ok(super::agent_contract(self.agent_id()?)?.0)
+    }
+    pub(crate) fn prompt_contract(&self) -> Result<crate::workflow_foundation::PromptId, String> {
+        let operation = self.operation_id()?;
+        let contract = super::contracts::all()
+            .get(operation)
+            .ok_or("unknown workflow operation")?;
+        contract
+            .output
+            .schema_name
+            .parse::<crate::workflow_foundation::PromptId>()
+            .map_err(|e| e.to_string())
+    }
+
     pub(crate) fn agent_id(&self) -> Result<&str, String> {
         self.agent
             .as_ref()

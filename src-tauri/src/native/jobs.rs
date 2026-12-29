@@ -870,8 +870,8 @@ async fn run_inner(
     }
     if task == "knowledge_draft" {
         let routes = crate::agents::profiles::resolve(settings_path)?;
-        let workflow = crate::agents::workflow::Workflow::parse_for(
-            routes.workflow_declaration("knowledge_draft")?,
+        let workflow = routes.native_workflow(
+            "knowledge_draft",
             &["prepare_knowledge_evidence", "save_private_draft"],
             &[],
         )?;
@@ -906,9 +906,15 @@ async fn run_inner(
                         if !evidence_ready || position + 1 != workflow.steps().len() {
                             return Err("workflow_invalid_knowledge_finalization".into());
                         }
-                        let candidate = prepared.as_ref().ok_or("workflow_knowledge_draft_required")?;
+                        let candidate = prepared
+                            .as_ref()
+                            .ok_or("workflow_knowledge_draft_required")?;
                         return finalize_knowledge_draft_for_worker(
-                            db_path, job_id, &input, candidate, Some(generation),
+                            db_path,
+                            job_id,
+                            &input,
+                            candidate,
+                            Some(generation),
                         );
                     }
                     _ => return Err("unknown_knowledge_native_step".into()),
@@ -920,7 +926,7 @@ async fn run_inner(
                     if !evidence_ready || prepared.is_some() {
                         return Err("workflow_knowledge_preparation_required".into());
                     }
-                    let agent = step.agent_id()?.parse::<PromptId>().map_err(|e| e.to_string())?;
+                    let agent = step.prompt_contract()?;
                     database::open(db_path)?.execute("UPDATE ai_jobs_v2 SET input_json=json_set(input_json,'$.knowledgeStage','generating'),progress_completed=1,progress_total=2 WHERE id=? AND status='running' AND worker_id=?",params![job_id,generation]).map_err(|e|e.to_string())?;
                     prepared = Some(tokio::select! {
                         biased;
@@ -1530,13 +1536,17 @@ async fn prepare_task_journey(
     let mut model_error = String::new();
     let mut model_status = "fallback";
     let mut suggested: Option<Value> = None;
-    match crate::agents::AgentController::for_agent(settings_path, PromptId::TaskJourney.as_str()) {
+    match crate::agents::AgentController::for_operation(
+        settings_path,
+        PromptId::TaskJourney.as_str(),
+    ) {
         Ok(controller) => {
             let context = json!({"locale":locale,"events":recorded});
             let prompt = build_prompt(PromptId::TaskJourney, &json!({"context":context.clone()}))
                 .map_err(|error| error.to_string())?
                 .content;
-            let body = controller.structured_body(PromptId::TaskJourney, &context, json!(prompt))?;
+            let body =
+                controller.structured_body(PromptId::TaskJourney, &context, json!(prompt))?;
             let response = controller.send(body, token).await;
             if token.is_some_and(CancellationToken::is_cancelled) {
                 return Ok(None);

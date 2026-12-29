@@ -4,4 +4,3 @@ contract: user_generation
 contract_version: 1
 version: 1
 model_task: user_generation
-wire_policy: wire_generic

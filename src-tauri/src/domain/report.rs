@@ -200,6 +200,7 @@ pub(crate) enum SourceKind {
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ClaimKind {
     Fact,
@@ -209,6 +210,7 @@ pub(crate) enum ClaimKind {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct InputClaim {
     pub id: String,
@@ -220,6 +222,7 @@ pub(crate) struct InputClaim {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct InputSection {
     pub block_id: String,
@@ -230,6 +233,7 @@ pub(crate) struct InputSection {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ModelOutput {
     pub sections: Vec<InputSection>,

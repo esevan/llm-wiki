@@ -4,5 +4,4 @@ contract: capture_distillation
 contract_version: 1
 version: 1
 model_task: capture_distillation
-policies: [first_person]
 user_profile: true

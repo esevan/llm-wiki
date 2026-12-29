@@ -3,12 +3,12 @@ use crate::adapters::sqlite::task_repository::{
     create_problem_revision_tx, create_task_tx, record_activity_tx, sync_linked_sessions_tx,
     SqliteTaskRepository,
 };
-use crate::native::{database, semantic::SemanticEngine, vault};
 #[cfg(test)]
 use crate::native::settings;
-use crate::workflow_foundation::PromptId;
+use crate::native::{database, semantic::SemanticEngine, vault};
 #[cfg(test)]
 use crate::workflow_foundation::build_prompt;
+use crate::workflow_foundation::PromptId;
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
@@ -101,9 +101,11 @@ fn safe_async_error(error: &str) -> &'static str {
     }
 }
 
-pub(crate) use crate::agents::{provider_json, provider_json_with_images, provider_json_with_images_tracked};
 #[cfg(test)]
 use crate::agents::provider_content;
+pub(crate) use crate::agents::{
+    provider_json, provider_json_with_images, provider_json_with_images_tracked,
+};
 
 // Keep binary data out of textual prompts while identifying each image's source.
 pub(crate) fn image_context(value: &Value) -> (Value, Vec<Value>) {
@@ -1067,9 +1069,7 @@ async fn run_refinement_response(
         .get("previousFindings")
         .cloned()
         .unwrap_or_else(|| json!([]));
-    context["referenceFindingsContext"] = json!(
-        "Previous completed investigation; reassess applicability against the latest message."
-    );
+    context["referenceFindingsContext"] = json!("Previous completed investigation.");
     drop(connection);
     let task_kind = if context["taskId"].is_string() {
         "solution_assistance"
@@ -1077,11 +1077,8 @@ async fn run_refinement_response(
         "capture_assistance"
     };
     let routes = crate::agents::profiles::resolve(settings_path)?;
-    let workflow = crate::agents::workflow::Workflow::parse_for(
-        routes.workflow_declaration("refinement_turn")?,
-        &["save_reply_and_enqueue_preview"],
-        &[],
-    )?;
+    let workflow =
+        routes.native_workflow("refinement_turn", &["save_reply_and_enqueue_preview"], &[])?;
     let mut response = None;
     let flags = HashMap::new();
     for (position, step) in workflow.steps().iter().enumerate() {
@@ -1094,7 +1091,9 @@ async fn run_refinement_response(
                     if position + 1 != workflow.steps().len() {
                         return Err("workflow_invalid_refinement_queue_boundary".into());
                     }
-                    let response = response.as_ref().ok_or("workflow_refinement_reply_required")?;
+                    let response = response
+                        .as_ref()
+                        .ok_or("workflow_refinement_reply_required")?;
                     let assistant = required(response, "message")?;
                     let preview_id = id();
                     {
@@ -1143,18 +1142,21 @@ async fn run_refinement_response(
         } else {
             match step.id.as_str() {
                 "reply" => {
-                    let agent = step.agent_id()?.parse::<PromptId>().map_err(|e| e.to_string())?;
+                    let agent = step.prompt_contract()?;
                     if agent != PromptId::WorkPreviewReply || response.is_some() {
                         return Err("workflow_refinement_reply_contract_mismatch".into());
                     }
-                    response = Some(provider_json_with_images(
-                        settings_path,
-                        task_kind,
-                        agent,
-                        json!({"locale":locale,"session":context.clone()}),
-                        &images,
-                        None,
-                    ).await?);
+                    response = Some(
+                        provider_json_with_images(
+                            settings_path,
+                            task_kind,
+                            agent,
+                            json!({"locale":locale,"session":context.clone()}),
+                            &images,
+                            None,
+                        )
+                        .await?,
+                    );
                 }
                 _ => return Err(format!("unknown_refinement_agent_step: {}", step.id)),
             }
@@ -2911,9 +2913,8 @@ pub(crate) async fn prepare_knowledge_draft(
     settings_path: &Path,
     input: &Value,
 ) -> Result<Value, String> {
-    prepare_knowledge_draft_with_agent(
-        db_path, settings_path, input, PromptId::KnowledgeDraft,
-    ).await
+    prepare_knowledge_draft_with_agent(db_path, settings_path, input, PromptId::KnowledgeDraft)
+        .await
 }
 
 pub(crate) async fn prepare_knowledge_draft_with_agent(
@@ -3951,9 +3952,10 @@ mod tests {
                 }
                 requests
             });
-            let candidate = generate_knowledge_candidate(&settings_path, snapshot, PromptId::KnowledgeDraft)
-                .await
-                .unwrap();
+            let candidate =
+                generate_knowledge_candidate(&settings_path, snapshot, PromptId::KnowledgeDraft)
+                    .await
+                    .unwrap();
             let requests = tokio::time::timeout(std::time::Duration::from_secs(5), server)
                 .await
                 .unwrap()
@@ -3965,7 +3967,8 @@ mod tests {
             assert!(requests
                 .iter()
                 .all(|request| request.contains("citationCatalog")
-                    && request.contains("generationRules")));
+                    && request.contains("Copy a citationCatalog sourceRef as a unit")
+                    && !request.contains("generationRules")));
             if retry_fails {
                 assert!(candidate["modelError"]
                     .as_str()

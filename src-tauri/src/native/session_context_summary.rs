@@ -1,5 +1,7 @@
 //! Semantic context compaction using the application's existing text provider.
-use crate::agents::{operation_prompt, AgentController};
+#[cfg(test)]
+use crate::agents::operation_prompt;
+use crate::agents::AgentController;
 use serde_json::{json, Value};
 use std::{future::Future, path::Path};
 use tokio_util::sync::CancellationToken;
@@ -217,11 +219,12 @@ where
         return Err("context_summary_failed: 256-call safety limit; no source was silently skipped and original work was not dispatched".into());
     }
     *calls += 1;
-    let system = operation_prompt(AGENT).map_err(|e| format!("context_summary_failed: {e}"))?;
-    let prompt = format!("{system}\nMaximum summary bytes: {limit}\nSOURCE MATERIAL:\n{input}");
+    let prompt = format!("\nMaximum summary bytes: {limit}\nSOURCE MATERIAL:\n{input}");
     let raw = tokio::select! {_=token.cancelled()=>return Err("context_summary_cancelled: original work was not dispatched".into()), result=call(prompt,limit)=>result.map_err(|e|format!("context_summary_failed: {e}"))?};
     let parsed: Value =
         serde_json::from_str(&raw).map_err(|_| "context_summary_failed: invalid summary JSON")?;
+    crate::agents::validate_operation_json_output(AGENT, &parsed)
+        .map_err(|_| "context_summary_failed: invalid summary schema")?;
     let summary = parsed["summary"]
         .as_str()
         .filter(|v| !v.trim().is_empty())
@@ -269,14 +272,12 @@ pub(crate) async fn using_settings_tracked(
     ));
     let controller =
         AgentController::new(client, base, model, key).with_settings_routes(settings)?;
-    let system = operation_prompt(AGENT).map_err(|e| format!("context_summary_failed: {e}"))?;
     summarize(context, &budget, token, |prompt, limit| {
         let controller = &controller;
-        let system = system.as_str();
         async move {
             let body = controller.json_body(
                 AGENT,
-                Value::String(prompt.strip_prefix(system).unwrap_or(&prompt).to_owned()),
+                Value::String(prompt),
                 json!({"max_completion_tokens":limit}),
             )?;
             if let Some(tracking) = tracking {
@@ -399,7 +400,9 @@ mod tests {
         );
         assert!(result["text"].as_str().unwrap().contains("Alice"));
         assert!(result["text"].as_str().unwrap().contains("Bob"));
-        assert!(all.contains("Preserve conflicting old and latest statements separately"));
+        // Domain map/reduce callbacks receive only source context. The
+        // controller supplies the strategy at the actual provider boundary.
+        assert!(!all.contains("Preserve conflicting old and latest statements separately"));
         // Concatenating the raw text chunks reconstructs every byte, not just markers.
         let raw = context();
         let original = raw["records"][0]["text"].as_str().unwrap();
@@ -468,7 +471,15 @@ mod tests {
         assert_eq!(sent["model"], "fixture");
         assert_eq!(sent["response_format"]["type"], "json_object");
         assert_eq!(sent["messages"][0]["role"], "system");
-        assert_eq!(sent["messages"][0]["content"], operation_prompt(AGENT).unwrap());
+        assert_eq!(
+            sent["messages"][0]["content"],
+            operation_prompt(AGENT).unwrap()
+        );
+        assert!(sent["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Preserve conflicting old and latest statements separately"));
+
         assert_eq!(sent["messages"][1]["role"], "user");
         assert_eq!(sent["max_completion_tokens"], OUTPUT_BYTES);
         assert!(sent["messages"][1]["content"]

@@ -385,31 +385,19 @@ impl std::error::Error for ContractError {}
 
 pub fn build_prompt(id: PromptId, input: &Value) -> Result<BuiltPrompt, ContractError> {
     let definition = prompt_definition(id);
-    for field in definition.required_input {
-        if input.get(field).is_none_or(Value::is_null) {
-            return Err(ContractError::new(
-                "invalid_prompt_input",
-                format!("{} requires input field {field}", id.as_str()),
-            ));
-        }
-    }
+    crate::agents::contracts::validate_input(
+        &crate::agents::contracts::for_prompt(id).input,
+        input,
+    )
+    .map_err(|error| ContractError::new("invalid_prompt_input", error))?;
     let context = input.get("context").cloned().unwrap_or(Value::Null);
     let mut content = crate::agents::operation_prompt(id.as_str())
         .map_err(|e| ContractError::new("invalid_agent", e))?;
-    let agent = crate::agents::definition(id.as_str())
-        .map_err(|e| ContractError::new("invalid_agent", e))?;
-    for name in &agent.policies {
-        let policy = crate::agents::policy(name).map_err(|e| ContractError::new("invalid_agent", e))?;
-        if !policy.starts_with("\n") {
-            content.push_str("\n\n");
-        }
-        content.push_str(policy);
-    }
     if let Some(profile) = input.get("userProfile") {
-        content.push_str(crate::agents::policy("user_profile").expect("embedded profile policy"));
+        content.push_str(crate::agents::USER_PROFILE_DATA);
         content.push_str(&profile.to_string());
     }
-    content.push_str(crate::agents::policy("context_boundary").expect("embedded context boundary"));
+    content.push_str(crate::agents::CONTEXT_BOUNDARY);
     match context {
         Value::String(value) => content.push_str(&value),
         value => content.push_str(&value.to_string()),
@@ -810,7 +798,10 @@ mod tests {
             "completion"
         );
         assert_eq!(sent["generationSnapshotHash"], "unchanged");
-        assert!(sent.get("generationRules").is_some());
+        assert!(sent.get("generationRules").is_none());
+        assert!(prompt
+            .content
+            .contains("Copy a citationCatalog sourceRef as a unit"));
     }
 
     #[test]
@@ -921,10 +912,15 @@ mod tests {
                 "existing Task fields",
                 "not generic advice or padding",
             ] {
-                assert!(prompt.content.contains(instruction), "{id:?}: {instruction}");
+                assert!(
+                    prompt.content.contains(instruction),
+                    "{id:?}: {instruction}"
+                );
             }
             assert!(prompt.content.contains("kitchen can serve 15 at a time"));
-            assert!(prompt.content.contains("Customer agreed to two batches 30 minutes apart"));
+            assert!(prompt
+                .content
+                .contains("Customer agreed to two batches 30 minutes apart"));
             let request =
                 structured_output::request_body(id, &context, "fixture", json!(prompt.content))
                     .unwrap();

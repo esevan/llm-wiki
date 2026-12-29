@@ -4,5 +4,4 @@ contract: work_preview_fast
 contract_version: 1
 version: 1
 model_task: capture_assistance
-policies: [first_person]
 user_profile: true

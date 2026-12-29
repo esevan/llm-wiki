@@ -9,12 +9,14 @@ pub(super) const MIN_BYTES: usize = 1_000_000;
 const SEPARATOR: &str = "\n\n[separate source excerpt]\n\n";
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct Selection {
     passages: Vec<Passage>,
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct Passage {
     quote: String,
@@ -190,6 +192,11 @@ pub(super) async fn prepare(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_compression_dto_matches_canonical_schema() {
+        crate::agents::contracts::assert_native_shape::<Selection>("report_compression");
+    }
+
     use super::*;
     use std::{
         future::ready,

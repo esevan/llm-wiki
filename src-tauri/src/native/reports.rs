@@ -2,7 +2,9 @@ mod compression;
 mod evidence;
 
 use super::{database, jobs, settings, NativeApplication, NativeResponse};
-use crate::agents::{self, workflow::Workflow, AgentController};
+#[cfg(test)]
+use crate::agents::workflow::Workflow;
+use crate::agents::{self, AgentController};
 use crate::domain::report::SourceKind;
 use crate::domain::report::{self, Block, Candidate, ModelOutput, Request, Source};
 use crate::ports::vault_repository::VaultRepository;
@@ -201,25 +203,19 @@ async fn model_json<T: serde::de::DeserializeOwned>(
     if token.is_cancelled() {
         return Err("generation_cancelled".into());
     }
-    let controller = AgentController::for_agent(settings_path, agent_id)
+    let controller = AgentController::for_operation(settings_path, agent_id)
         .map_err(|_| "provider_configuration_required")?;
-    let mut context = context;
-    if agents::definition(agent_id)?.user_profile {
-        let profile = settings::user_profile(settings_path)?;
-        if profile["name"] != ""
-            || profile["aliases"]
-                .as_array()
-                .is_some_and(|aliases| !aliases.is_empty())
-        {
-            context["userProfile"] = profile;
-        }
-    }
-    let instructions = agents::operation_prompt(agent_id)?;
-    let context = context.to_string();
-    if context.len() + instructions.len() > settings::context_size_bytes(settings_path)? {
+    let body = controller.json_body(agent_id, context, json!({}))?;
+    let bytes = body["messages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["content"].as_str())
+        .map(str::len)
+        .sum::<usize>();
+    if bytes > settings::context_size_bytes(settings_path)? {
         return Err("context_limit".into());
     }
-    let body = controller.json_body(agent_id, Value::String(context), json!({}))?;
     let response = controller.send(body, Some(token)).await.map_err(|_| {
         if token.is_cancelled() {
             "generation_cancelled"
@@ -240,7 +236,14 @@ async fn model_json<T: serde::de::DeserializeOwned>(
     if raw.len() >= 200_000 {
         return Err(stage.invalid("oversized_content"));
     }
-    serde_json::from_str(raw).map_err(|_| stage.invalid("content_schema"))
+    let value: Value = serde_json::from_str(raw).map_err(|_| stage.invalid("content_schema"))?;
+    if agent_id != "report_writer" {
+        agents::validate_operation_json_output(agent_id, &value)
+            .map_err(|_| stage.invalid("content_schema"))?;
+    }
+    // Writer envelope + per-section recovery remain domain-owned, so one
+    // malformed section cannot discard all independent valid task sections.
+    serde_json::from_value(value).map_err(|_| stage.invalid("content_schema"))
 }
 
 // Optional workflow steps retain their operation contract even when their
@@ -259,10 +262,11 @@ async fn model_step_json<T: serde::de::DeserializeOwned>(
     if let Some(output) = step.disabled_output(operation)? {
         return serde_json::from_value(output).map_err(|_| stage.invalid("content_schema"));
     }
-    model_json(settings_path, step.agent_id()?, stage, context, token).await
+    model_json(settings_path, operation, stage, context, token).await
 }
 
 #[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Verification {
     confirmed_claim_ids: Vec<String>,
@@ -436,11 +440,8 @@ async fn write_and_verify_task(
         .filter(|s| s.kind != SourceKind::TaskActivity)
         .collect::<Vec<_>>();
     let routes = crate::agents::profiles::resolve(settings_path)?;
-    let workflow = Workflow::parse_for(
-        routes.workflow_declaration("report_task")?,
-        &["screen_draft"],
-        &["eligible_claims"],
-    )?;
+    let workflow =
+        routes.native_workflow("report_task", &["screen_draft"], &["eligible_claims"])?;
     let mut flags = HashMap::new();
     let mut drafted: Option<DraftEnvelope> = None;
     let mut screening: Option<Candidate> = None;
@@ -458,7 +459,7 @@ async fn write_and_verify_task(
                 }
                 let draft: DraftEnvelope = model_json(
                     settings_path,
-                    step.agent_id()?,
+                    step.operation_id()?,
                     ResponseStage::Draft,
                     json!({
                         "locale":request.locale,"audience":request.audience,"tone":request.tone,
@@ -619,18 +620,21 @@ async fn write_and_verify_task(
 }
 
 #[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ExtraSelection {
     claim_ids: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct Polish {
     transitions: Vec<Transition>,
 }
 
 #[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Transition {
     block_id: String,
@@ -638,6 +642,7 @@ struct Transition {
 }
 
 #[derive(serde::Deserialize, PartialEq, Eq, Hash)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum TransitionStyle {
     Overview,
@@ -734,8 +739,8 @@ impl ReportRun<'_> {
         let mut first_failure = None;
         let mut verified = Vec::new();
         let routes = crate::agents::profiles::resolve(self.settings)?;
-        let workflow = Workflow::parse_for(
-            routes.workflow_declaration("report_generation")?,
+        let workflow = routes.native_workflow(
+            "report_generation",
             &["task_workflows", "screen_approved", "assemble_candidate"],
             &["compression_needed", "candidate_evidence"],
         )?;
@@ -765,7 +770,7 @@ impl ReportRun<'_> {
                         request,
                         sources,
                         self.token,
-                        step.agent_id()?,
+                        step.operation_id()?,
                     )
                     .await?;
                 }
@@ -1515,11 +1520,13 @@ fn save_copy(app: &NativeApplication, input: &Value) -> Result<Value, String> {
 }
 
 #[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct CleanupOutput {
     sections: Vec<CleanupSection>,
 }
 #[derive(serde::Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CleanupSection {
     id: String,
@@ -1666,7 +1673,7 @@ pub(super) async fn preview_cleanup(app: &NativeApplication, input: Value) -> Na
         let (_,_,edits)=editable(&database::open(&app.db_path)?,&app.vault,&report_id,&input,true)?;
         let body = cleanup_input(&edits);
         if body.to_string().len()+1000>settings::context_size_bytes(&app.settings_path)? {return Err("context_limit".into());}
-        let controller = AgentController::for_agent(&app.settings_path, "report_cleanup")
+        let controller = AgentController::for_operation(&app.settings_path, "report_cleanup")
             .map_err(|_| "provider_configuration_required")?;
         let tracking = super::foreground_jobs::Tracking::start(
             &app.db_path, &app.jobs, "report_cleanup", controller.model(), json!({"reportId":report_id}),
@@ -1686,7 +1693,9 @@ pub(super) async fn preview_cleanup(app: &NativeApplication, input: Value) -> Na
             };
             tracking.call_completed()?;
             let raw=payload["choices"][0]["message"]["content"].as_str().filter(|v|v.len()<100_000).ok_or("invalid_result")?;
-            let output:CleanupOutput=serde_json::from_str(raw).map_err(|_|"invalid_result")?;
+            let value:Value=serde_json::from_str(raw).map_err(|_|"invalid_result")?;
+            agents::validate_operation_json_output("report_cleanup",&value).map_err(|_|"invalid_result")?;
+            let output:CleanupOutput=serde_json::from_value(value).map_err(|_|"invalid_result")?;
             let reviewed=apply_cleanup(edits,output)?;
             let mut connection = database::open(&app.db_path)?;
             let tx = database::immediate_transaction(&mut connection)?;
@@ -1778,6 +1787,16 @@ fn response(result: Result<Value, String>) -> NativeResponse {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn native_report_dtos_match_canonical_wire_schema() {
+        use crate::agents::contracts::assert_native_shape;
+        assert_native_shape::<report::ModelOutput>("report_writer");
+        assert_native_shape::<Verification>("report_verifier");
+        assert_native_shape::<ExtraSelection>("report_extra_selector");
+        assert_native_shape::<Polish>("report_polish");
+        assert_native_shape::<CleanupOutput>("report_cleanup");
+    }
+
     use super::*;
     use std::io::{BufRead, Read, Write};
 
@@ -3153,29 +3172,44 @@ pub(super) fn bench_seed_cleanup_report(
     }).collect::<Vec<_>>();
     let request: Request = serde_json::from_value(json!({"operationId":id,
         "audience":"Venue committee","tone":"Brief","locale":locale,"periodMode":"custom",
-        "startDate":"2026-09-24","endDate":"2026-09-30","blocks":blocks})).map_err(err)?;
+        "startDate":"2026-09-24","endDate":"2026-09-30","blocks":blocks}))
+    .map_err(err)?;
     let sections = sections.as_array().ok_or("invalid_fixture")?.iter().map(|section|
         json!({"id":section["id"],"title":section["title"],"body":section["markdown"],"toc":false})
     ).collect::<Vec<_>>();
     let candidate: Candidate = serde_json::from_value(json!({"title":"Venue comparison",
-        "sections":sections,"reviewNotes":[],"evidence":[]})).map_err(err)?;
+        "sections":sections,"reviewNotes":[],"evidence":[]}))
+    .map_err(err)?;
     let markdown = report::render(&request, &id, &candidate.title, &candidate.sections);
     let connection = database::open(&app.db_path)?;
     connection.execute("INSERT INTO desktop_reports(id,vault_key,request_json,sources_json,audience,title,stage,candidate_json,markdown) VALUES(?,?,?,'[]','Venue committee','Venue comparison','save_pending',?,?)",
         params![id,vault_key(&app.vault)?,serde_json::to_string(&request).map_err(err)?,serde_json::to_string(&candidate).map_err(err)?,markdown]).map_err(err)?;
     connection.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,result_interface,worker_id) VALUES(?1,?2,'report',?1,'running','report_writer','bench-worker')",
         params![id,report::KIND]).map_err(err)?;
-    save(&app.db_path,&app.vault,&app.semantic,&id,Some("bench-worker"))?;
-    status(&connection,&app.vault,&id)
+    save(
+        &app.db_path,
+        &app.vault,
+        &app.semantic,
+        &id,
+        Some("bench-worker"),
+    )?;
+    status(&connection, &app.vault, &id)
 }
 
 /// Inspect the exact production evidence collector output for a synthetic report
 /// request without contacting a model or altering its sources.
 #[cfg(test)]
-pub(super) fn bench_collect_report_sources(app: &NativeApplication, request: &Value) -> Result<Value, String> {
+pub(super) fn bench_collect_report_sources(
+    app: &NativeApplication,
+    request: &Value,
+) -> Result<Value, String> {
     let request: Request = serde_json::from_value(request.clone()).map_err(err)?;
     request.validate()?;
     let connection = database::open(&app.db_path)?;
-    let sources = WikiEvidenceCollector.collect(&connection, &request, settings::context_size_bytes(&app.settings_path)?)?;
+    let sources = WikiEvidenceCollector.collect(
+        &connection,
+        &request,
+        settings::context_size_bytes(&app.settings_path)?,
+    )?;
     Ok(json!(sources))
 }

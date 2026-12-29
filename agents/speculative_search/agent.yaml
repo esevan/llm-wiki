@@ -4,4 +4,3 @@ contract: speculative_search
 contract_version: 1
 version: 1
 model_task: speculative_search
-wire_policy: wire_generic

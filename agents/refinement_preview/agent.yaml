@@ -4,6 +4,4 @@ contract: refinement_preview
 contract_version: 1
 version: 2
 model_task: capture_assistance
-policies: [first_person]
-wire_policy: wire_sparse_patch
 user_profile: true

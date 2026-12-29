@@ -4,5 +4,4 @@ contract: knowledge_draft_generation
 contract_version: 1
 version: 11
 model_task: completion_report
-policies: [knowledge_writing]
 user_profile: true

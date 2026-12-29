@@ -53,16 +53,14 @@ pub(crate) fn claim_schema(context: &Value) -> Result<Value, String> {
     let catalogue = catalogue(context)?;
     let mut ids: Vec<_> = catalogue.keys().copied().collect();
     ids.sort_unstable();
-    let reference = if ids.is_empty() {
-        json!({"type":"string"})
-    } else {
-        json!({"type":"string", "enum":ids})
-    };
-    let mut schema = json!({"type":"array", "items":{"type":"object", "additionalProperties":false,
-        "required":["claimId","referenceId","role"], "properties":{
-            "claimId":{"type":"string"}, "referenceId":reference, "role":{"type":"string"}}}});
+    let mut schema = crate::agents::contracts::for_prompt(super::PromptId::WorkPreviewFinalizer)
+        .output
+        .schema["properties"]["claimSources"]
+        .clone();
     if catalogue.is_empty() {
         schema["maxItems"] = json!(0);
+    } else {
+        schema["items"]["properties"]["referenceId"]["enum"] = json!(ids);
     }
     Ok(schema)
 }

@@ -3,21 +3,24 @@
 논리 작업은 독립적인 계약을 가지며 라우팅 프로필은 그 계약을 구현하는 Agent를
 선택합니다. 원자 Agent와 Workflow Agent 모두 동일한 내장 카탈로그를 사용합니다.
 
-- 루트의 `operation-contracts.yaml`: 작업별로 버전이 있는 입력/출력 형식,
-  필수 필드, 고정 프롬프트 템플릿을 정의합니다. Controller는 고정 템플릿에 원자
-  Agent의 전략을 삽입하며 사용자 컨텍스트는 데이터로 전달합니다. strict JSON Schema,
-  의미/출처 검증은 기존 native 구현이 담당합니다. Workflow 계약은 해당 native
-  실행자의 입력 및 결과 형식을 명시하고 native 실행자가 실제 데이터 타입, 근거,
-  승인 및 영속화를 검증합니다.
-- `agents/<id>/agent.yaml`: `type: atomic` 또는 `type: workflow`, 구현 ID·버전,
-  작업 계약 ID·버전을 연결합니다. 원자 Agent는 모델 선택 역할 및 공유 정책도 정의합니다.
+- 루트의 `operation-contracts.yaml`: JSON Schema 2020-12 / OpenAPI 3.1
+  Schema Object로 버전이 있는 논리 작업 50개의 입출력을 정의합니다. 타입,
+  nullable union, 필수 속성, enum, 배열과 참조를 명시합니다. Controller는
+  이 스키마를 provider 요청과 로컬 응답 검증에 사용합니다. Native 컨텍스트는
+  실제로 텍스트 또는 JSON일 수 있어 알려진 필드는 값이 있을 때 검사하며, 구체적인
+  출처와 업무상 필수 조건은 native가 검증합니다. Native Workflow 스키마는
+  입출력의 경계를 의미하며 임의의 상태 변경 권한은 부여하지 않습니다.
+- `agents/<id>/agent.yaml`: 구현 ID/버전, 작업 계약, 모델 선택 역할,
+  선택적인 로컬 사용자 정보 사용 여부를 정의합니다.
 - 원자 Agent의 `AGENT.md`: [Claude Code subagent Markdown 형식](https://code.claude.com/docs/en/sub-agents)입니다.
   YAML frontmatter의 하이픈으로 구분된 `name`, `description` 뒤에 전략 프롬프트가
   있습니다. Claude Agent 디렉터리에 파일을 복사하여 전략을 재사용할 수 있습니다.
-  LLM Wiki는 frontmatter를 모델에 보내지 않습니다. 별도 YAML, 작업 템플릿,
+  LLM Wiki는 frontmatter를 모델에 보내지 않습니다. 별도 YAML, 작업 스키마,
   앱 도구, native 스키마 및 상태 처리는 LLM Wiki 전용이며 Claude Code가 이를
   실행하거나 검증을 상속하는 것은 아닙니다.
-  공유 distillation 정책을 사용하는 두 Agent의 Markdown 본문은 정책과 동일해야 합니다.
+  톤, 판단 기준, 1인칭 서술, 정보·근거 활용, 사용자 정보 해석은 각 AGENT.md에
+  있는 전략입니다. 별도의 정책 디렉터리가 없으며 공통 데이터 신뢰 경계와
+  전송 인코딩은 Controller의 역할입니다.
 
 빌드 시 파일을 검색하고 내장하므로 설치 앱은 소스 저장소가 없어도 동작합니다.
 임의의 외부 Agent를 런타임에 설치하거나 Claude Code를 추론 엔진으로 연결하는 기능은 아닙니다.
@@ -31,7 +34,6 @@ version: 1
 contract: capture_distillation
 contract_version: 1
 model_task: capture_distillation
-policies: [first_person]
 user_profile: true
 ```
 
@@ -41,11 +43,34 @@ name: capture-distillation
 description: Distill a capture into grounded work.
 ---
 Extract the user's explicit intent and retain the original evidence.
+Write newly generated prose from the user's first-person perspective;
+never attribute third-party or tool actions to the user.
 ```
 
 이는 형식 설명을 위한 짧은 예시이며 전체 내장 프롬프트는 아닙니다.
-작업의 입력/출력 요구사항과 고정 템플릿은 Agent 전략과 독립적입니다.
-Controller는 이를 합성하고 구조화 작업의 실제 strict JSON Schema를 전달합니다.
+작업 계약에는 입출력 형태만 정의합니다. 예시:
+
+```yaml
+output:
+  format: json_object
+  schema_name: json_object
+  schema:
+    type: object
+    properties:
+      claimIds:
+        type: array
+        items: {type: string}
+    required: [claimIds]
+    additionalProperties: false
+```
+
+Controller가 공통 명령을 제공하고 strict 응답 스키마를 변환합니다. 참조 ID,
+semantic 대상 revision, 기록된 event ID는 요청별로 제한합니다. JSON-object
+호환 전송은 동일 스키마를 프롬프트에 포함하고 응답도 로컬 검증합니다.
+보고서 작성 단계는 잘못된 한 섹션 때문에 다른 유효 섹션까지 버리지 않도록
+native 부분 격리 경로를 유지합니다. 기존 구조화 응답의 생략 필드 복원은
+native 복원 규칙을 따르며 `native_required`는 복원 후 최소 필요 필드입니다.
+Knowledge, distillation, 보고서 출력 DTO는 Rust 타입과 스키마 일치 테스트로 검증합니다.
 Agent의 구현 버전과 작업 계약 버전을 구분하며 기존 typed prompt의 실제 ID·버전은
 기존 영속화 출처와 연결됩니다. 새 native 스키마나 상태 변경은 native 구현
 및 검토가 필요합니다.

@@ -4,5 +4,4 @@ contract: knowledge_revision_chat
 contract_version: 1
 version: 7
 model_task: completion_report
-policies: [knowledge_writing]
 user_profile: true

@@ -4,5 +4,3 @@ contract: run_report_distillation
 contract_version: 1
 version: 8
 model_task: run_report_distillation
-prompt_policy: distillation_contract
-wire_policy: wire_revisions

@@ -2,7 +2,6 @@ use super::super::{database, semantic::SemanticEngine, task_assistance as assist
 use super::*;
 use crate::agents::{
     profiles::AgentRoutes, provider_json_with_images, provider_json_with_images_measured,
-    workflow::Workflow,
 };
 use crate::workflow_foundation::PromptId;
 use rusqlite::{Connection, Transaction};
@@ -532,8 +531,7 @@ pub(crate) async fn prepare(
     input: &Value,
 ) -> Result<Value, String> {
     let routes = crate::agents::profiles::resolve(settings)?;
-    let workflow_id = routes.workflow("reference_aware_preview")?;
-    let fast_requested = workflow_id == "reference_aware_preview_fast_workflow";
+    let fast_requested = routes.fast_preview_enabled()?;
     if fast_requested && fast_eligible(db, input)? {
         let start = std::time::Instant::now();
         match prepare_flow(db, settings, vault_root, semantic, input, &routes, true).await {
@@ -569,19 +567,7 @@ async fn prepare_flow(
     let context = json!({"locale":input["locale"],"session":input["promptContext"]});
     let images = input["images"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let task = string(input, "modelTask")?;
-    let declaration =
-        if !fast && routes.workflow("reference_aware_preview")? == "reference_aware_preview_fast_workflow" {
-            // An explicit reference guard or invalid experimental response returns
-            // to the embedded baseline, not the profile-selected fast workflow.
-            crate::agents::workflow_declaration("reference_aware_preview_workflow")?
-        } else {
-            routes.workflow_declaration("reference_aware_preview")?
-        };
-    let flow = Workflow::parse_for(
-        declaration,
-        &["retrieve_exact_references"],
-        &["requires_finalizer"],
-    )?;
+    let flow = routes.preview_workflow(fast)?;
     let mut planner: Option<Value> = None;
     let mut retrieved: Option<(String, Vec<Value>)> = None;
     let mut output: Option<Value> = None;
@@ -639,9 +625,7 @@ async fn prepare_flow(
             }
             continue;
         }
-        let agent = step.agent_id()?
-            .parse::<PromptId>()
-            .map_err(|e| e.to_string())?;
+        let agent = step.prompt_contract()?;
         match step.id.as_str() {
             "fast_decide" => {
                 if agent != PromptId::WorkPreviewFast || !fast || planner.is_some() {
@@ -1047,8 +1031,8 @@ async fn investigate(
         return Ok(());
     }
     let routes = crate::agents::profiles::resolve(settings)?;
-    let flow = Workflow::parse_for(
-        routes.workflow_declaration("reference_aware_investigation")?,
+    let flow = routes.native_workflow(
+        "reference_aware_investigation",
         &["retrieve_exact_references"],
         &["has_references"],
     )?;
@@ -1079,10 +1063,7 @@ async fn investigate(
                 if findings.is_some() || refs.is_empty() {
                     return Err("invalid_investigation_step".into());
                 }
-                let agent = step
-                    .agent_id()?
-                    .parse::<PromptId>()
-                    .map_err(|e| e.to_string())?;
+                let agent = step.prompt_contract()?;
                 if agent != PromptId::WorkPreviewInvestigation {
                     return Err("workflow_investigation_contract_mismatch".into());
                 }

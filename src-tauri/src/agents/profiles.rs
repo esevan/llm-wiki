@@ -145,6 +145,29 @@ impl AgentRoutes {
     pub(crate) fn workflow_declaration(&self, slot: &str) -> Result<&'static str, String> {
         workflow_declaration(self.workflow(slot)?)
     }
+    pub(crate) fn native_workflow(
+        &self,
+        slot: &str,
+        native: &[&str],
+        flags: &[&str],
+    ) -> Result<Workflow, String> {
+        Workflow::parse_for(self.workflow_declaration(slot)?, native, flags)
+    }
+    pub(crate) fn fast_preview_enabled(&self) -> Result<bool, String> {
+        Ok(self.workflow("reference_aware_preview")? == "reference_aware_preview_fast_workflow")
+    }
+    pub(crate) fn preview_workflow(&self, fast: bool) -> Result<Workflow, String> {
+        let declaration = if !fast && self.fast_preview_enabled()? {
+            workflow_declaration("reference_aware_preview_workflow")?
+        } else {
+            self.workflow_declaration("reference_aware_preview")?
+        };
+        Workflow::parse_for(
+            declaration,
+            &["retrieve_exact_references"],
+            &["requires_finalizer"],
+        )
+    }
 }
 
 fn profile_name_valid(value: &str) -> bool {

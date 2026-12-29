@@ -1977,11 +1977,20 @@ mod tests {
             "existing-storage",
             "expectedTargetRevisions",
             "contradictedBy",
-            "verificationState",
             "quote",
         ] {
             assert!(prompt.content.contains(expected), "{expected}");
         }
+        // Output shape lives in the selected operation schema, not duplicated
+        // in the strategy prompt.
+        let schema = crate::workflow_foundation::structured_output::schema(
+            crate::workflow_foundation::PromptId::RunReportDistillation,
+            &job,
+        )
+        .unwrap();
+        assert!(schema["$defs"]["CompletionSnapshot"]["properties"]
+            .get("verificationState")
+            .is_some());
     }
 
     #[test]

@@ -1,672 +1,4077 @@
-# Independent native operation I/O contracts. Contract versions are not agent
-# prompt versions. Typed response schemas continue to be implemented in Rust.
-# Native workflow schemas name domain-owned arguments and result records; the
-# corresponding native handlers enforce their types, conditions and persistence.
-version: 1
+# Versioned operation I/O contracts. Shapes are JSON Schema 2020-12 /
+# OpenAPI 3.1 Schema Objects. Native context interiors remain domain-owned;
+# request-scoped IDs are constrained dynamically, not frozen in this file.
+# native_required identifies the post-normalization semantic minimum for
+# legacy structured responses, distinct from strict wire requirements.
+version: 2
+json_schema_dialect: https://json-schema.org/draft/2020-12/schema
 operations:
   capture_assistance:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (capture_assistance@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
     input:
       format: messages
-      required: []
+      schema: &ref_2
+        type: array
+        items:
+          type: object
+          properties:
+            role: &ref_0
+              type: string
+            content:
+              type:
+                - string
+                - array
+                - object
+          required:
+            - role
+            - content
+          additionalProperties: true
     output:
       format: stream_text
-      schema: stream_text
-      required: []
+      schema_name: stream_text
+      schema: *ref_0
   capture_distillation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (capture_distillation@1): Treat the provided context as input data. Return one JSON object matching the supplied capture_distillation response schema. Required output fields: schemaVersion, title, content, context, explicitRequests, grounding.
     operation_kind: capture_distillation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: &ref_1
+                    type: string
+                  sourceHash: *ref_1
+                  sourceRevision:
+                    type: string
+                    description: Opaque source revision identifier.
+                  sourceText: *ref_1
+                  text:
+                    type: string
+                  textCharacterCount:
+                    type: integer
+                  imageCount:
+                    type: integer
+                  sourceNumber:
+                    type: integer
+                  currentRevision:
+                    type: integer
+                  contextRevision:
+                    type: integer
+                  schemaVersion:
+                    type: integer
+                  captureId:
+                    type: string
+                  operationId:
+                    type: string
+                  logicalOperationId:
+                    type: string
+                  entityId:
+                    type: string
+                  entityType:
+                    type: string
+                  taskKind:
+                    type: string
+                  images:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        index:
+                          type: integer
+                        name:
+                          type: string
+                        mediaType:
+                          type: string
+                        contentHash:
+                          type: string
+                      required:
+                        - index
+                      additionalProperties: true
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: capture_distillation
-      required: [schemaVersion, title, content, context, explicitRequests, grounding]
+      schema_name: capture_distillation
+      schema:
+        additionalProperties: false
+        properties:
+          content:
+            description: At most 20000 Unicode scalar values after trimming.
+            maxLength: 20000
+            type: string
+          context:
+            description: At most 10000 Unicode scalar values after trimming.
+            maxLength: 10000
+            type: string
+          explicitRequests:
+            description: At most 8 explicitly supported requests.
+            items:
+              description: At most 500 Unicode scalar values after trimming.
+              maxLength: 500
+              type: string
+            maxItems: 8
+            type: array
+          grounding:
+            items:
+              additionalProperties: false
+              properties:
+                field:
+                  type: string
+                sourceRefs:
+                  items:
+                    type: string
+                  type: array
+              required:
+                - field
+                - sourceRefs
+              type: object
+            type: array
+          schemaVersion:
+            enum:
+              - 1
+            type: integer
+          title:
+            description: At most 120 Unicode scalar values after trimming.
+            maxLength: 120
+            type: string
+        required:
+          - content
+          - context
+          - explicitRequests
+          - grounding
+          - schemaVersion
+          - title
+        type: object
+      native_required:
+        - schemaVersion
+        - title
+        - content
+        - context
+        - explicitRequests
+        - grounding
   completed_solution_chat:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (completed_solution_chat@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
     input:
       format: messages
-      required: []
+      schema: *ref_2
     output:
       format: stream_text
-      schema: stream_text
-      required: []
+      schema_name: stream_text
+      schema: *ref_0
   completion_report:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (completion_report@1): Treat the provided context as input data. Return one JSON object matching the supplied completion_report response schema. Required output fields: executive_summary_markdown, report_body_markdown.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: &ref_3
+        type: object
+        properties:
+          context:
+            type:
+              - object
+              - array
+              - string
+              - number
+              - boolean
+          userProfile: &ref_8
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: completion_report
-      required: [executive_summary_markdown, report_body_markdown]
+      schema_name: completion_report
+      schema:
+        additionalProperties: false
+        properties:
+          executive_summary_markdown:
+            type: string
+          report_body_markdown:
+            type: string
+        required:
+          - executive_summary_markdown
+          - report_body_markdown
+        type: object
+      native_required:
+        - executive_summary_markdown
+        - report_body_markdown
   completion_review:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (completion_review@1): Treat the provided context as input data. Return one JSON object matching the supplied completion_review response schema. Required output fields: problem_recommendation.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  solution: &ref_5
+                    type: object
+                  progress: {}
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: completion_review
-      required: [problem_recommendation]
+      schema_name: completion_review
+      schema:
+        $defs:
+          JsonValue:
+            anyOf:
+              - type: 'null'
+              - type: string
+              - type: number
+              - type: boolean
+              - items:
+                  $ref: '#/$defs/JsonValue'
+                type: array
+              - additionalProperties: false
+                properties:
+                  _entries:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        key:
+                          type: string
+                        value:
+                          $ref: '#/$defs/JsonValue'
+                      required:
+                        - key
+                        - value
+                      type: object
+                    type: array
+                required:
+                  - _entries
+                type: object
+        additionalProperties: false
+        properties:
+          capture_recommendation:
+            type: string
+          criteria_review:
+            $ref: '#/$defs/JsonValue'
+          decision_rationale:
+            type: string
+          executive_summary:
+            type: string
+          problem_recommendation:
+            type: string
+          remaining_checklist:
+            $ref: '#/$defs/JsonValue'
+          resolution:
+            type: string
+          what_changed:
+            $ref: '#/$defs/JsonValue'
+        required:
+          - capture_recommendation
+          - criteria_review
+          - decision_rationale
+          - executive_summary
+          - problem_recommendation
+          - remaining_checklist
+          - resolution
+          - what_changed
+        type: object
+      native_required:
+        - problem_recommendation
   conflict_review:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (conflict_review@1): Treat the provided context as input data. Return one JSON object matching the supplied conflict_review response schema. Required output fields: status, citations, findings.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  subject: {}
+                  evidence: &ref_4
+                    type: array
+                    items: {}
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: conflict_review
-      required: [status, citations, findings]
+      schema_name: conflict_review
+      schema:
+        additionalProperties: false
+        properties:
+          citations:
+            items:
+              additionalProperties: false
+              properties:
+                excerpt:
+                  type: string
+                path:
+                  type: string
+              required:
+                - excerpt
+                - path
+              type: object
+            type: array
+          findings:
+            items:
+              additionalProperties: false
+              properties:
+                id:
+                  type: string
+                path:
+                  type: string
+                summary:
+                  type: string
+              required:
+                - id
+                - path
+                - summary
+              type: object
+            type: array
+          status:
+            enum:
+              - clear
+              - findings
+              - insufficient_evidence
+            type: string
+        required:
+          - citations
+          - findings
+          - status
+        type: object
+      native_required:
+        - status
+        - citations
+        - findings
   derived_translation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (derived_translation@1): Treat the provided context as input data. Return one JSON object matching the supplied derived_translation response schema. Required output fields: translation_needed.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: derived_translation
-      required: [translation_needed]
+      schema_name: derived_translation
+      schema:
+        additionalProperties: false
+        properties:
+          en:
+            anyOf:
+              - type: string
+              - type: 'null'
+          ko:
+            anyOf:
+              - type: string
+              - type: 'null'
+          source_locale:
+            anyOf:
+              - enum:
+                  - ko
+                  - en
+                type: string
+              - type: 'null'
+          translation_needed:
+            type: boolean
+        required:
+          - en
+          - ko
+          - source_locale
+          - translation_needed
+        type: object
+      native_required:
+        - translation_needed
   image_summary:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (image_summary@1): Treat the provided context as input data. Return one JSON object matching the supplied image_summary response schema. Required output fields: ko.summary, en.summary.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  entityType: *ref_1
+                  entityId: *ref_1
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: image_summary
-      required: [ko.summary, en.summary]
+      schema_name: image_summary
+      schema:
+        additionalProperties: false
+        properties:
+          en:
+            additionalProperties: false
+            properties:
+              summary:
+                type: string
+            required:
+              - summary
+            type: object
+          ko:
+            additionalProperties: false
+            properties:
+              summary:
+                type: string
+            required:
+              - summary
+            type: object
+        required:
+          - en
+          - ko
+        type: object
+      native_required:
+        - ko.summary
+        - en.summary
   knowledge_archive_proposal:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (knowledge_archive_proposal@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_archive_proposal response schema. Required output fields: outcome, path, rationale.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: knowledge_archive_proposal
-      required: [outcome, path, rationale]
+      schema_name: knowledge_archive_proposal
+      schema:
+        additionalProperties: false
+        properties:
+          aliases:
+            items:
+              type: string
+            type: array
+          mocPaths:
+            items:
+              type: string
+            type: array
+          newCategoryRationale:
+            type:
+              - string
+              - 'null'
+          outcome:
+            enum:
+              - new
+              - update
+              - merge
+              - conflict
+              - supersede
+            type: string
+          path:
+            type: string
+          rationale:
+            type: string
+          tags:
+            items:
+              type: string
+            type: array
+          targetPath:
+            type:
+              - string
+              - 'null'
+        required:
+          - aliases
+          - mocPaths
+          - newCategoryRationale
+          - outcome
+          - path
+          - rationale
+          - tags
+          - targetPath
+        title: Organization
+        type: object
+      native_required:
+        - outcome
+        - path
+        - rationale
   knowledge_draft_generation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (knowledge_draft_generation@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_draft response schema. Required output fields: article, ideas, qualityFindings.
     operation_kind: knowledge_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  sourceManifest: *ref_4
+                  citationCatalog: *ref_4
+                  imageCatalog: *ref_4
+                  locale: *ref_1
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: knowledge_draft
-      required: [article, ideas, qualityFindings]
+      schema_name: knowledge_draft
+      schema:
+        $defs:
+          Applicability:
+            additionalProperties: false
+            properties:
+              conditions:
+                items:
+                  type: string
+                type: array
+              exclusions:
+                items:
+                  type: string
+                type: array
+              helpsWith:
+                items:
+                  type: string
+                type: array
+              representativeQuestions:
+                items:
+                  type: string
+                type: array
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+              summary:
+                type: string
+            required:
+              - conditions
+              - exclusions
+              - helpsWith
+              - representativeQuestions
+              - sourceRefs
+              - summary
+            type: object
+          Article:
+            additionalProperties: false
+            properties:
+              applicability:
+                $ref: '#/$defs/Applicability'
+              assumptionBindings:
+                items:
+                  $ref: '#/$defs/AssumptionBinding'
+                type: array
+              bodyMarkdown:
+                type: string
+              claimBindings:
+                items:
+                  $ref: '#/$defs/ClaimBinding'
+                type: array
+              finalOutcomes:
+                items:
+                  $ref: '#/$defs/FinalOutcome'
+                type: array
+              imageDecisions:
+                items:
+                  $ref: '#/$defs/ImageDecision'
+                type: array
+              title:
+                type: string
+              type:
+                type: string
+            required:
+              - applicability
+              - assumptionBindings
+              - bodyMarkdown
+              - claimBindings
+              - finalOutcomes
+              - imageDecisions
+              - title
+              - type
+            type: object
+          AssumptionBinding:
+            additionalProperties: false
+            properties:
+              assumptionId:
+                type: string
+              bodyLocator:
+                type: string
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+            required:
+              - assumptionId
+              - bodyLocator
+              - sourceRefs
+            type: object
+          ClaimBinding:
+            additionalProperties: false
+            properties:
+              bodyLocator:
+                description: Exact prose carrying the bound claim.
+                type: string
+              claimId:
+                type: string
+              epistemicState:
+                type: string
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+              statement:
+                type: string
+            required:
+              - bodyLocator
+              - claimId
+              - epistemicState
+              - sourceRefs
+              - statement
+            type: object
+          FinalOutcome:
+            additionalProperties: false
+            properties:
+              claimIds:
+                items:
+                  type: string
+                type: array
+              statement:
+                type: string
+              topicKey:
+                type: string
+            required:
+              - claimIds
+              - statement
+              - topicKey
+            type: object
+          Idea:
+            additionalProperties: false
+            properties:
+              bodyMarkdown:
+                type: string
+              disposition:
+                enum:
+                  - unverified
+                  - deferred
+                  - out_of_scope
+                  - rejected
+                type: string
+              id:
+                type: string
+              reconsiderationConditions:
+                items:
+                  type: string
+                type: array
+              relatedTopicKeys:
+                items:
+                  type: string
+                type: array
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+              title:
+                type: string
+            required:
+              - bodyMarkdown
+              - disposition
+              - id
+              - reconsiderationConditions
+              - relatedTopicKeys
+              - sourceRefs
+              - title
+            type: object
+          ImageDecision:
+            additionalProperties: false
+            properties:
+              bodyLocator:
+                type: string
+              disposition:
+                enum:
+                  - preserve_visual
+                  - text_integrated
+                  - omit
+                type: string
+              imageRef:
+                type: string
+              rationale:
+                type: string
+            required:
+              - bodyLocator
+              - disposition
+              - imageRef
+              - rationale
+            type: object
+          QualityFinding:
+            additionalProperties: false
+            properties:
+              kind:
+                type: string
+              locator:
+                type: string
+              message:
+                type: string
+              severity:
+                type: string
+                enum:
+                  - warning
+                  - blocking
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+            required:
+              - kind
+              - locator
+              - message
+              - severity
+              - sourceRefs
+            type: object
+          SourceRef:
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+              locator:
+                type: string
+              quote:
+                type: string
+              revision:
+                type: string
+              type:
+                type: string
+            required:
+              - id
+              - locator
+              - quote
+              - revision
+              - type
+            type: object
+        additionalProperties: false
+        properties:
+          article:
+            $ref: '#/$defs/Article'
+          ideas:
+            items:
+              $ref: '#/$defs/Idea'
+            type: array
+          qualityFindings:
+            items:
+              $ref: '#/$defs/QualityFinding'
+            type: array
+        required:
+          - article
+          - ideas
+          - qualityFindings
+        title: GenerationResult
+        type: object
+      native_required:
+        - article
+        - ideas
+        - qualityFindings
   knowledge_revision_chat:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (knowledge_revision_chat@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_revision_chat response schema. Required output fields: message, missingEvidence.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  sourceManifest: *ref_4
+                  citationCatalog: *ref_4
+                  imageCatalog: *ref_4
+                  reviewedVersion: *ref_5
+                  conversation: *ref_4
+                  previousProposal:
+                    type:
+                      - object
+                      - 'null'
+                  request: *ref_1
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: knowledge_revision_chat
-      required: [message, missingEvidence]
+      schema_name: knowledge_revision_chat
+      schema:
+        $defs:
+          Applicability:
+            additionalProperties: false
+            properties:
+              conditions:
+                items:
+                  type: string
+                type: array
+              exclusions:
+                items:
+                  type: string
+                type: array
+              helpsWith:
+                items:
+                  type: string
+                type: array
+              representativeQuestions:
+                items:
+                  type: string
+                type: array
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+              summary:
+                type: string
+            required:
+              - conditions
+              - exclusions
+              - helpsWith
+              - representativeQuestions
+              - sourceRefs
+              - summary
+            type: object
+          Article:
+            additionalProperties: false
+            properties:
+              applicability:
+                $ref: '#/$defs/Applicability'
+              assumptionBindings:
+                items:
+                  $ref: '#/$defs/AssumptionBinding'
+                type: array
+              bodyMarkdown:
+                type: string
+              claimBindings:
+                items:
+                  $ref: '#/$defs/ClaimBinding'
+                type: array
+              finalOutcomes:
+                items:
+                  $ref: '#/$defs/FinalOutcome'
+                type: array
+              imageDecisions:
+                items:
+                  $ref: '#/$defs/ImageDecision'
+                type: array
+              title:
+                type: string
+              type:
+                type: string
+            required:
+              - applicability
+              - assumptionBindings
+              - bodyMarkdown
+              - claimBindings
+              - finalOutcomes
+              - imageDecisions
+              - title
+              - type
+            type: object
+          AssumptionBinding:
+            additionalProperties: false
+            properties:
+              assumptionId:
+                type: string
+              bodyLocator:
+                type: string
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+            required:
+              - assumptionId
+              - bodyLocator
+              - sourceRefs
+            type: object
+          ClaimBinding:
+            additionalProperties: false
+            properties:
+              bodyLocator:
+                description: Exact prose carrying the bound claim.
+                type: string
+              claimId:
+                type: string
+              epistemicState:
+                type: string
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+              statement:
+                type: string
+            required:
+              - bodyLocator
+              - claimId
+              - epistemicState
+              - sourceRefs
+              - statement
+            type: object
+          FinalOutcome:
+            additionalProperties: false
+            properties:
+              claimIds:
+                items:
+                  type: string
+                type: array
+              statement:
+                type: string
+              topicKey:
+                type: string
+            required:
+              - claimIds
+              - statement
+              - topicKey
+            type: object
+          GenerationResult:
+            additionalProperties: false
+            properties:
+              article:
+                $ref: '#/$defs/Article'
+              ideas:
+                items:
+                  $ref: '#/$defs/Idea'
+                type: array
+              qualityFindings:
+                items:
+                  $ref: '#/$defs/QualityFinding'
+                type: array
+            required:
+              - article
+              - ideas
+              - qualityFindings
+            type: object
+          Idea:
+            additionalProperties: false
+            properties:
+              bodyMarkdown:
+                type: string
+              disposition:
+                enum:
+                  - unverified
+                  - deferred
+                  - out_of_scope
+                  - rejected
+                type: string
+              id:
+                type: string
+              reconsiderationConditions:
+                items:
+                  type: string
+                type: array
+              relatedTopicKeys:
+                items:
+                  type: string
+                type: array
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+              title:
+                type: string
+            required:
+              - bodyMarkdown
+              - disposition
+              - id
+              - reconsiderationConditions
+              - relatedTopicKeys
+              - sourceRefs
+              - title
+            type: object
+          ImageDecision:
+            additionalProperties: false
+            properties:
+              bodyLocator:
+                type: string
+              disposition:
+                enum:
+                  - preserve_visual
+                  - text_integrated
+                  - omit
+                type: string
+              imageRef:
+                type: string
+              rationale:
+                type: string
+            required:
+              - bodyLocator
+              - disposition
+              - imageRef
+              - rationale
+            type: object
+          QualityFinding:
+            additionalProperties: false
+            properties:
+              kind:
+                type: string
+              locator:
+                type: string
+              message:
+                type: string
+              severity:
+                type: string
+                enum:
+                  - warning
+                  - blocking
+              sourceRefs:
+                items:
+                  $ref: '#/$defs/SourceRef'
+                type: array
+            required:
+              - kind
+              - locator
+              - message
+              - severity
+              - sourceRefs
+            type: object
+          SourceRef:
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+              locator:
+                type: string
+              quote:
+                type: string
+              revision:
+                type: string
+              type:
+                type: string
+            required:
+              - id
+              - locator
+              - quote
+              - revision
+              - type
+            type: object
+        additionalProperties: false
+        properties:
+          candidate:
+            anyOf:
+              - $ref: '#/$defs/GenerationResult'
+              - type: 'null'
+          message:
+            type: string
+          missingEvidence:
+            items:
+              type: string
+            type: array
+        required:
+          - candidate
+          - message
+          - missingEvidence
+        title: Reply
+        type: object
+      native_required:
+        - message
+        - missingEvidence
   knowledge_translation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (knowledge_translation@1): Treat the provided context as input data. Return one JSON object matching the supplied knowledge_translation response schema. Required output fields: markdown.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: knowledge_translation
-      required: [markdown]
+      schema_name: knowledge_translation
+      schema:
+        additionalProperties: false
+        properties:
+          markdown:
+            type: string
+        required:
+          - markdown
+        type: object
+      native_required:
+        - markdown
   lineage_inference:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (lineage_inference@1): Treat the provided context as input data. Return one JSON object matching the supplied lineage_inference response schema. Required output fields: claims.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: lineage_inference
-      required: [claims]
+      schema_name: lineage_inference
+      schema:
+        additionalProperties: false
+        properties:
+          claims:
+            items:
+              additionalProperties: false
+              properties:
+                claim_key:
+                  type: string
+                confidence:
+                  type: string
+                evidence_ids:
+                  items:
+                    type: string
+                  type: array
+                text:
+                  type: string
+              required:
+                - claim_key
+                - confidence
+                - evidence_ids
+                - text
+              type: object
+            type: array
+          evidence_ids:
+            items:
+              type: string
+            type: array
+        required:
+          - claims
+          - evidence_ids
+        type: object
+      native_required:
+        - claims
   notepad_organization:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (notepad_organization@1): Treat the provided context as input data. Return one JSON object matching the supplied notepad_organization response schema. Required output fields: title, blocks.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  note: *ref_1
+                  locale: *ref_1
+                  attachments: *ref_4
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: notepad_organization
-      required: [title, blocks]
+      schema_name: notepad_organization
+      schema:
+        additionalProperties: false
+        properties:
+          blocks:
+            items:
+              additionalProperties: false
+              properties:
+                heading:
+                  type: string
+                images:
+                  items:
+                    additionalProperties: false
+                    properties:
+                      alt:
+                        type: string
+                      id:
+                        type: integer
+                    required:
+                      - alt
+                      - id
+                    type: object
+                  type: array
+                text:
+                  type: string
+              required:
+                - heading
+                - images
+                - text
+              type: object
+            type: array
+          title:
+            type: string
+        required:
+          - blocks
+          - title
+        type: object
+      native_required:
+        - title
+        - blocks
   problem_assistance:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (problem_assistance@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
     input:
       format: messages
-      required: []
+      schema: *ref_2
     output:
       format: stream_text
-      schema: stream_text
-      required: []
+      schema_name: stream_text
+      schema: *ref_0
   problem_drafting:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (problem_drafting@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
     input:
       format: messages
-      required: []
+      schema: *ref_2
     output:
       format: stream_text
-      schema: stream_text
-      required: []
+      schema_name: stream_text
+      schema: *ref_0
   problem_enrichment:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (problem_enrichment@1): Treat the provided context as input data. Return one JSON object matching the supplied problem_enrichment response schema. Required output fields: normalized_problem, pain, non_goals, categories, importance_rationale.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: problem_enrichment
-      required: [normalized_problem, pain, non_goals, categories, importance_rationale]
+      schema_name: problem_enrichment
+      schema:
+        additionalProperties: false
+        properties:
+          categories:
+            items:
+              type: string
+            type: array
+          importance_rationale:
+            type: string
+          non_goals:
+            items:
+              type: string
+            type: array
+          normalized_problem:
+            type: string
+          pain:
+            type: string
+        required:
+          - categories
+          - importance_rationale
+          - non_goals
+          - normalized_problem
+          - pain
+        type: object
+      native_required:
+        - normalized_problem
+        - pain
+        - non_goals
+        - categories
+        - importance_rationale
   publication_index:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (publication_index@1): Treat the provided context as input data. Return one JSON object matching the supplied publication_index response schema. Required output fields: entries.
     operation_kind: publication_index
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: publication_index
-      required: [entries]
+      schema_name: publication_index
+      schema:
+        $defs:
+          JsonValue:
+            anyOf:
+              - type: 'null'
+              - type: string
+              - type: number
+              - type: boolean
+              - items:
+                  $ref: '#/$defs/JsonValue'
+                type: array
+              - additionalProperties: false
+                properties:
+                  _entries:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        key:
+                          type: string
+                        value:
+                          $ref: '#/$defs/JsonValue'
+                      required:
+                        - key
+                        - value
+                      type: object
+                    type: array
+                required:
+                  - _entries
+                type: object
+        additionalProperties: false
+        properties:
+          entries:
+            items:
+              $ref: '#/$defs/JsonValue'
+            type: array
+        required:
+          - entries
+        type: object
+      native_required:
+        - entries
   refinement_preview:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (refinement_preview@1): Treat the provided context as input data. Return one JSON object matching the supplied refinement_preview response schema. Required output fields: proposals.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: refinement_preview
-      required: [proposals]
+      schema_name: refinement_preview
+      schema:
+        additionalProperties: false
+        properties:
+          proposals:
+            items:
+              anyOf:
+                - additionalProperties: false
+                  properties:
+                    id:
+                      type: string
+                    localizedFields:
+                      additionalProperties: false
+                      properties:
+                        en:
+                          additionalProperties: false
+                          properties:
+                            detail:
+                              type: string
+                            nonGoals:
+                              type: string
+                            outcome:
+                              type: string
+                            scope:
+                              type: string
+                            title:
+                              maxLength: 70
+                              minLength: 1
+                              type: string
+                            validationCriteria:
+                              type: string
+                          required:
+                            - detail
+                            - nonGoals
+                            - outcome
+                            - scope
+                            - title
+                            - validationCriteria
+                          type: object
+                        ko:
+                          additionalProperties: false
+                          properties:
+                            detail:
+                              type: string
+                            nonGoals:
+                              type: string
+                            outcome:
+                              type: string
+                            scope:
+                              type: string
+                            title:
+                              maxLength: 70
+                              minLength: 1
+                              type: string
+                            validationCriteria:
+                              type: string
+                          required:
+                            - detail
+                            - nonGoals
+                            - outcome
+                            - scope
+                            - title
+                            - validationCriteria
+                          type: object
+                      required:
+                        - en
+                        - ko
+                      type: object
+                    payload:
+                      additionalProperties: false
+                      properties:
+                        expectedTaskRevision:
+                          type: integer
+                        hierarchyContextHash:
+                          anyOf:
+                            - type: string
+                            - type: 'null'
+                        patch:
+                          additionalProperties: false
+                          properties:
+                            detail:
+                              anyOf:
+                                - type: string
+                                - type: 'null'
+                            nonGoals:
+                              anyOf:
+                                - type: string
+                                - type: 'null'
+                            outcome:
+                              anyOf:
+                                - type: string
+                                - type: 'null'
+                            scope:
+                              anyOf:
+                                - type: string
+                                - type: 'null'
+                            title:
+                              anyOf:
+                                - maxLength: 70
+                                  minLength: 1
+                                  type: string
+                                - type: 'null'
+                            validationCriteria:
+                              anyOf:
+                                - type: string
+                                - type: 'null'
+                          required:
+                            - detail
+                            - nonGoals
+                            - outcome
+                            - scope
+                            - title
+                            - validationCriteria
+                          type: object
+                      required:
+                        - expectedTaskRevision
+                        - hierarchyContextHash
+                        - patch
+                      type: object
+                    type:
+                      enum:
+                        - task_patch
+                      type: string
+                  required:
+                    - id
+                    - localizedFields
+                    - payload
+                    - type
+                  type: object
+                - additionalProperties: false
+                  properties:
+                    id:
+                      type: string
+                    localizedFields:
+                      additionalProperties: false
+                      properties:
+                        en:
+                          additionalProperties: false
+                          properties:
+                            detail:
+                              type: string
+                            nonGoals:
+                              type: string
+                            outcome:
+                              type: string
+                            scope:
+                              type: string
+                            title:
+                              maxLength: 70
+                              minLength: 1
+                              type: string
+                            validationCriteria:
+                              type: string
+                          required:
+                            - detail
+                            - nonGoals
+                            - outcome
+                            - scope
+                            - title
+                            - validationCriteria
+                          type: object
+                        ko:
+                          additionalProperties: false
+                          properties:
+                            detail:
+                              type: string
+                            nonGoals:
+                              type: string
+                            outcome:
+                              type: string
+                            scope:
+                              type: string
+                            title:
+                              maxLength: 70
+                              minLength: 1
+                              type: string
+                            validationCriteria:
+                              type: string
+                          required:
+                            - detail
+                            - nonGoals
+                            - outcome
+                            - scope
+                            - title
+                            - validationCriteria
+                          type: object
+                      required:
+                        - en
+                        - ko
+                      type: object
+                    payload:
+                      additionalProperties: false
+                      properties:
+                        detail:
+                          type: string
+                        nonGoals:
+                          type: string
+                        outcome:
+                          type: string
+                        scope:
+                          type: string
+                        title:
+                          maxLength: 70
+                          minLength: 1
+                          type: string
+                        validationCriteria:
+                          type: string
+                      required:
+                        - detail
+                        - nonGoals
+                        - outcome
+                        - scope
+                        - title
+                        - validationCriteria
+                      type: object
+                    type:
+                      enum:
+                        - new_task
+                      type: string
+                  required:
+                    - id
+                    - localizedFields
+                    - payload
+                    - type
+                  type: object
+                - additionalProperties: false
+                  properties:
+                    id:
+                      type: string
+                    localizedFields:
+                      additionalProperties: false
+                      properties:
+                        en:
+                          additionalProperties: false
+                          properties:
+                            detail:
+                              type: string
+                            nonGoals:
+                              type: string
+                            outcome:
+                              type: string
+                            scope:
+                              type: string
+                            title:
+                              maxLength: 70
+                              minLength: 1
+                              type: string
+                            validationCriteria:
+                              type: string
+                          required:
+                            - detail
+                            - nonGoals
+                            - outcome
+                            - scope
+                            - title
+                            - validationCriteria
+                          type: object
+                        ko:
+                          additionalProperties: false
+                          properties:
+                            detail:
+                              type: string
+                            nonGoals:
+                              type: string
+                            outcome:
+                              type: string
+                            scope:
+                              type: string
+                            title:
+                              maxLength: 70
+                              minLength: 1
+                              type: string
+                            validationCriteria:
+                              type: string
+                          required:
+                            - detail
+                            - nonGoals
+                            - outcome
+                            - scope
+                            - title
+                            - validationCriteria
+                          type: object
+                      required:
+                        - en
+                        - ko
+                      type: object
+                    payload:
+                      additionalProperties: false
+                      properties:
+                        boundaryReason:
+                          type: string
+                        detail:
+                          type: string
+                        expectedTaskRevision:
+                          type: integer
+                        nonGoals:
+                          type: string
+                        outcome:
+                          type: string
+                        parentTaskId:
+                          type: string
+                        scope:
+                          type: string
+                        title:
+                          maxLength: 70
+                          minLength: 1
+                          type: string
+                        validationCriteria:
+                          type: string
+                      required:
+                        - boundaryReason
+                        - detail
+                        - expectedTaskRevision
+                        - nonGoals
+                        - outcome
+                        - parentTaskId
+                        - scope
+                        - title
+                        - validationCriteria
+                      type: object
+                    type:
+                      enum:
+                        - subtask
+                      type: string
+                  required:
+                    - id
+                    - localizedFields
+                    - payload
+                    - type
+                  type: object
+                - additionalProperties: false
+                  properties:
+                    id:
+                      type: string
+                    payload:
+                      additionalProperties: false
+                      properties:
+                        category:
+                          type: string
+                        detail:
+                          type: string
+                        note:
+                          type: string
+                        problemId:
+                          anyOf:
+                            - type: string
+                            - type: 'null'
+                        statement:
+                          type: string
+                      required:
+                        - category
+                        - detail
+                        - note
+                        - problemId
+                        - statement
+                      type: object
+                    type:
+                      enum:
+                        - problem_snapshot
+                      type: string
+                  required:
+                    - id
+                    - payload
+                    - type
+                  type: object
+                - additionalProperties: false
+                  properties:
+                    id:
+                      type: string
+                    payload:
+                      additionalProperties: false
+                      properties:
+                        note:
+                          type: string
+                        problemId:
+                          type: string
+                        problemRevision:
+                          type: integer
+                        relationship:
+                          type: string
+                        taskId:
+                          anyOf:
+                            - type: string
+                            - type: 'null'
+                      required:
+                        - note
+                        - problemId
+                        - problemRevision
+                        - relationship
+                        - taskId
+                      type: object
+                    type:
+                      enum:
+                        - task_problem_link
+                      type: string
+                  required:
+                    - id
+                    - payload
+                    - type
+                  type: object
+            type: array
+        required:
+          - proposals
+        type: object
+      native_required:
+        - proposals
   refinement_response:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (refinement_response@1): Treat the provided context as input data. Return one JSON object matching the supplied refinement_response response schema. Required output fields: message.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: refinement_response
-      required: [message]
+      schema_name: refinement_response
+      schema:
+        additionalProperties: false
+        properties:
+          message:
+            type: string
+        required:
+          - message
+        type: object
+      native_required:
+        - message
   report_cleanup:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (report_cleanup@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: sections.
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  sections: *ref_4
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_object
-      schema: json_object
-      required: [sections]
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          sections:
+            type: array
+            items:
+              type: object
+              properties:
+                id: *ref_0
+                order:
+                  type: array
+                  items:
+                    type: integer
+                    minimum: 0
+              required:
+                - id
+                - order
+              additionalProperties: false
+        required:
+          - sections
+        additionalProperties: false
   report_compression:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (report_compression@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: passages.
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  kind: *ref_1
+                  fragment: *ref_1
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_object
-      schema: json_object
-      required: [passages]
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          passages:
+            type: array
+            items:
+              type: object
+              properties:
+                quote: *ref_0
+                rank:
+                  type: integer
+                  enum:
+                    - 1
+                    - 2
+                    - 3
+              required:
+                - quote
+                - rank
+              additionalProperties: false
+        required:
+          - passages
+        additionalProperties: false
   report_extra_selector:
     version: 1
-    disabled_output: {claimIds: []}
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (report_extra_selector@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: claimIds.
+    disabled_output:
+      claimIds: []
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  audience: *ref_1
+                  tone: *ref_1
+                  blockId: *ref_1
+                  title: *ref_1
+                  instruction: *ref_1
+                  approvedClaims: *ref_4
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_object
-      schema: json_object
-      required: [claimIds]
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          claimIds:
+            type: array
+            items: *ref_0
+        required:
+          - claimIds
+        additionalProperties: false
   report_polish:
     version: 1
-    disabled_output: {transitions: []}
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (report_polish@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: transitions.
+    disabled_output:
+      transitions: []
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  audience: *ref_1
+                  tone: *ref_1
+                  sections: *ref_4
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_object
-      schema: json_object
-      required: [transitions]
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          transitions:
+            type: array
+            items:
+              type: object
+              properties:
+                blockId: *ref_0
+                style:
+                  type: string
+                  enum:
+                    - overview
+                    - details
+              required:
+                - blockId
+                - style
+              additionalProperties: false
+        required:
+          - transitions
+        additionalProperties: false
   report_verifier:
     version: 1
-    disabled_output: {confirmedClaimIds: [], confirmedHeadingBlockIds: []}
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (report_verifier@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: confirmedClaimIds.
+    disabled_output:
+      confirmedClaimIds: []
+      confirmedHeadingBlockIds: []
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  startDate: *ref_1
+                  endDate: *ref_1
+                  claims: *ref_4
+                  sources: *ref_4
+                  headings: *ref_4
+                  userProfile: *ref_5
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_object
-      schema: json_object
-      required: [confirmedClaimIds]
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          confirmedClaimIds:
+            type: array
+            items: *ref_0
+          confirmedHeadingBlockIds:
+            type: array
+            items: *ref_0
+        required:
+          - confirmedClaimIds
+        additionalProperties: false
   report_writer:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (report_writer@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: sections.
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  audience: *ref_1
+                  tone: *ref_1
+                  startDate: *ref_1
+                  endDate: *ref_1
+                  blocks: *ref_4
+                  sources: *ref_4
+                  userProfile: *ref_5
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_object
-      schema: json_object
-      required: [sections]
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          sections:
+            type: array
+            items:
+              type: object
+              properties:
+                blockId: *ref_0
+                heading:
+                  type:
+                    - string
+                    - 'null'
+                claims:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id: *ref_0
+                      status:
+                        type: string
+                        enum:
+                          - confirmed
+                      kind:
+                        type: string
+                        enum:
+                          - fact
+                          - plan
+                          - background
+                          - decision_request
+                      text: *ref_0
+                      sourceId: *ref_0
+                      quote: *ref_0
+                    required:
+                      - id
+                      - status
+                      - kind
+                      - text
+                      - sourceId
+                      - quote
+                    additionalProperties: false
+                claimIds:
+                  type: array
+                  items: *ref_0
+              required:
+                - blockId
+                - claims
+                - claimIds
+              additionalProperties: false
+        required:
+          - sections
+        additionalProperties: false
   run_report_distillation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (run_report_distillation@1): Treat the provided context as input data. Return one JSON object matching the supplied run_report_distillation response schema. Required output fields: claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies.
     operation_kind: run_report_distillation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  distillationInput: *ref_5
+                  existingSemanticGraph: *ref_5
+                  readOnlySemanticGraph: *ref_5
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: run_report_distillation
-      required: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+      schema_name: run_report_distillation
+      schema: &ref_6
+        $defs:
+          CompletionSnapshot:
+            additionalProperties: false
+            properties:
+              claimIds:
+                items:
+                  type: string
+                type: array
+              completionId:
+                type: string
+              completionRevision:
+                type: string
+              id:
+                type: string
+              sources:
+                items:
+                  $ref: '#/$defs/SourceCitation'
+                type: array
+              status:
+                type: string
+                enum:
+                  - current
+                  - historical_after_reopen
+                  - superseded_by_later_completion
+              unresolved:
+                items:
+                  type: string
+                type: array
+              verificationState:
+                type: string
+                enum:
+                  - recorded
+                  - partially_verified
+                  - verified
+            required:
+              - claimIds
+              - completionId
+              - completionRevision
+              - id
+              - sources
+              - status
+              - unresolved
+              - verificationState
+            type: object
+          DistilledClaim:
+            additionalProperties: false
+            properties:
+              actor:
+                type: string
+                enum:
+                  - user
+                  - ai
+                  - tool
+              contradictedBy:
+                items:
+                  $ref: '#/$defs/SourceCitation'
+                type: array
+              epistemicState:
+                type: string
+                enum:
+                  - suggested
+                  - decided
+                  - attempted
+                  - performed
+                  - observed
+                  - verified
+              id:
+                type: string
+              kind:
+                type: string
+              sources:
+                items:
+                  $ref: '#/$defs/SourceCitation'
+                type: array
+              statement:
+                type: string
+              status:
+                type: string
+                enum:
+                  - current
+                  - contradicted
+                  - historical
+                  - unknown
+              topicKey:
+                type:
+                  - string
+                  - 'null'
+            required:
+              - actor
+              - contradictedBy
+              - epistemicState
+              - id
+              - kind
+              - sources
+              - statement
+              - status
+              - topicKey
+            type: object
+          NodeChange:
+            additionalProperties: false
+            properties:
+              action:
+                type: string
+                enum:
+                  - add
+                  - enrich
+                  - merge
+                  - omit
+                  - supersede
+              candidateId:
+                type: string
+              claimIds:
+                items:
+                  type: string
+                type: array
+              detail:
+                $ref: '#/$defs/PreparedDetail'
+              expectedTargetRevisions:
+                type: object
+                additionalProperties:
+                  anyOf:
+                    - type: integer
+                    - type: 'null'
+                description: Keys are restricted at request time to current semantic target IDs.
+              sources:
+                items:
+                  $ref: '#/$defs/SourceCitation'
+                type: array
+              targetIds:
+                items:
+                  type: string
+                type: array
+                description: Item IDs are restricted to semanticTargetRevisions from the current context.
+            required:
+              - action
+              - candidateId
+              - claimIds
+              - detail
+              - expectedTargetRevisions
+              - sources
+              - targetIds
+            type: object
+          PreparedDetail:
+            additionalProperties: false
+            properties:
+              after:
+                type:
+                  - string
+                  - 'null'
+              before:
+                type:
+                  - string
+                  - 'null'
+              currentStatus:
+                type: string
+              evidenceClaimIds:
+                items:
+                  type: string
+                type: array
+              links:
+                items:
+                  $ref: '#/$defs/SourceCitation'
+                type: array
+              reason:
+                type:
+                  - string
+                  - 'null'
+              result:
+                type:
+                  - string
+                  - 'null'
+            required:
+              - after
+              - before
+              - currentStatus
+              - evidenceClaimIds
+              - links
+              - reason
+              - result
+            type: object
+          RelationshipChange:
+            additionalProperties: false
+            properties:
+              from:
+                type: string
+              id:
+                type: string
+              kind:
+                type: string
+                enum:
+                  - supports
+                  - verifies
+                  - contradicts
+                  - supersedes
+                  - merged_into
+              reason:
+                type:
+                  - string
+                  - 'null'
+              sources:
+                items:
+                  $ref: '#/$defs/SourceCitation'
+                type: array
+              to:
+                type: string
+            required:
+              - from
+              - id
+              - kind
+              - reason
+              - sources
+              - to
+            type: object
+          SourceCitation:
+            additionalProperties: false
+            properties:
+              id:
+                type: string
+              locator:
+                type: string
+              quote:
+                type: string
+              revision:
+                type: string
+              type:
+                type: string
+            required:
+              - id
+              - locator
+              - quote
+              - revision
+              - type
+            type: object
+          SourceDependency:
+            additionalProperties: false
+            properties:
+              claimIds:
+                items:
+                  type: string
+                type: array
+              relationshipIds:
+                items:
+                  type: string
+                type: array
+              source:
+                $ref: '#/$defs/SourceCitation'
+            required:
+              - claimIds
+              - relationshipIds
+              - source
+            type: object
+          TopicState:
+            additionalProperties: false
+            properties:
+              currentNodeId:
+                type:
+                  - string
+                  - 'null'
+              replacementNodeId:
+                type:
+                  - string
+                  - 'null'
+              sources:
+                items:
+                  $ref: '#/$defs/SourceCitation'
+                type: array
+              status:
+                type: string
+                enum:
+                  - adopted
+                  - superseded
+                  - withdrawn
+                  - unresolved
+              topicKey:
+                type: string
+            required:
+              - currentNodeId
+              - replacementNodeId
+              - sources
+              - status
+              - topicKey
+            type: object
+          WorkLogSection:
+            additionalProperties: false
+            properties:
+              claimIds:
+                items:
+                  type: string
+                type: array
+              kind:
+                type: string
+            required:
+              - claimIds
+              - kind
+            type: object
+          WorkLogView:
+            additionalProperties: false
+            properties:
+              sections:
+                items:
+                  $ref: '#/$defs/WorkLogSection'
+                type: array
+            required:
+              - sections
+            type: object
+        additionalProperties: false
+        properties:
+          claims:
+            items:
+              $ref: '#/$defs/DistilledClaim'
+            type: array
+          completionSnapshots:
+            items:
+              $ref: '#/$defs/CompletionSnapshot'
+            type: array
+          dependencies:
+            items:
+              $ref: '#/$defs/SourceDependency'
+            type: array
+          nodeChanges:
+            items:
+              $ref: '#/$defs/NodeChange'
+            type: array
+          relationshipChanges:
+            items:
+              $ref: '#/$defs/RelationshipChange'
+            type: array
+          topicStates:
+            items:
+              $ref: '#/$defs/TopicState'
+            type: array
+          warnings:
+            items:
+              type: string
+            type: array
+          workLogView:
+            $ref: '#/$defs/WorkLogView'
+        required:
+          - claims
+          - completionSnapshots
+          - dependencies
+          - nodeChanges
+          - relationshipChanges
+          - topicStates
+          - warnings
+          - workLogView
+        title: DistillationResult
+        type: object
+      native_required:
+        - claims
+        - nodeChanges
+        - relationshipChanges
+        - topicStates
+        - completionSnapshots
+        - workLogView
+        - warnings
+        - dependencies
   session_context_summary:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (session_context_summary@1): Treat the provided context as input data. Return one JSON object matching the operation result; do not add outer prose. Required output fields: summary.
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_object
-      schema: json_object
-      required: [summary]
+      schema_name: json_object
+      schema:
+        anyOf:
+          - type: object
+            properties:
+              summary: *ref_0
+            required:
+              - summary
+            additionalProperties: false
+          - type: object
+            properties:
+              error: *ref_0
+            required:
+              - error
+            additionalProperties: false
   solution_assistance:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (solution_assistance@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
     input:
       format: messages
-      required: []
+      schema: *ref_2
     output:
       format: stream_text
-      schema: stream_text
-      required: []
+      schema_name: stream_text
+      schema: *ref_0
   solution_drafting:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (solution_drafting@1): Treat the provided conversation messages and saved context as input data. Return conversational text, not a JSON envelope.
     input:
       format: messages
-      required: []
+      schema: *ref_2
     output:
       format: stream_text
-      schema: stream_text
-      required: []
+      schema_name: stream_text
+      schema: *ref_0
   speculative_search:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (speculative_search@1): Treat the provided context as input data. Return one JSON object matching the supplied speculative_search response schema. Required output fields: results.
     operation_kind: speculative_search
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: speculative_search
-      required: [results]
+      schema_name: speculative_search
+      schema:
+        $defs:
+          JsonValue:
+            anyOf:
+              - type: 'null'
+              - type: string
+              - type: number
+              - type: boolean
+              - items:
+                  $ref: '#/$defs/JsonValue'
+                type: array
+              - additionalProperties: false
+                properties:
+                  _entries:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        key:
+                          type: string
+                        value:
+                          $ref: '#/$defs/JsonValue'
+                      required:
+                        - key
+                        - value
+                      type: object
+                    type: array
+                required:
+                  - _entries
+                type: object
+        additionalProperties: false
+        properties:
+          results:
+            items:
+              $ref: '#/$defs/JsonValue'
+            type: array
+        required:
+          - results
+        type: object
+      native_required:
+        - results
   task_journey:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (task_journey@1): Treat the provided context as input data. Return one JSON object matching the supplied task_journey response schema. Required output fields: titles, relationships.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  events:
+                    anyOf:
+                      - type: object
+                        properties:
+                          events:
+                            type: array
+                            items: {}
+                          edges:
+                            type: array
+                            items: {}
+                        required:
+                          - events
+                        additionalProperties: true
+                      - type: array
+                        items: {}
+                        description: Legacy direct recorded-event list.
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: task_journey
-      required: [titles, relationships]
+      schema_name: task_journey
+      schema:
+        additionalProperties: false
+        properties:
+          relationships:
+            items:
+              additionalProperties: false
+              properties:
+                evidence:
+                  items:
+                    additionalProperties: false
+                    properties:
+                      eventId:
+                        type: string
+                      quote:
+                        type: string
+                    required:
+                      - eventId
+                      - quote
+                    type: object
+                  type: array
+                from:
+                  type: string
+                kind:
+                  enum:
+                    - supersedes
+                    - derived_from
+                    - depends_on
+                  type: string
+                rationale:
+                  type: string
+                to:
+                  type: string
+              required:
+                - evidence
+                - from
+                - kind
+                - rationale
+                - to
+              type: object
+            type: array
+          titles:
+            type: object
+            additionalProperties:
+              additionalProperties: false
+              properties:
+                en:
+                  type: string
+                ko:
+                  type: string
+              required:
+                - en
+                - ko
+              type: object
+            description: Keys are restricted at request time to the recorded event IDs.
+        required:
+          - relationships
+          - titles
+        type: object
+      native_required:
+        - titles
+        - relationships
   task_journey_increment:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (task_journey_increment@1): Treat the provided context as input data. Return one JSON object matching the supplied task_journey_increment response schema. Required output fields: claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies.
     operation_kind: task_journey_increment
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  distillationInput: *ref_5
+                  validatedResult: *ref_5
+                  sourceRunJobId: *ref_1
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: task_journey_increment
-      required: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+      schema_name: task_journey_increment
+      schema: *ref_6
+      native_required:
+        - claims
+        - nodeChanges
+        - relationshipChanges
+        - topicStates
+        - completionSnapshots
+        - workLogView
+        - warnings
+        - dependencies
   user_generation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (user_generation@1): Treat the provided context as input data. Return one JSON object matching the supplied user_generation response schema. Required output fields: proposal.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema: *ref_3
     output:
       format: json_schema
-      schema: user_generation
-      required: [proposal]
+      schema_name: user_generation
+      schema:
+        $defs:
+          JsonValue:
+            anyOf:
+              - type: 'null'
+              - type: string
+              - type: number
+              - type: boolean
+              - items:
+                  $ref: '#/$defs/JsonValue'
+                type: array
+              - additionalProperties: false
+                properties:
+                  _entries:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        key:
+                          type: string
+                        value:
+                          $ref: '#/$defs/JsonValue'
+                      required:
+                        - key
+                        - value
+                      type: object
+                    type: array
+                required:
+                  - _entries
+                type: object
+        additionalProperties: false
+        properties:
+          proposal:
+            additionalProperties: false
+            properties:
+              _entries:
+                items:
+                  additionalProperties: false
+                  properties:
+                    key:
+                      type: string
+                    value:
+                      $ref: '#/$defs/JsonValue'
+                  required:
+                    - key
+                    - value
+                  type: object
+                type: array
+            required:
+              - _entries
+            type: object
+        required:
+          - proposal
+        type: object
+      native_required:
+        - proposal
   work_log_distillation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (work_log_distillation@1): Treat the provided context as input data. Return one JSON object matching the supplied work_log_distillation response schema. Required output fields: claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies.
     operation_kind: work_log_distillation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  distillationInput: *ref_5
+                  existingSemanticGraph: *ref_5
+                  readOnlySemanticGraph: *ref_5
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: work_log_distillation
-      required: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+      schema_name: work_log_distillation
+      schema: *ref_6
+      native_required:
+        - claims
+        - nodeChanges
+        - relationshipChanges
+        - topicStates
+        - completionSnapshots
+        - workLogView
+        - warnings
+        - dependencies
   work_preview_fast:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (work_preview_fast@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_fast response schema. Required output fields: retrieval.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  session: {}
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: work_preview_fast
-      required: [retrieval]
+      schema_name: work_preview_fast
+      schema:
+        additionalProperties: false
+        properties:
+          candidate:
+            anyOf:
+              - &ref_7
+                additionalProperties: false
+                properties:
+                  claimSources:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        claimId:
+                          type: string
+                        referenceId:
+                          type: string
+                        role:
+                          type: string
+                      required:
+                        - claimId
+                        - referenceId
+                        - role
+                      type: object
+                    type: array
+                    description: >-
+                      Reference IDs are restricted at request time to the exact provided catalogue;
+                      an empty catalogue permits no claims.
+                  optionalInvestigation:
+                    anyOf:
+                      - additionalProperties: false
+                        properties:
+                          aspects:
+                            items:
+                              enum:
+                                - content
+                                - applicability
+                                - decision
+                                - exploration
+                              type: string
+                            type: array
+                          filters:
+                            additionalProperties: false
+                            properties:
+                              informationTypes:
+                                items:
+                                  type: string
+                                maxItems: 16
+                                type: array
+                              statuses:
+                                items:
+                                  type: string
+                                maxItems: 16
+                                type: array
+                            required:
+                              - informationTypes
+                              - statuses
+                            type: object
+                          needed:
+                            enum:
+                              - false
+                            type: boolean
+                          queries:
+                            items:
+                              maxLength: 500
+                              minLength: 1
+                              pattern: \S
+                              type: string
+                            maxItems: 0
+                            minItems: 0
+                            type: array
+                          reason:
+                            minLength: 1
+                            pattern: \S
+                            type: string
+                          requery:
+                            type: 'null'
+                        required:
+                          - aspects
+                          - filters
+                          - needed
+                          - queries
+                          - reason
+                          - requery
+                        type: object
+                      - additionalProperties: false
+                        properties:
+                          aspects:
+                            items:
+                              enum:
+                                - content
+                                - applicability
+                                - decision
+                                - exploration
+                              type: string
+                            type: array
+                          filters:
+                            additionalProperties: false
+                            properties:
+                              informationTypes:
+                                items:
+                                  type: string
+                                maxItems: 16
+                                type: array
+                              statuses:
+                                items:
+                                  type: string
+                                maxItems: 16
+                                type: array
+                            required:
+                              - informationTypes
+                              - statuses
+                            type: object
+                          needed:
+                            enum:
+                              - true
+                            type: boolean
+                          queries:
+                            items:
+                              maxLength: 500
+                              minLength: 1
+                              pattern: \S
+                              type: string
+                            maxItems: 4
+                            minItems: 1
+                            type: array
+                          reason:
+                            minLength: 1
+                            pattern: \S
+                            type: string
+                          requery:
+                            anyOf:
+                              - additionalProperties: false
+                                properties:
+                                  queries:
+                                    items:
+                                      maxLength: 500
+                                      minLength: 1
+                                      pattern: \S
+                                      type: string
+                                    maxItems: 2
+                                    minItems: 1
+                                    type: array
+                                  reason:
+                                    minLength: 1
+                                    pattern: \S
+                                    type: string
+                                required:
+                                  - queries
+                                  - reason
+                                type: object
+                              - type: 'null'
+                        required:
+                          - aspects
+                          - filters
+                          - needed
+                          - queries
+                          - reason
+                          - requery
+                        type: object
+                  preview:
+                    additionalProperties: false
+                    properties:
+                      assumptions:
+                        items:
+                          additionalProperties: false
+                          properties:
+                            basis:
+                              enum:
+                                - user_context
+                                - source
+                                - model_inference
+                              type: string
+                            id:
+                              type: string
+                            sourceClaimIds:
+                              items:
+                                type: string
+                              type: array
+                            text:
+                              type: string
+                          required:
+                            - basis
+                            - id
+                            - sourceClaimIds
+                            - text
+                          type: object
+                        type: array
+                      background:
+                        maxLength: 12000
+                        type: string
+                      completionCriteria:
+                        items:
+                          maxLength: 12000
+                          type: string
+                        maxItems: 32
+                        type: array
+                      constraints:
+                        items:
+                          maxLength: 12000
+                          type: string
+                        maxItems: 32
+                        type: array
+                      description:
+                        maxLength: 12000
+                        type: string
+                      goal:
+                        maxLength: 12000
+                        type: string
+                      initialApproach:
+                        items:
+                          maxLength: 12000
+                          type: string
+                        maxItems: 32
+                        type: array
+                      nonGoals:
+                        maxLength: 12000
+                        type: string
+                      scope:
+                        maxLength: 12000
+                        type: string
+                      title:
+                        maxLength: 70
+                        minLength: 1
+                        type: string
+                    required:
+                      - assumptions
+                      - background
+                      - completionCriteria
+                      - constraints
+                      - description
+                      - goal
+                      - initialApproach
+                      - nonGoals
+                      - scope
+                      - title
+                    type: object
+                required:
+                  - claimSources
+                  - optionalInvestigation
+                  - preview
+                type: object
+              - type: 'null'
+          retrieval:
+            anyOf:
+              - additionalProperties: false
+                properties:
+                  aspects:
+                    items:
+                      enum:
+                        - content
+                        - applicability
+                        - decision
+                        - exploration
+                      type: string
+                    type: array
+                  filters:
+                    additionalProperties: false
+                    properties:
+                      informationTypes:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                      statuses:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                    required:
+                      - informationTypes
+                      - statuses
+                    type: object
+                  needed:
+                    enum:
+                      - false
+                    type: boolean
+                  queries:
+                    items:
+                      maxLength: 500
+                      minLength: 1
+                      pattern: \S
+                      type: string
+                    maxItems: 0
+                    minItems: 0
+                    type: array
+                  reason:
+                    minLength: 1
+                    pattern: \S
+                    type: string
+                  requery:
+                    type: 'null'
+                required:
+                  - aspects
+                  - filters
+                  - needed
+                  - queries
+                  - reason
+                  - requery
+                type: object
+              - additionalProperties: false
+                properties:
+                  aspects:
+                    items:
+                      enum:
+                        - content
+                        - applicability
+                        - decision
+                        - exploration
+                      type: string
+                    type: array
+                  filters:
+                    additionalProperties: false
+                    properties:
+                      informationTypes:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                      statuses:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                    required:
+                      - informationTypes
+                      - statuses
+                    type: object
+                  needed:
+                    enum:
+                      - true
+                    type: boolean
+                  queries:
+                    items:
+                      maxLength: 500
+                      minLength: 1
+                      pattern: \S
+                      type: string
+                    maxItems: 4
+                    minItems: 1
+                    type: array
+                  reason:
+                    minLength: 1
+                    pattern: \S
+                    type: string
+                  requery:
+                    anyOf:
+                      - additionalProperties: false
+                        properties:
+                          queries:
+                            items:
+                              maxLength: 500
+                              minLength: 1
+                              pattern: \S
+                              type: string
+                            maxItems: 2
+                            minItems: 1
+                            type: array
+                          reason:
+                            minLength: 1
+                            pattern: \S
+                            type: string
+                        required:
+                          - queries
+                          - reason
+                        type: object
+                      - type: 'null'
+                required:
+                  - aspects
+                  - filters
+                  - needed
+                  - queries
+                  - reason
+                  - requery
+                type: object
+        required:
+          - candidate
+          - retrieval
+        type: object
+      native_required:
+        - retrieval
   work_preview_finalizer:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (work_preview_finalizer@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_finalizer response schema. Required output fields: preview, claimSources, optionalInvestigation.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  context: {}
+                  planner: *ref_5
+                  retrievalOutcome: *ref_1
+                  references: *ref_4
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: work_preview_finalizer
-      required: [preview, claimSources, optionalInvestigation]
+      schema_name: work_preview_finalizer
+      schema: *ref_7
+      native_required:
+        - preview
+        - claimSources
+        - optionalInvestigation
   work_preview_investigation:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (work_preview_investigation@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_investigation response schema. Required output fields: findings.
     operation_kind: speculative_search
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  session: {}
+                  preview: *ref_5
+                  references: *ref_4
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: work_preview_investigation
-      required: [findings]
+      schema_name: work_preview_investigation
+      schema:
+        additionalProperties: false
+        properties:
+          findings:
+            items:
+              additionalProperties: false
+              properties:
+                priority:
+                  enum:
+                    - critical
+                    - supporting
+                    - ancillary
+                  type: string
+                referenceIds:
+                  items:
+                    type: string
+                  type: array
+                summary:
+                  type: string
+              required:
+                - priority
+                - referenceIds
+                - summary
+              type: object
+            type: array
+        required:
+          - findings
+        type: object
+      native_required:
+        - findings
   work_preview_planner:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (work_preview_planner@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_planner response schema. Required output fields: retrieval.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  session: {}
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: work_preview_planner
-      required: [retrieval]
+      schema_name: work_preview_planner
+      schema:
+        additionalProperties: false
+        properties:
+          retrieval:
+            anyOf:
+              - additionalProperties: false
+                properties:
+                  aspects:
+                    items:
+                      enum:
+                        - content
+                        - applicability
+                        - decision
+                        - exploration
+                      type: string
+                    type: array
+                  filters:
+                    additionalProperties: false
+                    properties:
+                      informationTypes:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                      statuses:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                    required:
+                      - informationTypes
+                      - statuses
+                    type: object
+                  needed:
+                    enum:
+                      - false
+                    type: boolean
+                  queries:
+                    items:
+                      maxLength: 500
+                      minLength: 1
+                      pattern: \S
+                      type: string
+                    maxItems: 0
+                    minItems: 0
+                    type: array
+                  reason:
+                    minLength: 1
+                    pattern: \S
+                    type: string
+                  requery:
+                    type: 'null'
+                required:
+                  - aspects
+                  - filters
+                  - needed
+                  - queries
+                  - reason
+                  - requery
+                type: object
+              - additionalProperties: false
+                properties:
+                  aspects:
+                    items:
+                      enum:
+                        - content
+                        - applicability
+                        - decision
+                        - exploration
+                      type: string
+                    type: array
+                  filters:
+                    additionalProperties: false
+                    properties:
+                      informationTypes:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                      statuses:
+                        items:
+                          type: string
+                        maxItems: 16
+                        type: array
+                    required:
+                      - informationTypes
+                      - statuses
+                    type: object
+                  needed:
+                    enum:
+                      - true
+                    type: boolean
+                  queries:
+                    items:
+                      maxLength: 500
+                      minLength: 1
+                      pattern: \S
+                      type: string
+                    maxItems: 4
+                    minItems: 1
+                    type: array
+                  reason:
+                    minLength: 1
+                    pattern: \S
+                    type: string
+                  requery:
+                    anyOf:
+                      - additionalProperties: false
+                        properties:
+                          queries:
+                            items:
+                              maxLength: 500
+                              minLength: 1
+                              pattern: \S
+                              type: string
+                            maxItems: 2
+                            minItems: 1
+                            type: array
+                          reason:
+                            minLength: 1
+                            pattern: \S
+                            type: string
+                        required:
+                          - queries
+                          - reason
+                        type: object
+                      - type: 'null'
+                required:
+                  - aspects
+                  - filters
+                  - needed
+                  - queries
+                  - reason
+                  - requery
+                type: object
+        required:
+          - retrieval
+        type: object
+      native_required:
+        - retrieval
   work_preview_reply:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (work_preview_reply@1): Treat the provided context as input data. Return one JSON object matching the supplied work_preview_reply response schema. Required output fields: message, usedFindingIds.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  session: {}
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: work_preview_reply
-      required: [message, usedFindingIds]
+      schema_name: work_preview_reply
+      schema:
+        additionalProperties: false
+        properties:
+          message:
+            type: string
+          usedFindingIds:
+            items:
+              type: string
+            type: array
+        required:
+          - message
+          - usedFindingIds
+        type: object
+      native_required:
+        - message
+        - usedFindingIds
   workbench_organization:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (workbench_organization@1): Treat the provided context as input data. Return one JSON object matching the supplied workbench_organization response schema. Required output fields: entries.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  locale: *ref_1
+                  items: *ref_4
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: workbench_organization
-      required: [entries]
+      schema_name: workbench_organization
+      schema:
+        additionalProperties: false
+        properties:
+          entries:
+            items:
+              additionalProperties: false
+              properties:
+                attention_rank:
+                  type: integer
+                category:
+                  type: string
+                entity_id:
+                  type: string
+                entity_type:
+                  type: string
+                rationale:
+                  type: string
+              required:
+                - attention_rank
+                - category
+                - entity_id
+                - entity_type
+                - rationale
+              type: object
+            type: array
+        required:
+          - entries
+        type: object
+      native_required:
+        - entries
   workflow_draft_capture:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (workflow_draft_capture@1): Treat the provided context as input data. Return one JSON object matching the supplied workflow_draft_capture response schema.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  entityType: *ref_1
+                  savedWork: *ref_5
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: workflow_draft_capture
-      required: []
+      schema_name: workflow_draft_capture
+      schema:
+        additionalProperties: false
+        properties:
+          en:
+            additionalProperties: false
+            properties:
+              detail:
+                type: string
+              title:
+                type: string
+            required:
+              - detail
+              - title
+            type: object
+          ko:
+            additionalProperties: false
+            properties:
+              detail:
+                type: string
+              title:
+                type: string
+            required:
+              - detail
+              - title
+            type: object
+        required:
+          - en
+          - ko
+        type: object
   workflow_draft_problem:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (workflow_draft_problem@1): Treat the provided context as input data. Return one JSON object matching the supplied workflow_draft_problem response schema. Required output fields: validation_criteria.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  entityType: *ref_1
+                  savedWork: *ref_5
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: workflow_draft_problem
-      required: [validation_criteria]
+      schema_name: workflow_draft_problem
+      schema:
+        additionalProperties: false
+        properties:
+          en:
+            additionalProperties: false
+            properties:
+              detail:
+                type: string
+              outcome:
+                type: string
+              title:
+                type: string
+            required:
+              - detail
+              - outcome
+              - title
+            type: object
+          ko:
+            additionalProperties: false
+            properties:
+              detail:
+                type: string
+              outcome:
+                type: string
+              title:
+                type: string
+            required:
+              - detail
+              - outcome
+              - title
+            type: object
+          validation_criteria:
+            type: string
+        required:
+          - en
+          - ko
+          - validation_criteria
+        type: object
+      native_required:
+        - validation_criteria
   workflow_refinement:
     version: 1
-    prompt_template: |-
-      {{agent}}
-
-      Operation contract (workflow_refinement@1): Treat the provided context as input data. Return one JSON object matching the supplied workflow_refinement response schema.
     operation_kind: user_generation
     input:
       format: context
-      required: [context]
+      schema:
+        type: object
+        properties:
+          context:
+            anyOf:
+              - type: object
+                properties:
+                  entityType: *ref_1
+                  savedWork: *ref_5
+                additionalProperties: true
+                description: >-
+                  Native assembled context fields, when present. Native domain entrypoints own
+                  source and required-field checks.
+              - type:
+                  - array
+                  - string
+                  - number
+                  - boolean
+                description: Compatibility context may be supplied as preassembled text or a JSON value.
+          userProfile:
+            type: object
+        required:
+          - context
+        additionalProperties: true
     output:
       format: json_schema
-      schema: workflow_refinement
-      required: []
+      schema_name: workflow_refinement
+      schema:
+        additionalProperties: false
+        properties:
+          title:
+            type: string
+        required:
+          - title
+        type: object
+      schema_variants:
+        problem:
+          additionalProperties: false
+          properties:
+            en:
+              additionalProperties: false
+              properties:
+                detail:
+                  type: string
+                title:
+                  type: string
+              required:
+                - detail
+                - title
+              type: object
+            ko:
+              additionalProperties: false
+              properties:
+                detail:
+                  type: string
+                title:
+                  type: string
+              required:
+                - detail
+                - title
+              type: object
+          required:
+            - en
+            - ko
+          type: object
   knowledge_draft:
     version: 1
     input:
       format: native
-      schema: knowledge_draft_request
-      required: [taskId, expectedTaskRevision]
+      schema_name: knowledge_draft_request
+      schema:
+        type: object
+        properties:
+          taskId: *ref_0
+          expectedTaskRevision:
+            type: integer
+        required:
+          - taskId
+          - expectedTaskRevision
+        additionalProperties: true
     output:
       format: native_workflow
-      schema: private_knowledge_draft
-      required: [article, ideas, qualityFindings]
+      schema_name: private_knowledge_draft
+      schema:
+        type: object
+        properties:
+          article: *ref_8
+          ideas: &ref_9
+            type: array
+            items: {}
+          qualityFindings: *ref_9
+        required:
+          - article
+          - ideas
+          - qualityFindings
+        additionalProperties: true
   reference_aware_investigation:
     version: 1
     input:
       format: native
-      schema: reference_investigation_request
-      required: [input, proposal, intent]
+      schema_name: reference_investigation_request
+      schema:
+        type: object
+        properties:
+          input: *ref_8
+          proposal: *ref_8
+          intent: *ref_8
+        required:
+          - input
+          - proposal
+          - intent
+        additionalProperties: true
     output:
       format: native_workflow
-      schema: reference_investigation_record
-      required: [findings, references]
+      schema_name: reference_investigation_record
+      schema:
+        type: object
+        properties:
+          findings: *ref_9
+          references: *ref_9
+        required:
+          - findings
+          - references
+        additionalProperties: true
   reference_aware_preview:
     version: 1
     input:
       format: native
-      schema: reference_preview_request
-      required: [promptContext, modelTask, sessionId]
+      schema_name: reference_preview_request
+      schema:
+        type: object
+        properties:
+          promptContext: *ref_8
+          modelTask: *ref_0
+          sessionId: *ref_0
+        required:
+          - promptContext
+          - modelTask
+          - sessionId
+        additionalProperties: true
     output:
       format: native_workflow
-      schema: reference_preview
-      required: [proposals, structuredPreview, claimSources, references, retrievalOutcome, generatedPromptId]
+      schema_name: reference_preview
+      schema:
+        type: object
+        properties:
+          proposals: *ref_9
+          structuredPreview: *ref_8
+          claimSources: *ref_9
+          references: *ref_9
+          retrievalOutcome: *ref_0
+          generatedPromptId: *ref_0
+        required:
+          - proposals
+          - structuredPreview
+          - claimSources
+          - references
+          - retrievalOutcome
+          - generatedPromptId
+        additionalProperties: true
   refinement_turn:
     version: 1
     input:
       format: native
-      schema: refinement_turn_request
-      required: [sessionId, jobId, autoReview]
+      schema_name: refinement_turn_request
+      schema:
+        type: object
+        properties:
+          sessionId: *ref_0
+          jobId: *ref_0
+          autoReview:
+            type: boolean
+        required:
+          - sessionId
+          - jobId
+          - autoReview
+        additionalProperties: true
     output:
       format: native_workflow
-      schema: saved_refinement_turn
-      required: [message, previewJobId]
+      schema_name: saved_refinement_turn
+      schema:
+        type: object
+        properties:
+          message: *ref_0
+          previewJobId:
+            type:
+              - string
+              - 'null'
+        required:
+          - message
+          - previewJobId
+        additionalProperties: true
   report_generation:
     version: 1
     input:
       format: native
-      schema: report_generation_request
-      required: [request, sources]
+      schema_name: report_generation_request
+      schema:
+        type: object
+        properties:
+          request: *ref_8
+          sources:
+            type: array
+            items: &ref_10
+              type: object
+              description: Native evidence record; the report runner owns its source and date invariants.
+        required:
+          - request
+          - sources
+        additionalProperties: true
     output:
       format: native_workflow
-      schema: report_candidate
-      required: [sections]
+      schema_name: report_candidate
+      schema:
+        type: object
+        properties:
+          sections: *ref_9
+        required:
+          - sections
+        additionalProperties: true
   report_task:
     version: 1
     input:
       format: native
-      schema: report_task_request
-      required: [request, sources]
+      schema_name: report_task_request
+      schema:
+        type: object
+        properties:
+          request: *ref_8
+          sources:
+            type: array
+            items: *ref_10
+        required:
+          - request
+          - sources
+        additionalProperties: true
     output:
       format: native_workflow
-      schema: verified_report_task
-      required: [sections, reviewNotes]
+      schema_name: verified_report_task
+      schema:
+        type: object
+        properties:
+          sections: *ref_9
+          reviewNotes: *ref_9
+        required:
+          - sections
+          - reviewNotes
+        additionalProperties: true

@@ -4,4 +4,3 @@ contract: publication_index
 contract_version: 1
 version: 1
 model_task: publication_index
-wire_policy: wire_generic

@@ -4,4 +4,3 @@ contract: task_journey_increment
 contract_version: 1
 version: 4
 model_task: task_journey_increment
-wire_policy: wire_revisions

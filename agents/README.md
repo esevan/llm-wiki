@@ -3,25 +3,28 @@
 A logical operation has a contract, and a routing profile chooses the agent that
 implements it. Both agent types use the same embedded catalog.
 
-- `operation-contracts.yaml` at the repository root defines the versioned
-  operation input, output and fixed prompt template. The controller inserts the
-  selected atomic agent's strategy in that template; user context is passed as
-  data. Strict JSON Schema and semantic/source validation still belong to the
-  native domain. Native workflow contracts name the arguments and outputs of
-  their native domain runners; those runners enforce their actual data types,
-  evidence, approval and persistence requirements.
-- `agents/<id>/agent.yaml` declares `type: atomic` or `type: workflow`,
-  a stable implementation ID/version, and the operation contract ID/version.
-  Atomic agents also declare model-selection tasks and shared policy references.
+- `operation-contracts.yaml` uses JSON Schema 2020-12 / OpenAPI 3.1 Schema
+  Objects for all 50 versioned logical operation input/output contracts.
+  It defines types, nullable unions, required properties, enumerations,
+  arrays, and reusable references. The controller uses these objects to
+  build provider schemas and validate JSON at the operation boundary.
+  Native-owned context may be opaque text or a JSON object: documented known
+  fields are checked when present, while the domain establishes source,
+  required business facts, evidence and approval. A native workflow schema
+  describes its envelope, not arbitrary permission to change stored state.
+- `agents/<id>/agent.yaml` declares implementation ID/version, operation
+  contract, model-selection task and optional local identity usage.
 - Atomic `AGENT.md` is in the [Claude Code subagent Markdown format](https://code.claude.com/docs/en/sub-agents):
   YAML frontmatter with a hyphenated `name` and `description`, followed by the
   strategy/system prompt. Copy a file into an appropriate Claude agents
   directory to reuse the strategy. LLM Wiki parses the Markdown without
-  sending its frontmatter. The adjacent YAML, operation templates, application
+  sending its frontmatter. The adjacent YAML, operation schemas, application
   tools, typed schemas and native state handling are LLM Wiki-specific; Claude
   Code does not execute these native workflows or inherit their guards.
-  The two shared distillation prompts include the exact shared policy text;
-  the catalog rejects drift from the canonical policy.
+  Tone, judgment criteria, first-person writing, evidence-use and identity
+  interpretation are agent strategies in these Markdown files. There is no
+  separate shared policy directory. Common trust boundary and transport
+  encoding are controller responsibilities.
 
 The native build discovers and embeds the declarations; no source checkout is
 needed at runtime. This is build-time registration, not installation of
@@ -39,7 +42,6 @@ version: 1
 contract: capture_distillation
 contract_version: 1
 model_task: capture_distillation
-policies: [first_person]
 user_profile: true
 ```
 
@@ -49,13 +51,39 @@ name: capture-distillation
 description: Distill a capture into grounded work.
 ---
 Extract the user's explicit intent and retain the original evidence.
+Write newly generated prose from the user's first-person perspective;
+never attribute third-party or tool actions to the user.
 ```
 
 This is a short illustration of the format, not the complete shipped prompt.
-An operation spec includes an input format and required input fields, an
-output format, named schema and required output fields, and its fixed prompt
-template. The controller combines the template with the strategy and passes
-the contract's real strict response schema for structured operations.
+An operation contract contains only I/O shape, not the strategy prompt. For
+example, a JSON-object output is defined in standard schema notation:
+
+```yaml
+output:
+  format: json_object
+  schema_name: json_object
+  schema:
+    type: object
+    properties:
+      claimIds:
+        type: array
+        items: {type: string}
+    required: [claimIds]
+    additionalProperties: false
+```
+
+The controller provides the common instruction and compiles the canonical
+schema into strict structured output. Reference IDs, semantic-target
+revisions and recorded event IDs are bound dynamically to the current
+request; native decoding and evidence validation remain authoritative.
+JSON-object compatibility transport includes the canonical schema in the
+prompt and validates results locally. Report writer intentionally supports
+partial section quarantine instead of dropping every valid section when a
+separate one is malformed. Legacy typed wire omissions may be repaired only
+by the existing native recovery rules; `native_required` identifies that
+post-normalization semantic minimum. Typed native DTO shape drift checks
+cover Knowledge, distillation and report output models.
 The prompt's implementation version and operation contract version are separate;
 existing typed prompt identities remain tied to their persisted native
 provenance. Existing ordinary JSON adapters can add a new atomic agent and
