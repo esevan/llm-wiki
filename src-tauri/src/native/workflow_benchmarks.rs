@@ -23,10 +23,10 @@ fn fact(key: &str) -> &'static str {
     corpus()["scenario"][key].as_str().expect("fixture field")
 }
 #[test]
-fn workflow_corpus_is_held_out_and_pins_six_native_routes() {
+fn workflow_corpus_is_held_out_and_pins_five_features() {
     assert_eq!(corpus()["baselineRef"], "2cd91c9");
     assert_eq!(corpus()["purpose"], "held-out-evaluation-only");
-    assert_eq!(corpus()["cases"].as_array().unwrap().len(), 6);
+    assert_eq!(corpus()["cases"].as_array().unwrap().len(), 5);
     assert!(corpus()["cases"]
         .as_array()
         .unwrap()
@@ -440,37 +440,6 @@ async fn live_complex_workflow_benchmark() {
                     &model,
                     profile,
                     "knowledge_draft",
-                    at,
-                    input,
-                    "failed",
-                    json!({"error":e}),
-                ),
-            }
-        }
-        if selected("report_task") {
-            let (_root, app) = fixture(&base, &model, &key, profile);
-            let at = start();
-            let request = report_request();
-            let input = json!({"request":request,"title":fact("title"),"capture":fact("capture"),"logs":[fact("log1"),fact("log2"),fact("log3")],"completion":fact("completion")});
-            let result = super::reports::bench_report_task(
-                &app.settings_path,
-                &request,
-                fact("title"),
-                &[
-                    fact("capture"),
-                    fact("log1"),
-                    fact("log2"),
-                    fact("log3"),
-                    fact("completion"),
-                ],
-            )
-            .await;
-            match result {
-                Ok(v) => emit(&model, profile, "report_task", at, input, "completed", v),
-                Err(e) => emit(
-                    &model,
-                    profile,
-                    "report_task",
                     at,
                     input,
                     "failed",

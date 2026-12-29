@@ -26,6 +26,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--profiles", default="default,fast")
     parser.add_argument("--cases")
+    parser.add_argument("--test-name", default="live_complex_workflow_benchmark", choices=["live_complex_workflow_benchmark", "live_feature_note_report_benchmark", "live_complex_additional_feature_benchmark"])
     parser.add_argument("--timeout", type=int, default=180)
     args = parser.parse_args()
     target = urllib.parse.urlsplit(args.provider)
@@ -143,9 +144,10 @@ def main():
     })
     if args.cases:
         env["BENCH_WORKFLOW_CASES"] = args.cases
+        env["BENCH_FEATURE_CASES"] = args.cases
     try:
         with args.output.open("x", encoding="utf-8") as f:
-            result = subprocess.run([str(args.binary.resolve()), "live_complex_workflow_benchmark", "--ignored", "--nocapture", "--test-threads=1"], cwd=root / "src-tauri", env=env, stdout=f, stderr=subprocess.STDOUT, check=False)
+            result = subprocess.run([str(args.binary.resolve()), args.test_name, "--ignored", "--nocapture", "--test-threads=1"], cwd=root / "src-tauri", env=env, stdout=f, stderr=subprocess.STDOUT, check=False)
         return result.returncode
     finally:
         server.shutdown()

@@ -558,13 +558,7 @@
       "observableOutput": "Persisted derived localization served from native work-log projection, original retained."
     }
   ],
-  "diagnosticOnly": [
-    {
-      "sourceCorpus": "tests/evals/workflow-complex-v1.jsonl",
-      "caseId": "workshop.report-task.v1",
-      "reason": "Nested report task writing/screening/verification; not a standalone user action."
-    }
-  ],
+  "diagnosticOnly": [],
   "excluded": [
     {
       "scope": "workbench_organization, knowledge_translation, legacy problem/solution/refinement/chat/lineage/completion endpoints",

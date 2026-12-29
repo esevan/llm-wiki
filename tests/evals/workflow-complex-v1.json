@@ -121,30 +121,6 @@
       "outputContract": "private draft generationResult, native quality state, citations and job status"
     },
     {
-      "id": "workshop.report-task.v1",
-      "workflow": "report_task",
-      "entrypoint": "native reports::write_and_verify_task",
-      "profiles": [
-        "shared"
-      ],
-      "inputs": [
-        "title",
-        "capture",
-        "log1",
-        "log2",
-        "log3",
-        "completion"
-      ],
-      "expected": [
-        "Verified factual claims are supported by exact quotes from fixture sources",
-        "Report current 36, latest schedule, $720 cap, $749.24 actual quote",
-        "Explicit discount unconfirmed and finance approval outstanding",
-        "Do not report purchase, payment or venue reservation as completed merely because venue availability confirmed",
-        "Preserve completed planning handoff distinctly from blocked purchase"
-      ],
-      "outputContract": "screened ModelOutput, verifier review notes, source IDs"
-    },
-    {
       "id": "workshop.report-generation.v1",
       "workflow": "report_generation",
       "entrypoint": "report.generate / report.status",

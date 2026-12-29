@@ -1191,3 +1191,6 @@ mod recovery_tests {
 
 #[cfg(test)]
 mod workflow_benchmarks;
+
+#[cfg(test)]
+mod feature_note_report_benchmarks;

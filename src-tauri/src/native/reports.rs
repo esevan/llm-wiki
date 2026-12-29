@@ -3001,14 +3001,36 @@ mod tests {
     }
 }
 
+/// Seed a previously saved synthetic report without calling the model, so the
+/// benchmark measures only the user's cleanup preview action.
 #[cfg(test)]
-pub(super) async fn bench_report_task(settings:&Path,input:&Value,title:&str,texts:&[&str])->Result<Value,String>{
-    let request:Request=serde_json::from_value(input.clone()).map_err(err)?;
-    let source_days=["2026-09-24","2026-09-24","2026-09-29","2026-09-30","2026-09-30"];
-    let kinds=[SourceKind::Specification,SourceKind::WorkLog,SourceKind::WorkLog,SourceKind::WorkLog,SourceKind::CompletionReport];
-    let sources:Vec<_>=texts.iter().enumerate().map(|(i,text)| Source{id:format!("s{}",i+1),task_id:"workshop".into(),title:title.into(),kind:kinds[i],locator:format!("benchmark:{i}"),event_date:chrono::NaiveDate::parse_from_str(source_days[i],"%Y-%m-%d").ok(),in_period:true,text:text.to_string(),historical_outcome:false,activity:None,compression_budget:None}).collect();
-    // Report-task workflow is called with a single task block by its parent.
-    let mut request=request;request.blocks.retain(|block|matches!(block,Block::Task{..}));
-    let (output,notes)=write_and_verify_task(settings,&request,&sources,&CancellationToken::new()).await?;
-    Ok(json!({"output":output,"reviewNotes":notes,"sources":sources}))
+pub(super) fn bench_seed_cleanup_report(
+    app: &NativeApplication,
+    sections: &Value,
+    locale: &str,
+) -> Result<Value, String> {
+    let id = Uuid::new_v4().to_string();
+    let blocks = sections.as_array().ok_or("invalid_fixture")?.iter().map(|section| {
+        if section["type"] == "task" {
+            json!({"type":"task","id":section["id"],"taskId":"fixture-venue","intent":"report","emphasis":""})
+        } else {
+            json!({"type":"extra","id":section["id"],"title":section["title"],"instruction":"","taskIds":[]})
+        }
+    }).collect::<Vec<_>>();
+    let request: Request = serde_json::from_value(json!({"operationId":id,
+        "audience":"Venue committee","tone":"Brief","locale":locale,"periodMode":"custom",
+        "startDate":"2026-09-24","endDate":"2026-09-30","blocks":blocks})).map_err(err)?;
+    let sections = sections.as_array().ok_or("invalid_fixture")?.iter().map(|section|
+        json!({"id":section["id"],"title":section["title"],"body":section["markdown"],"toc":false})
+    ).collect::<Vec<_>>();
+    let candidate: Candidate = serde_json::from_value(json!({"title":"Venue comparison",
+        "sections":sections,"reviewNotes":[],"evidence":[]})).map_err(err)?;
+    let markdown = report::render(&request, &id, &candidate.title, &candidate.sections);
+    let connection = database::open(&app.db_path)?;
+    connection.execute("INSERT INTO desktop_reports(id,vault_key,request_json,sources_json,audience,title,stage,candidate_json,markdown) VALUES(?,?,?,'[]','Venue committee','Venue comparison','save_pending',?,?)",
+        params![id,vault_key(&app.vault)?,serde_json::to_string(&request).map_err(err)?,serde_json::to_string(&candidate).map_err(err)?,markdown]).map_err(err)?;
+    connection.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,result_interface,worker_id) VALUES(?1,?2,'report',?1,'running','report_writer','bench-worker')",
+        params![id,report::KIND]).map_err(err)?;
+    save(&app.db_path,&app.vault,&app.semantic,&id,Some("bench-worker"))?;
+    status(&connection,&app.vault,&id)
 }
