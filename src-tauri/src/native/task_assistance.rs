@@ -1091,7 +1091,7 @@ async fn run_refinement_response(
         routes.native_workflow("refinement_turn", &["save_reply_and_enqueue_preview"], &[])?;
     let mut response = None;
     let mut response_agent = PromptId::WorkPreviewReply;
-    let mut fused_decision = None;
+    let mut fused_decision: Option<Value> = None;
     let fused_eligible = fused_selected
         && super::reference_aware_workbench::fast_eligible(
             db_path,
