@@ -360,6 +360,7 @@ impl NativeApplication {
                             | "settings.profile.save"
                             | "settings.agent_profile.get"
                             | "settings.agent_profile.save"
+                            | "settings.agent_profile.import"
                     )
                     || operation.name == "settings.vault.get"
                     || operation.name.starts_with("settings.codex_home.")
@@ -852,6 +853,9 @@ impl NativeApplication {
             "settings.agent_profile.get" => settings::agent_profile_settings(&self.settings_path)?,
             "settings.agent_profile.save" => {
                 settings::save_agent_profile(&self.settings_path, input)?
+            }
+            "settings.agent_profile.import" => {
+                settings::import_agent_profile(&self.settings_path, input)?
             }
             "settings.profile.get" => settings::user_profile(&self.settings_path)?,
             "settings.profile.save" => settings::save_user_profile(&self.settings_path, input)?,

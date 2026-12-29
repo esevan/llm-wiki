@@ -137,6 +137,58 @@ fn agent_profile_settings_default_and_only_allow_explicit_resolved_profile_saves
 }
 
 #[test]
+fn agent_profile_import_registers_only_valid_standalone_files_and_requires_save() {
+    use base64::Engine;
+    let h = Harness::new();
+    let input = json!({"filename":"custom.conf","data":base64::engine::general_purpose::STANDARD.encode("agents: {task_refinement_preview: reference_aware_preview_fast_workflow}")});
+    assert!(
+        h.call("workflow", "settings.agent_profile.import", input.clone())
+            .status
+            >= 400
+    );
+    let imported = h.call("settings", "settings.agent_profile.import", input.clone());
+    ok(&imported);
+    assert_eq!(imported.body["agentProfile"], "default");
+    assert_eq!(imported.body["importedProfile"], "custom");
+    assert!(imported.body["profiles"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("custom")));
+    assert!(
+        h.call("settings", "settings.agent_profile.import", input)
+            .status
+            >= 400
+    );
+    let invalid = h.call(
+        "settings",
+        "settings.agent_profile.import",
+        json!({"filename":"invalid.conf","data":"not base64!"}),
+    );
+    assert!(invalid.status >= 400);
+    let saved = h.call(
+        "settings",
+        "settings.agent_profile.save",
+        json!({"agentProfile":"custom"}),
+    );
+    ok(&saved);
+    assert_eq!(saved.body["agentProfile"], "custom");
+    let reopened = NativeApplication::isolated(
+        &h.root.path().join("vault"),
+        &h.root.path().join("state.sqlite3"),
+    )
+    .unwrap();
+    let response = reopened.execute_domain(
+        "settings",
+        NativeOperation {
+            name: "settings.agent_profile.get".into(),
+            input: json!({}),
+        },
+    );
+    ok(&response);
+    assert_eq!(response.body, saved.body);
+}
+
+#[test]
 fn capture_is_canonical_workbench_item() {
     let h = Harness::new();
     let saved = h.call(

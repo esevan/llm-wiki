@@ -31,6 +31,26 @@ and save to try fewer model calls when Vault lookup is unnecessary. Explicitly s
 still checked, and when needed the regular retrieval path runs. Actual speed depends on the model
 and task. Selecting Default restores the usual refinement path. The choice is saved locally as
 `agentProfile` and applies to new refinements without changing existing tasks or provider settings.
+Select **Import .conf** to choose a standalone profile file using the desktop file chooser.
+A UTF-8 file up to 64 KiB with a unique lowercase filename, for example `my-fast.conf`,
+can contain only the overrides you need:
+
+```yaml
+# my-fast.conf
+agents:
+  task_refinement_preview: reference_aware_preview_fast_workflow
+```
+
+Omitted features inherit Default automatically. Optionally add `extends: fast` (or another
+existing profile) for an explicit parent. The file is not a root `agents.conf` registry.
+The app validates its YAML, filename, feature keys, registered agent contracts, and the
+complete effective inherited map before registering it. Built-in or existing names
+cannot be overwritten. Rejected files and cancelled pickers do not change the selection.
+Successful import registers a local copy in `imported-profiles/` and updates the separate
+managed `imported-profiles.conf` registry; manual configuration and settings are preserved.
+The imported profile is selected in the dropdown, but **Save agent profile** is still
+required to activate it. Reloading or restarting retains the imported profile.
+
 An optional `agents.conf` next to the settings file can declare additional profiles; valid names
 appear in the selector after **Reload profiles**. Version 4 registers a separate relative profile file with `import` for every profile name.
 The imported file uses one `agents` map with feature keys, not internal operation keys,

@@ -163,6 +163,14 @@ Paths must be normalized relative .conf paths without traversal or symlink
 escape. Missing files, duplicate imports or YAML keys, unknown fields,
 unknown inherited profiles and inheritance cycles are errors.
 
+In AI setup, **Import .conf** accepts a standalone profile leaf with the same
+`agents` map, without the root manifest. Missing feature keys inherit Default
+automatically; an explicit `extends` may reference an existing profile.
+The application validates the complete effective routing map before storing
+a managed copy and separate import registry. It never rewrites a user's
+manual agents.conf or overwrites an existing profile name. Save the selected
+imported profile to activate it.
+
 For a simple feature, a single-step workflow wrapper can be replaced by its
 compatible atomic agent without changing the native input/output contract.
 Feature wrappers resolve model bindings for native-owned operations; they

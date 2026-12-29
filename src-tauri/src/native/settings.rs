@@ -107,6 +107,33 @@ pub(crate) fn save_agent_profile(settings_path: &Path, input: &Value) -> Result<
     Ok(json!({"agentProfile": profile, "profiles": profiles, "configPath": config_path}))
 }
 
+pub(crate) fn import_agent_profile(settings_path: &Path, input: &Value) -> Result<Value, String> {
+    use base64::Engine;
+    let filename = input
+        .get("filename")
+        .and_then(Value::as_str)
+        .ok_or("Profile filename is required")?;
+    let encoded = input
+        .get("data")
+        .and_then(Value::as_str)
+        .ok_or("Profile file data is required")?;
+    if encoded.len() > 4 * (64 * 1024_usize).div_ceil(3) {
+        return Err("Profile file exceeds 64 KiB".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| "Invalid profile file encoding")?;
+    // Capture current setting before registry commit; importing is separate
+    // from activating a profile and should not mutate settings.json.
+    let selected = agent_profile(settings_path)?;
+    let config_path = crate::agents::profiles::config_path(settings_path)?;
+    let (imported, profiles) =
+        crate::agents::profiles::import_profile(settings_path, filename, &bytes)?;
+    Ok(
+        json!({"agentProfile": selected, "profiles": profiles, "configPath": config_path, "importedProfile": imported}),
+    )
+}
+
 /// The profile is ephemeral identity context, not a workflow record or source.
 pub(crate) fn prompt_input(
     settings_path: &Path,

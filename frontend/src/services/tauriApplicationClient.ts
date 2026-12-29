@@ -82,6 +82,7 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   if (method === 'GET' && path === '/settings/vault') return { name: 'settings.vault.get', input: {} };
   if (method === 'GET' && path === '/settings/agent-profile') return { name: 'settings.agent_profile.get', input: {} };
   if (method === 'PUT' && path === '/settings/agent-profile') return { name: 'settings.agent_profile.save', input: body };
+  if (method === 'POST' && path === '/settings/agent-profile/import') return { name: 'settings.agent_profile.import', input: body };
   if (method === 'GET' && path === '/settings/profile') return { name: 'settings.profile.get', input: {} };
   if (method === 'PUT' && path === '/settings/profile') return { name: 'settings.profile.save', input: body };
   if (method === 'GET' && path === '/settings/codex-home') return { name: 'settings.codex_home.get', input: {} };

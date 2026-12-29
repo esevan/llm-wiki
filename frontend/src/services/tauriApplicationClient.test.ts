@@ -73,6 +73,9 @@ describe('Tauri domain command adapter', () => {
     await client.request({path:'/settings/agent-profile',method:'PUT',body:JSON.stringify(options)});
     expect(invoke).toHaveBeenNthCalledWith(1,'settings_command',{operation:{name:'settings.agent_profile.get',input:{}}});
     expect(invoke).toHaveBeenNthCalledWith(2,'settings_command',{operation:{name:'settings.agent_profile.save',input:options}});
+    const file = {filename:'another.conf',data:'YWdlbnRzOiB7fQ=='};
+    await client.request({path:'/settings/agent-profile/import',method:'POST',body:JSON.stringify(file)});
+    expect(invoke).toHaveBeenNthCalledWith(3,'settings_command',{operation:{name:'settings.agent_profile.import',input:file}});
   });
 
   it('Given a durable AI request, then the native job command receives domain identifiers instead of HTTP data', async () => {

@@ -3,12 +3,13 @@
 use super::{
     agent_contract, contracts, workflow::Workflow, workflow_declaration, AgentKind, ResponseKind,
 };
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 const DEFAULT_CONFIG: &str = include_str!("../../../agents.conf");
@@ -23,14 +24,14 @@ struct Config {
     profiles: BTreeMap<String, Profile>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ImportManifest {
     version: u32,
     profiles: BTreeMap<String, ProfileImport>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ProfileImport {
     import: String,
@@ -395,8 +396,11 @@ pub(crate) fn config_path(settings_path: &Path) -> Result<PathBuf, String> {
 }
 
 fn read_override(settings_path: &Path) -> Result<Option<String>, String> {
-    let path = config_path(settings_path)?;
-    let file = match File::open(&path) {
+    read_optional_config(&config_path(settings_path)?)
+}
+
+fn read_optional_config(path: &Path) -> Result<Option<String>, String> {
+    let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => {
@@ -406,7 +410,7 @@ fn read_override(settings_path: &Path) -> Result<Option<String>, String> {
             ))
         }
     };
-    Ok(Some(read_config_file(file, &path)?))
+    Ok(Some(read_config_file(file, path)?))
 }
 
 fn read_config_file(file: File, path: &Path) -> Result<String, String> {
@@ -612,19 +616,26 @@ fn inherited_routes(
     Ok(routes)
 }
 
-fn load_profiles_from(
+fn base_config(
     config_override: Option<(&str, ImportSource<'_>)>,
-) -> Result<BTreeMap<String, AgentRoutes>, String> {
+) -> Result<(Config, BTreeMap<String, String>), String> {
     let mut config = parse(DEFAULT_CONFIG, "built-in", ImportSource::Bundled)?;
     let defaults = config
         .profiles
         .get("default")
-        .ok_or_else(|| "agents.conf: built-in default profile missing".to_string())?
+        .ok_or("agents.conf: built-in default profile missing")?
         .agents
         .clone();
     if let Some((text, source)) = config_override {
         extend_profiles(&mut config, parse(text, "local override", source)?)?;
     }
+    Ok((config, defaults))
+}
+
+fn resolve_all(
+    config: &Config,
+    defaults: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, AgentRoutes>, String> {
     let mut resolved = BTreeMap::new();
     for name in config.profiles.keys() {
         if !profile_name_valid(name) {
@@ -632,7 +643,7 @@ fn load_profiles_from(
         }
         inherited_routes(
             &config.profiles,
-            &defaults,
+            defaults,
             name,
             &mut Vec::new(),
             &mut resolved,
@@ -643,19 +654,184 @@ fn load_profiles_from(
 
 #[cfg(test)]
 fn load_profiles(config_override: Option<&str>) -> Result<BTreeMap<String, AgentRoutes>, String> {
-    load_profiles_from(config_override.map(|text| (text, ImportSource::InlineOnly)))
+    let (config, defaults) =
+        base_config(config_override.map(|text| (text, ImportSource::InlineOnly)))?;
+    resolve_all(&config, &defaults)
 }
 
-fn load_settings_profiles(settings_path: &Path) -> Result<BTreeMap<String, AgentRoutes>, String> {
+const MANAGED_REGISTRY: &str = "imported-profiles.conf";
+const MANAGED_DIRECTORY: &str = "imported-profiles";
+static IMPORT_LOCK: Mutex<()> = Mutex::new(());
+
+fn managed_manifest(directory: &Path) -> Result<ImportManifest, String> {
+    let path = directory.join(MANAGED_REGISTRY);
+    if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || m.file_type().is_symlink()) {
+        return Err("Imported profile registry must be a regular file".into());
+    }
+    let manifest = match read_optional_config(&path)? {
+        Some(text) => {
+            typed_yaml::<ImportManifest>(yaml_value(&text, MANAGED_REGISTRY)?, MANAGED_REGISTRY)?
+        }
+        None => ImportManifest {
+            version: 4,
+            profiles: BTreeMap::new(),
+        },
+    };
+    if manifest.version != 4
+        || manifest.profiles.iter().any(|(name, entry)| {
+            !profile_name_valid(name) || entry.import != format!("{MANAGED_DIRECTORY}/{name}.conf")
+        })
+    {
+        return Err("Invalid managed imported profile registry".into());
+    }
+    Ok(manifest)
+}
+
+fn insert_managed(config: &mut Config, incoming: Config) -> Result<(), String> {
+    for (name, profile) in incoming.profiles {
+        if config.profiles.contains_key(&name) {
+            return Err(format!("Profile '{name}' already exists"));
+        }
+        config.profiles.insert(name, profile);
+    }
+    if config.profiles.len() > MAX_PROFILES {
+        return Err(format!("At most {MAX_PROFILES} profiles are allowed"));
+    }
+    Ok(())
+}
+
+fn settings_config(
+    settings_path: &Path,
+) -> Result<(Config, BTreeMap<String, String>, ImportManifest), String> {
     let overlay = read_override(settings_path)?;
     let directory = settings_path
         .parent()
         .ok_or("agents.conf: settings directory is unavailable")?;
-    load_profiles_from(
+    let (mut config, defaults) = base_config(
         overlay
             .as_deref()
             .map(|text| (text, ImportSource::Local(directory))),
-    )
+    )?;
+    let manifest = managed_manifest(directory)?;
+    let managed_yaml = serde_yaml::to_string(&manifest).map_err(|e| e.to_string())?;
+    let imported = parse(
+        &managed_yaml,
+        MANAGED_REGISTRY,
+        ImportSource::Local(directory),
+    )?;
+    insert_managed(&mut config, imported)?;
+    Ok((config, defaults, manifest))
+}
+
+fn load_settings_profiles(settings_path: &Path) -> Result<BTreeMap<String, AgentRoutes>, String> {
+    let (config, defaults, _) = settings_config(settings_path)?;
+    resolve_all(&config, &defaults)
+}
+
+fn create_profile_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(path)
+        .map_err(|e| format!("Could not create profile file: {e}"))?;
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(format!("Could not write profile file: {error}"));
+    }
+    Ok(())
+}
+
+/// Register a standalone validated profile without activating it. The managed
+/// registry commits last using atomic replacement; manual agents.conf is never
+/// rewritten. Readers see either the previous registry or the complete import.
+pub(crate) fn import_profile(
+    settings_path: &Path,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<(String, Vec<String>), String> {
+    let name = filename.strip_suffix(".conf").filter(|name| profile_name_valid(name))
+        .ok_or("Profile filename must use lowercase letters, digits, underscores or hyphens and end with .conf")?;
+    // Windows device basenames are not safe filenames even with an extension.
+    if matches!(name, "con" | "prn" | "aux" | "nul")
+        || ((name.starts_with("com") || name.starts_with("lpt"))
+            && name.len() == 4
+            && name.as_bytes()[3].is_ascii_digit())
+    {
+        return Err("Reserved profile filename".into());
+    }
+    if bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err("Profile file exceeds 64 KiB".into());
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| "Profile file must be UTF-8")?;
+    let profile: ImportedProfile = typed_yaml(yaml_value(text, filename)?, filename)?;
+    let _lock = IMPORT_LOCK
+        .lock()
+        .map_err(|_| "Profile import is unavailable")?;
+    let (mut config, defaults, mut manifest) = settings_config(settings_path)?;
+    if config.profiles.contains_key(name) {
+        return Err(format!(
+            "Profile '{name}' already exists; choose a different filename"
+        ));
+    }
+    let incoming = Config {
+        version: 4,
+        profiles: BTreeMap::from([(
+            name.to_owned(),
+            Profile {
+                extends: profile.extends,
+                agents: profile.agents,
+                workflows: None,
+            },
+        )]),
+    };
+    insert_managed(&mut config, incoming)?;
+    let profiles = resolve_all(&config, &defaults)?.into_keys().collect();
+    let directory = settings_path
+        .parent()
+        .ok_or("Settings directory is unavailable")?;
+    // No filesystem changes until after complete registry and route validation.
+    fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let profile_dir = directory.join(MANAGED_DIRECTORY);
+    match fs::create_dir(&profile_dir) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    if !fs::symlink_metadata(&profile_dir)
+        .map_err(|e| e.to_string())?
+        .is_dir()
+    {
+        return Err("Imported profile directory must be a real directory".into());
+    }
+    let path = profile_dir.join(filename);
+    manifest.profiles.insert(
+        name.to_owned(),
+        ProfileImport {
+            import: format!("{MANAGED_DIRECTORY}/{filename}"),
+        },
+    );
+    let manifest_bytes = serde_yaml::to_string(&manifest).map_err(|e| e.to_string())?;
+    if manifest_bytes.len() as u64 > MAX_CONFIG_BYTES {
+        return Err("Imported profile registry exceeds 64 KiB".into());
+    }
+    let temporary = directory.join(format!(".imported-profiles.{}.tmp", uuid::Uuid::new_v4()));
+    create_profile_file(&path, bytes)?;
+    let committed = create_profile_file(&temporary, manifest_bytes.as_bytes()).and_then(|_| {
+        crate::native::vault::replace_file(&temporary, &directory.join(MANAGED_REGISTRY))
+            .map_err(|e| format!("Could not register imported profile: {e}"))
+    });
+    if let Err(error) = committed {
+        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(&path);
+        return Err(error);
+    }
+    Ok((name.to_owned(), profiles))
 }
 
 pub(crate) fn available_profiles(settings_path: &Path) -> Result<Vec<String>, String> {
@@ -916,6 +1092,113 @@ profiles:
         assert!(available_profiles(&settings)
             .unwrap_err()
             .contains("duplicate profile import"));
+    }
+
+    #[test]
+    fn settings_import_implicitly_inherits_default_and_preserves_manual_configs() {
+        for version in [1, 2, 3, 4] {
+            let temp = tempfile::tempdir().unwrap();
+            let settings = temp.path().join("settings.json");
+            let manual = temp.path().join("agents.conf");
+            let yaml = if version == 4 {
+                fs::write(temp.path().join("manual.conf"), "agents: {}").unwrap();
+                "version: 4\nprofiles: {manual: {import: manual.conf}}".to_owned()
+            } else {
+                format!("version: {version}\nprofiles: {{manual: {{extends: default}}}}")
+            };
+            fs::write(&manual, &yaml).unwrap();
+            let before = load_resolved(&settings, "default").unwrap();
+            let leaf = b"agents: {capture_intake: capture_distillation}";
+            let (name, profiles) = import_profile(&settings, "my-profile.conf", leaf).unwrap();
+            assert_eq!(name, "my-profile");
+            assert!(profiles.contains(&name));
+            assert!(profiles.contains(&"manual".to_string()));
+            assert_eq!(fs::read_to_string(&manual).unwrap(), yaml);
+            assert_eq!(
+                fs::read(temp.path().join("imported-profiles/my-profile.conf")).unwrap(),
+                leaf
+            );
+            assert!(!settings.exists());
+            let actual = load_resolved(&settings, &name).unwrap();
+            let mut expected = before.clone();
+            expected
+                .features
+                .insert("capture_intake".into(), "capture_distillation".into());
+            assert_eq!(actual, expected);
+            assert_eq!(resolve(&settings).unwrap(), before);
+            crate::native::settings::save_agent_profile(
+                &settings,
+                &serde_json::json!({"agentProfile":name}),
+            )
+            .unwrap();
+            assert_eq!(resolve(&settings).unwrap(), actual);
+            // Reload solely from persisted files; the explicit parent still
+            // inherits the remaining 13-feature map.
+            let (child, _) = import_profile(&settings, "child.conf", b"extends: my-profile\nagents: {task_refinement_preview: reference_aware_preview_fast_workflow}").unwrap();
+            assert!(load_resolved(&settings, &child)
+                .unwrap()
+                .fast_preview_enabled()
+                .unwrap());
+            assert_eq!(
+                load_resolved(&settings, &child).unwrap().features["capture_intake"],
+                "capture_distillation"
+            );
+            assert_eq!(resolve(&settings).unwrap(), actual);
+        }
+    }
+
+    #[test]
+    fn settings_import_rejects_invalid_without_mutation_and_protects_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let valid = b"agents: {}";
+        for (name, bytes) in [
+            ("default.conf", valid.as_slice()),
+            ("fast.conf", valid.as_slice()),
+            ("../intruder.conf", valid.as_slice()),
+            ("CON.conf", valid.as_slice()),
+            ("con.conf", valid.as_slice()),
+            ("bad.yaml", valid.as_slice()),
+            ("bad.conf", b"version: 4\nprofiles: {}"),
+            ("bad.conf", b"import: ../outside.conf"),
+            ("bad.conf", b"extends: bad"),
+            ("bad.conf", b"extends: missing"),
+            ("bad.conf", b"agents: {report_verifier: report_verifier}"),
+            ("bad.conf", b"agents: {capture_intake: report_cleanup}"),
+            ("bad.conf", b"agents: {capture_intake: missing}"),
+            ("bad.conf", b"agents: {capture_intake: null}"),
+            ("bad.conf", b"agents: {capture_intake: capture_distillation, capture_intake: capture_distillation}"),
+            ("bad.conf", &[0xff]),
+        ] {
+            assert!(import_profile(&settings, name, bytes).is_err(), "{name}: {:?}", bytes);
+            assert!(!temp.path().join(MANAGED_REGISTRY).exists());
+            assert!(!temp.path().join(MANAGED_DIRECTORY).exists());
+        }
+        assert!(import_profile(
+            &settings,
+            "bad.conf",
+            &vec![b' '; MAX_CONFIG_BYTES as usize + 1]
+        )
+        .is_err());
+        fs::write(
+            temp.path().join("agents.conf"),
+            "version: 3\nprofiles: {manual: {agents: {}}}",
+        )
+        .unwrap();
+        assert!(import_profile(&settings, "manual.conf", valid).is_err());
+        import_profile(&settings, "example.conf", valid).unwrap();
+        let registry = fs::read(temp.path().join(MANAGED_REGISTRY)).unwrap();
+        let existing = temp.path().join("imported-profiles/example.conf");
+        assert!(import_profile(&settings, "example.conf", b"extends: fast").is_err());
+        assert_eq!(fs::read(existing).unwrap(), valid);
+        assert_eq!(
+            fs::read(temp.path().join(MANAGED_REGISTRY)).unwrap(),
+            registry
+        );
+        assert_eq!(
+            resolve(&settings).unwrap(),
+            load_resolved(&settings, "default").unwrap()
+        );
     }
 
     #[test]

@@ -64,6 +64,49 @@ describe('Chat connection scopes',()=>{
     await waitFor(() => expect(request).toHaveBeenCalledWith({path:'/settings/agent-profile',method:'PUT',body:JSON.stringify({agentProfile:'default'})}));
   });
 
+  it('opens a profile picker, handles cancellation and rejection, and requires saving a successful import', async () => {
+    let imported = false;
+    const request = vi.fn().mockImplementation((input: {path:string; method?:string; body?:string}) => {
+      if (input.path === '/settings/agent-profile/import') {
+        const {filename} = JSON.parse(input.body!);
+        imported = filename === 'custom.conf';
+        return Promise.resolve({ok: imported, json: async () => imported
+          ? {agentProfile:'default',profiles:['default','fast','custom'],importedProfile:'custom'}
+          : {detail:'Unknown feature'}});
+      }
+      if (input.path === '/settings/agent-profile') return Promise.resolve({ok:true,json:async()=>({agentProfile:input.method==='PUT'?'custom':'default',profiles: imported?['default','fast','custom']:['default','fast']})});
+      return Promise.resolve({ok:true,json:async()=>({connections:[]})});
+    });
+    window.llmWikiApplication = {request};
+    document.documentElement.lang = 'en';
+    render(<SettingsView active />);
+    const select = screen.getByLabelText('Agent profile');
+    const importButton = screen.getByRole('button',{name:'Import .conf'});
+    const picker = screen.getByLabelText('Import .conf') as HTMLInputElement;
+    const save = screen.getByRole('button',{name:'Save agent profile'});
+    await waitFor(()=>expect(importButton).toBeEnabled());
+    const nativePicker = vi.spyOn(picker,'click');
+    fireEvent.click(importButton);
+    expect(nativePicker).toHaveBeenCalledOnce();
+    expect(picker).toHaveAttribute('accept','.conf');
+    fireEvent.change(picker,{target:{files:[]}});
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/settings/agent-profile/import'}));
+    fireEvent.change(picker,{target:{files:[new File(['agents: {}'],'bad.conf')]}});
+    expect(await screen.findByText('Could not import profile. Current profile is unchanged.')).toBeInTheDocument();
+    expect(screen.getByText('Unknown feature')).toBeInTheDocument();
+    expect(select).toHaveValue('default');
+    expect(save).toBeDisabled();
+    fireEvent.change(picker,{target:{files:[new File(['agents: {}'],'custom.conf')]}});
+    expect(await screen.findByText('Profile imported and selected. Save to activate it.')).toBeInTheDocument();
+    expect(select).toHaveValue('custom');
+    expect(save).toBeEnabled();
+    expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/settings/agent-profile',method:'PUT'}));
+    expect(request).toHaveBeenCalledWith({path:'/settings/agent-profile/import',method:'POST',body:JSON.stringify({filename:'custom.conf',data:btoa('agents: {}')})});
+    fireEvent.click(save);
+    await waitFor(()=>expect(request).toHaveBeenCalledWith({path:'/settings/agent-profile',method:'PUT',body:JSON.stringify({agentProfile:'custom'})}));
+    expect(await screen.findByText('Agent profile saved. Applies to new refinements.')).toBeInTheDocument();
+  });
+
   it('shows localized agent profile copy and permits retry after a malformed config', async () => {
     let attempts = 0;
     const request = vi.fn().mockImplementation((input: { path: string; method?: string }) => {
