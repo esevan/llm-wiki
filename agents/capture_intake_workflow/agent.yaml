@@ -1,0 +1,9 @@
+id: capture_intake_workflow
+type: workflow
+feature: capture_intake
+contract: capture_distillation
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: capture_distillation

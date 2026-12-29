@@ -1,8 +1,8 @@
 //! A bounded declarative workflow runner. Declarations select agents and the
 //! native handlers that a calling domain explicitly allows. A declaration
 //! cannot introduce executable code or bypass native persistence/validation.
-use serde::Deserialize;
-use std::collections::{HashMap, HashSet};
+use serde::{Deserialize, Deserializer};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,17 +14,30 @@ pub(crate) struct Workflow {
     pub contract: String,
     pub contract_version: u32,
     steps: Vec<Step>,
+    #[serde(default)]
+    pub subworkflows: BTreeMap<String, String>,
+    #[serde(default)]
+    pub feature: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Step {
     pub id: String,
-    pub agent: Option<String>,
+    // Outer Option distinguishes an omitted field from explicit YAML null.
+    #[serde(default, deserialize_with = "present_agent")]
+    agent: Option<Option<String>>,
+    operation: Option<String>,
     pub native: Option<String>,
     #[serde(default)]
     pub depends_on: Vec<String>,
     pub when: Option<String>,
+}
+
+fn present_agent<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(Some)
 }
 
 fn identifier(value: &str) -> bool {
@@ -46,10 +59,16 @@ impl Workflow {
         let contract = super::contracts::get(&workflow.contract, workflow.contract_version)?;
         if !identifier(&workflow.id)
             || workflow.kind != super::AgentKind::Workflow
-            || contract.output.format != super::ResponseKind::NativeWorkflow
+            || (contract.output.format != super::ResponseKind::NativeWorkflow
+                && workflow.feature.is_none())
+            || workflow.feature.as_ref().is_some_and(|id| !identifier(id))
             || workflow.version == 0
             || workflow.steps.is_empty()
             || workflow.steps.len() > 64
+            || workflow
+                .subworkflows
+                .iter()
+                .any(|(operation, agent)| !identifier(operation) || !identifier(agent))
         {
             return Err("invalid_workflow_header".into());
         }
@@ -58,9 +77,15 @@ impl Workflow {
             if !identifier(&step.id) || !ids.insert(step.id.clone()) {
                 return Err(format!("invalid_workflow_step: {}", step.id));
             }
-            match (&step.agent, &step.native) {
-                (Some(agent), None) if identifier(agent) => {}
-                (None, Some(native)) if identifier(native) => {}
+            match (&step.agent, &step.native, &step.operation) {
+                (Some(Some(agent)), None, operation)
+                    if identifier(agent) && operation.as_ref().is_none_or(|id| identifier(id)) => {}
+                (Some(None), None, Some(operation))
+                    if identifier(operation)
+                        && super::contracts::all()
+                            .get(operation)
+                            .is_some_and(|contract| contract.disabled_output.is_some()) => {}
+                (None, Some(native), None) if identifier(native) => {}
                 _ => return Err(format!("invalid_workflow_handler: {}", step.id)),
             }
         }
@@ -102,9 +127,15 @@ impl Workflow {
     ) -> Result<Self, String> {
         let workflow = Self::manifest(declaration)?;
         for step in &workflow.steps {
-            match (&step.agent, &step.native) {
-                (Some(agent), None) if super::instructions(agent).is_ok() => {}
-                (None, Some(native)) if allowed_native.contains(&native.as_str()) => {}
+            match (&step.agent, &step.native, &step.operation) {
+                (Some(Some(agent)), None, operation)
+                    if super::instructions(agent).is_ok()
+                        && operation.as_ref().is_none_or(|operation| {
+                            super::agent_contract(agent)
+                                .is_ok_and(|(actual, _, _)| actual == operation)
+                        }) => {}
+                (Some(None), None, Some(_)) => {} // Already checked the declared neutral contract.
+                (None, Some(native), None) if allowed_native.contains(&native.as_str()) => {}
                 _ => return Err(format!("invalid_workflow_handler: {}", step.id)),
             }
             if step
@@ -126,8 +157,33 @@ impl Workflow {
 impl Step {
     pub(crate) fn agent_id(&self) -> Result<&str, String> {
         self.agent
-            .as_deref()
+            .as_ref()
+            .and_then(|agent| agent.as_deref())
             .ok_or_else(|| format!("workflow_agent_required: {}", self.id))
+    }
+
+    /// A disabled agent must carry the native stage's expected operation
+    /// identity; never substitute another operation's neutral result.
+    pub(crate) fn disabled_output(
+        &self,
+        expected: &str,
+    ) -> Result<Option<serde_json::Value>, String> {
+        if self.agent == Some(None) {
+            if self.operation.as_deref() != Some(expected) {
+                return Err(format!("workflow_disabled_operation_mismatch: {}", self.id));
+            }
+            let value = super::contracts::all()
+                .get(expected)
+                .and_then(|contract| contract.disabled_output.clone())
+                .ok_or_else(|| format!("workflow_disabled_operation_required: {}", self.id))?;
+            Ok(Some(value))
+        } else {
+            let agent = self.agent_id()?;
+            if super::agent_contract(agent)?.0 != expected {
+                return Err(format!("workflow_agent_operation_mismatch: {}", self.id));
+            }
+            Ok(None)
+        }
     }
 
     pub(crate) fn native_id(&self) -> Result<&str, String> {
@@ -152,6 +208,40 @@ impl Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nullable_steps_require_explicit_null_and_a_safe_operation() {
+        let graph = |entry: &str| {
+            format!(
+            "id: example\ntype: workflow\ncontract: report_task\ncontract_version: 1\nversion: 1\nsteps:\n  - id: verify\n{entry}"
+        )
+        };
+        let workflow = Workflow::parse_for(
+            &graph("    operation: report_verifier\n    agent: null"),
+            &[],
+            &[],
+        )
+        .unwrap();
+        let step = &workflow.steps()[0];
+        assert_eq!(
+            step.disabled_output("report_verifier").unwrap(),
+            Some(serde_json::json!({"confirmedClaimIds":[],"confirmedHeadingBlockIds":[]}))
+        );
+        assert!(step.disabled_output("report_polish").is_err());
+        assert!(step.agent_id().is_err());
+        for entry in [
+            "    operation: report_verifier",
+            "    agent: null",
+            "    operation: report_writer\n    agent: null",
+            "    operation: report_verifier\n    agent: null\n    native: verify",
+            "    operation: report_polish\n    agent: report_verifier",
+        ] {
+            assert!(
+                Workflow::parse_for(&graph(entry), &[], &[]).is_err(),
+                "{entry}"
+            );
+        }
+    }
 
     const VALID: &str = r#"
 id: example

@@ -1,0 +1,9 @@
+id: report_cleanup_workflow
+type: workflow
+feature: report_cleanup
+contract: report_cleanup
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: report_cleanup

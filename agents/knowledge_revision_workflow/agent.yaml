@@ -1,0 +1,9 @@
+id: knowledge_revision_workflow
+type: workflow
+feature: knowledge_revision
+contract: knowledge_revision_chat
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: knowledge_revision_chat

@@ -1,0 +1,9 @@
+id: image_summary_workflow
+type: workflow
+feature: image_summary
+contract: image_summary
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: image_summary

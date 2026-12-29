@@ -3,6 +3,8 @@ type: workflow
 contract: report_generation
 contract_version: 1
 version: 1
+subworkflows:
+  report_task: report_task_workflow
 steps:
   - id: compress
     agent: report_compression

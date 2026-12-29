@@ -306,7 +306,7 @@ async fn live_complex_workflow_benchmark() {
     let profiles =
         std::env::var("BENCH_WORKFLOW_PROFILES").unwrap_or_else(|_| "default,fast".into());
     for profile in profiles.split(',') {
-        if selected("reference_aware_preview") {
+        if matches!(profile, "default" | "fast") && selected("reference_aware_preview") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             let at = start();
@@ -343,7 +343,7 @@ async fn live_complex_workflow_benchmark() {
                 let _ = wait_investigation(&app, &session).await;
             }
         }
-        if selected("refinement_turn") {
+        if matches!(profile, "default" | "fast") && selected("refinement_turn") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             let at = start();
@@ -376,11 +376,9 @@ async fn live_complex_workflow_benchmark() {
                 let _ = wait_investigation(&app, &session).await;
             }
         }
-        // These routes have identical mappings in both profiles: benchmark once.
-        if profile != "default" {
-            continue;
-        }
-        if selected("reference_aware_investigation") {
+        // Shared feature routes: measure once. The lean report profile changes
+        // only report generation and does not repeat unrelated features.
+        if profile == "default" && selected("reference_aware_investigation") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             reference_aware_workbench::bench_seed_preview(&app.db_path,&session,&json!({"title":fact("title"),"description":fact("capture"),"background":"Earlier 48-meal quote superseded","goal":"Get confirmed quote and dietary labels","scope":"Planning only","nonGoals":"No order or payment","constraints":["Finance written approval required","Maximum $720 including fees and tax"],"completionCriteria":["Written quote and confirmed dietary overlap"],"initialApproach":["Query workshop catering approval policy"],"assumptions":[]})).unwrap();
@@ -420,7 +418,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if selected("knowledge_draft") {
+        if profile == "default" && selected("knowledge_draft") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let at = start();
             let input = json!({"title":fact("title"),"capture":fact("capture"),"logs":[fact("log1"),fact("log2"),fact("log3")],"completion":fact("completion")});
@@ -447,7 +445,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if selected("report_generation") {
+        if matches!(profile, "default" | "lean_report") && selected("report_generation") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             add_task(&app, "workshop", true);
             let at = start();
@@ -455,7 +453,15 @@ async fn live_complex_workflow_benchmark() {
             let input = json!({"request":request,"title":fact("title"),"capture":fact("capture"),"logs":[fact("log1"),fact("log2"),fact("log3")],"completion":fact("completion")});
             match report_generation(&app, request).await {
                 Ok(v) => {
-                    let status = status_of_job(&v);
+                    let mut status = status_of_job(&v);
+                    // A terminal successful job may have no report content;
+                    // retain that actual feature outcome rather than calling it success.
+                    if status == "completed" && v["report"]["stage"] != "saved" {
+                        status = v["report"]["stage"]
+                            .as_str()
+                            .unwrap_or("missing_report")
+                            .to_owned();
+                    }
                     emit(&model, profile, "report_generation", at, input, &status, v);
                 }
                 Err(e) => emit(

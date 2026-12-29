@@ -1,0 +1,9 @@
+id: notepad_organization_workflow
+type: workflow
+feature: notepad_organization
+contract: notepad_organization
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: notepad_organization

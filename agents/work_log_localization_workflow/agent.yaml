@@ -1,0 +1,9 @@
+id: work_log_localization_workflow
+type: workflow
+feature: work_log_localization
+contract: derived_translation
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: derived_translation

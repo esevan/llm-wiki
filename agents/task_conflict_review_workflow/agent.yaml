@@ -1,0 +1,9 @@
+id: task_conflict_review_workflow
+type: workflow
+feature: task_conflict_review
+contract: conflict_review
+contract_version: 1
+version: 1
+steps:
+  - id: generate
+    agent: conflict_review

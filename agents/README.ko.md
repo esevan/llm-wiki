@@ -82,30 +82,44 @@ Knowledge 작성, 보고서 Task 작성·검증, 보고서 생성입니다.
 
 ## 라우팅 프로필
 
+[agents.conf](../agents.conf) 버전 3에서는 사용자 관점의 AI 기능 13개만 설정합니다.
+기본 프로필은 모든 기능에 Workflow Agent를 연결합니다. 내부 논리 작업 계약 50개는
+구현 인터페이스로 남지만 프로필 설정 키는 아닙니다. 공개 기능 밖의 native 보조
+경로는 기존 내장 구현을 사용합니다.
+
 ```yaml
-version: 2
+version: 3
 profiles:
-  default:
-    agents:
-      capture_distillation: capture_distillation
-      reference_aware_preview: reference_aware_preview_workflow
-  fast:
+  custom:
     extends: default
     agents:
-      reference_aware_preview: reference_aware_preview_fast_workflow
+      capture_intake: capture_distillation
+      task_refinement_preview: reference_aware_preview_fast_workflow
+  lean_report:
+    extends: default
+    agents:
+      report_generation: report_generation_lean_workflow
 ```
 
+단순 기능은 단일 단계 Workflow를 동일한 입력/출력 계약의 원자 Agent로 교체할
+수 있습니다. 이 Wrapper는 native 처리의 모델 연결을 결정하며 기존 작업 스케줄링,
+조건 분기, 트랜잭션 보호를 대체하지 않습니다. 복합 기능은 native가 지원하는
+Workflow를 선택합니다. 보고서 Workflow는 `subworkflows`로 Task 보고서 Workflow를
+선택합니다. 선택적 모델 단계는 `operation: report_polish`, `agent: null`로
+비활성화할 수 있고 타입에 맞는 중립 출력으로 대체됩니다. 검증 단계가 비활성화된
+경우 모델 주장을 승인하는 대신 제외하며 native 증거 검증과 저장 보호는 유지됩니다.
+
 설정 파일 옆의 선택적 agents.conf가 내장 프로필을 덮어씁니다. AI 설정에서
-프로필을 다시 불러온 후 선택·저장합니다. 기존 버전 1의 Agent/Workflow 맵도
-파일 변경 없이 메모리에서 변환합니다. 기존 원자 Agent `knowledge_draft`는
-논리 작업 `knowledge_draft_generation`으로, 복합 작업은 `knowledge_draft`로
-유지합니다. 알 수 없거나 비호환인 Agent, 프로필 상속 순환은 설정 오류가 됩니다.
+프로필을 다시 불러온 후 선택·저장합니다. 버전 1 및 2는 파일 변경 없이
+메모리에서 변환합니다. 기존의 유효한 동일 ID 매핑은 제거하고 지원하는 다듬기
+변형 선택은 유지합니다. 알 수 없거나 비호환인 기능·Agent는 설정 오류가 됩니다.
 
 Fast는 실험 기능입니다. 검색이 필요 없는 초안은 모델 1회 호출로 생성할 수 있지만
 명시적 참조 및 필요 검색은 기존 검색·최종화 경로를 따릅니다. 잘못된 실험 결과는
 기존 경로로 돌아가며 canonical Task에 적용하지 않습니다. 실제 실행된 prompt ID·버전은
 기존 방식대로 저장합니다.
 
-동일한 계약만으로 임의 Agent 교체를 보장하지 않습니다. 기존 원자 작업은 typed
-출처 및 의미 검증 때문에 구체적 ID를 유지하고 복합 작업은 명시적으로 지원하는
-Workflow 변형만 선택합니다. 현재 Fast는 실제 지원하는 교체 경로입니다.
+동일한 계약만으로 임의 Agent 교체를 보장하지 않습니다. 기존 원자 작업은 출처 및
+의미 검증을 위해 구체적인 PromptId를 유지하고 복합 작업은 명시적으로 지원하는
+Workflow 변형만 선택합니다. 임의 native 그래프 교체나 등록되지 않은 코드 실행은
+지원하지 않습니다.

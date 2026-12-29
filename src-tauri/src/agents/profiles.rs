@@ -1,6 +1,8 @@
 //! Versioned profile routing. Settings select one profile; configuration may only
-//! choose IDs already registered for the same native contract.
-use super::{agent_contract, workflow_declaration, AgentKind};
+//! select user-facing features. Native helpers are implementation details.
+use super::{
+    agent_contract, contracts, workflow::Workflow, workflow_declaration, AgentKind, ResponseKind,
+};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -32,7 +34,76 @@ struct Profile {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct AgentRoutes {
+    // The public routing surface and resolved native implementation slots are
+    // separate. The latter is not read directly from v3 settings.
+    features: BTreeMap<String, String>,
     agents: BTreeMap<String, String>,
+}
+
+/// A feature name is stable independently of native adapter names. Existing
+/// native domain runners own their request/result contracts and safety gates.
+const FEATURES: &[(&str, &str)] = &[
+    ("task_refinement_preview", "reference_aware_preview"),
+    ("task_refinement_turn", "refinement_turn"),
+    (
+        "task_reference_investigation",
+        "reference_aware_investigation",
+    ),
+    ("knowledge_draft", "knowledge_draft"),
+    ("report_generation", "report_generation"),
+    ("capture_intake", "capture_distillation"),
+    ("notepad_organization", "notepad_organization"),
+    ("task_conflict_review", "conflict_review"),
+    ("image_summary", "image_summary"),
+    ("task_history_distillation", "run_report_distillation"),
+    ("knowledge_revision", "knowledge_revision_chat"),
+    ("report_cleanup", "report_cleanup"),
+    ("work_log_localization", "derived_translation"),
+];
+
+fn feature_contract(feature: &str) -> Option<&'static str> {
+    FEATURES
+        .iter()
+        .find(|(name, _)| *name == feature)
+        .map(|(_, contract)| *contract)
+}
+
+fn legacy_native_defaults() -> BTreeMap<String, String> {
+    contracts::all()
+        .iter()
+        .map(|(id, contract)| {
+            let implementation = match (id.as_str(), contract.output.format) {
+                ("knowledge_draft_generation", _) => "knowledge_draft".to_owned(),
+                (_, ResponseKind::NativeWorkflow) => format!("{id}_workflow"),
+                _ => id.clone(),
+            };
+            (id.clone(), implementation)
+        })
+        .collect()
+}
+
+/// v1/v2 accepted only identity native bindings except the preview variants.
+/// Remove those redundant identities in memory, preserving profile names,
+/// inheritance and the supported experimental preview choice.
+fn migrate_legacy_profile(
+    agents: BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let native = legacy_native_defaults();
+    let mut features = BTreeMap::new();
+    for (slot, id) in agents {
+        let baseline = native
+            .get(&slot)
+            .ok_or_else(|| format!("unknown agent operation '{slot}'"))?;
+        if !legacy_agent_compatible(&slot, baseline, &id)? {
+            return Err(format!(
+                "agent '{id}' is incompatible with operation '{slot}'"
+            ));
+        }
+        if slot == "reference_aware_preview" {
+            features.insert("task_refinement_preview".into(), id);
+        }
+    }
+    Ok(features)
 }
 
 // Knowledge's standalone generation adapter is not the compound operation
@@ -87,9 +158,9 @@ fn profile_name_valid(value: &str) -> bool {
 fn parse(text: &str, location: &str) -> Result<Config, String> {
     let mut config: Config =
         serde_yaml::from_str(text).map_err(|e| format!("agents.conf ({location}): {e}"))?;
-    if !matches!(config.version, 1 | 2) {
+    if !matches!(config.version, 1 | 2 | 3) {
         return Err(format!(
-            "agents.conf ({location}): unsupported version {}; expected 1 or 2",
+            "agents.conf ({location}): unsupported version {}; expected 1, 2 or 3",
             config.version
         ));
     }
@@ -115,7 +186,13 @@ fn parse(text: &str, location: &str) -> Result<Config, String> {
                 }
             }
         } else if profile.workflows.is_some() {
-            return Err(format!("agents.conf ({location}): version 2 uses only agents; workflows is a version 1 field"));
+            return Err(format!(
+                "agents.conf ({location}): workflows is a version 1 field"
+            ));
+        }
+        if config.version < 3 {
+            profile.agents = migrate_legacy_profile(std::mem::take(&mut profile.agents))
+                .map_err(|e| format!("agents.conf ({location}): {e}"))?;
         }
     }
     Ok(config)
@@ -175,7 +252,7 @@ fn extend_profiles(builtin: &mut Config, overlay: Config) -> Result<(), String> 
 /// agent. A matching schema/field list does not authorize a different native
 /// execution graph: preserve the existing exact PromptId/provenance and domain
 /// handler invariants until that operation supplies a general executor.
-fn agent_compatible(slot: &str, baseline_id: &str, candidate: &str) -> Result<bool, String> {
+fn legacy_agent_compatible(slot: &str, baseline_id: &str, candidate: &str) -> Result<bool, String> {
     let baseline = agent_contract(baseline_id)?;
     let replacement = agent_contract(candidate)?;
     if baseline.0 != slot || baseline != replacement {
@@ -191,9 +268,120 @@ fn agent_compatible(slot: &str, baseline_id: &str, candidate: &str) -> Result<bo
     })
 }
 
+/// Resolve only the public feature bindings. For a single native model adapter
+/// a workflow wrapper and its exact compatible atomic implementation are
+/// interchangeable. Composite native handlers require a supported graph:
+/// choosing an arbitrary graph would bypass persistence/provenance checks.
+fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, String> {
+    let mut agents = legacy_native_defaults();
+    if features.len() != FEATURES.len() {
+        return Err("agents.conf: all 13 feature routes must be configured".into());
+    }
+    for (feature, candidate) in &features {
+        let contract_id = feature_contract(feature)
+            .ok_or_else(|| format!("agents.conf: unknown feature '{feature}'"))?;
+        let spec = contracts::all()
+            .get(contract_id)
+            .ok_or("missing feature contract")?;
+        let (actual, version, kind) = agent_contract(candidate)?;
+        if (actual, version) != (contract_id, spec.version) {
+            return Err(format!(
+                "agents.conf: agent '{candidate}' is incompatible with feature '{feature}'"
+            ));
+        }
+        let baseline = agents
+            .get(contract_id)
+            .ok_or("missing native implementation")?
+            .clone();
+        if spec.output.format == ResponseKind::NativeWorkflow {
+            let compatible = match contract_id {
+                "reference_aware_preview" => matches!(
+                    candidate.as_str(),
+                    "reference_aware_preview_workflow" | "reference_aware_preview_fast_workflow"
+                ),
+                "report_generation" => matches!(
+                    candidate.as_str(),
+                    "report_generation_workflow" | "report_generation_lean_workflow"
+                ),
+                _ => *candidate == baseline,
+            };
+            if kind != AgentKind::Workflow || !compatible {
+                return Err(format!(
+                    "agents.conf: incompatible native workflow for feature '{feature}'"
+                ));
+            }
+            let graph = Workflow::manifest(workflow_declaration(candidate)?)?;
+            if contract_id == "report_generation" {
+                let nested = graph
+                    .subworkflows
+                    .get("report_task")
+                    .ok_or("report generation requires a report task workflow")?;
+                if graph.subworkflows.len() != 1
+                    || !matches!(
+                        nested.as_str(),
+                        "report_task_workflow" | "report_task_lean_workflow"
+                    )
+                    || agent_contract(nested)? != ("report_task", 1, AgentKind::Workflow)
+                {
+                    return Err("invalid report task subworkflow".into());
+                }
+                agents.insert("report_task".into(), nested.clone());
+            } else if !graph.subworkflows.is_empty() {
+                return Err(format!("unsupported subworkflow for feature '{feature}'"));
+            }
+            agents.insert(contract_id.into(), candidate.clone());
+            continue;
+        }
+        if kind == AgentKind::Atomic {
+            // Typed legacy calls must preserve PromptId. The history feature
+            // is compound, so it cannot omit its native increment/refresh.
+            if feature == "task_history_distillation" || *candidate != baseline {
+                return Err(format!(
+                    "agents.conf: incompatible atomic implementation for feature '{feature}'"
+                ));
+            }
+            agents.insert(contract_id.into(), candidate.clone());
+            continue;
+        }
+        let graph = Workflow::manifest(workflow_declaration(candidate)?)?;
+        if graph.feature.as_deref() != Some(feature) || !graph.subworkflows.is_empty() {
+            return Err(format!(
+                "agents.conf: incompatible workflow wrapper for feature '{feature}'"
+            ));
+        }
+        let steps = graph.steps();
+        if feature == "task_history_distillation" {
+            // These are durable native paths, not arbitrary model calls.
+            if steps.len() != 3
+                || steps[0].id != "generate"
+                || steps[0].agent_id()? != baseline
+                || steps[1].id != "increment"
+                || steps[1].native_id()? != "apply_task_journey_increment"
+                || steps[1].depends_on != ["generate"]
+                || steps[2].id != "refresh_lineage"
+                || steps[2].agent_id()? != "task_journey"
+                || steps[2].when.as_deref() != Some("lineage_refresh")
+            {
+                return Err("invalid task history workflow declaration".into());
+            }
+            agents.insert("task_journey".into(), steps[2].agent_id()?.into());
+        } else if steps.len() != 1
+            || steps[0].agent_id()? != baseline
+            || steps[0].when.is_some()
+            || !steps[0].depends_on.is_empty()
+        {
+            return Err(format!(
+                "agents.conf: incompatible one-step workflow for feature '{feature}'"
+            ));
+        }
+        agents.insert(contract_id.into(), steps[0].agent_id()?.into());
+    }
+    Ok(AgentRoutes { features, agents })
+}
+
 fn inherited_routes(
     profiles: &BTreeMap<String, Profile>,
-    defaults: &AgentRoutes,
+    defaults: &BTreeMap<String, String>,
     name: &str,
     stack: &mut Vec<String>,
     resolved: &mut BTreeMap<String, AgentRoutes>,
@@ -212,27 +400,22 @@ fn inherited_routes(
         .get(name)
         .ok_or_else(|| format!("agents.conf: unknown inherited profile '{name}'"))?;
     stack.push(name.into());
-
-    // The embedded default is the immutable contract baseline. Non-default
-    // profiles without an explicit parent inherit the effective default.
-    let mut routes = if let Some(parent) = profile.extends.as_deref() {
-        inherited_routes(profiles, defaults, parent, stack, resolved)?
+    let mut features = if let Some(parent) = profile.extends.as_deref() {
+        inherited_routes(profiles, defaults, parent, stack, resolved)?.features
     } else if name != "default" {
-        inherited_routes(profiles, defaults, "default", stack, resolved)?
+        inherited_routes(profiles, defaults, "default", stack, resolved)?.features
     } else {
         defaults.clone()
     };
-    for (slot, candidate) in &profile.agents {
-        let baseline = defaults.agents.get(slot).ok_or_else(|| {
-            format!("agents.conf: profile '{name}' has unknown agent operation '{slot}'")
-        })?;
-        if !agent_compatible(slot, baseline, candidate)? {
+    for (feature, candidate) in &profile.agents {
+        if feature_contract(feature).is_none() {
             return Err(format!(
-                "agents.conf: profile '{name}' agent '{candidate}' is incompatible with operation '{slot}'"
+                "agents.conf: profile '{name}' has unknown feature '{feature}'"
             ));
         }
-        routes.agents.insert(slot.clone(), candidate.clone());
+        features.insert(feature.clone(), candidate.clone());
     }
+    let routes = compile_routes(features)?;
     stack.pop();
     resolved.insert(name.into(), routes.clone());
     Ok(routes)
@@ -240,17 +423,15 @@ fn inherited_routes(
 
 fn load_profiles(config_override: Option<&str>) -> Result<BTreeMap<String, AgentRoutes>, String> {
     let mut config = parse(DEFAULT_CONFIG, "built-in")?;
-    let embedded_default = config
+    let defaults = config
         .profiles
         .get("default")
-        .ok_or_else(|| "agents.conf: built-in default profile missing".to_string())?;
-    let defaults = AgentRoutes {
-        agents: embedded_default.agents.clone(),
-    };
+        .ok_or_else(|| "agents.conf: built-in default profile missing".to_string())?
+        .agents
+        .clone();
     if let Some(text) = config_override {
         extend_profiles(&mut config, parse(text, "local override")?)?;
     }
-
     let mut resolved = BTreeMap::new();
     for name in config.profiles.keys() {
         if !profile_name_valid(name) {
@@ -293,7 +474,11 @@ mod tests {
         let profiles = load_profiles(None).unwrap();
         let default = &profiles["default"];
         let fast = &profiles["fast"];
-        assert_eq!(default.agents.len(), super::super::BUILTIN_AGENTS.len() - 1); // Fast variant
+        assert_eq!(default.features.len(), 13);
+        for selected in default.features.values() {
+            assert_eq!(agent_contract(selected).unwrap().2, AgentKind::Workflow);
+        }
+        assert_eq!(default.agents.len(), contracts::all().len());
         for &(id, _, prompt) in super::super::BUILTIN_AGENTS {
             if prompt.is_some() {
                 assert_eq!(default.atomic_agent(id).unwrap(), id);
@@ -328,7 +513,10 @@ mod tests {
     fn local_v1_override_migrates_in_memory_and_v2_uses_one_agent_map() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("settings.json");
-        assert_eq!(available_profiles(&settings).unwrap(), ["default", "fast"]);
+        assert_eq!(
+            available_profiles(&settings).unwrap(),
+            ["default", "fast", "lean_report"]
+        );
         let legacy = r#"
 version: 1
 profiles:
@@ -347,7 +535,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "mid", "office", "simple"]
+            ["default", "fast", "lean_report", "mid", "office", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
@@ -378,6 +566,44 @@ profiles:
         assert!(load_resolved(&settings, "unknown")
             .unwrap_err()
             .contains("unknown selected profile"));
+    }
+
+    #[test]
+    fn v3_profiles_choose_features_not_internal_slots() {
+        let profiles = load_profiles(Some(
+            r#"
+version: 3
+profiles:
+  atomic_capture:
+    agents:
+      capture_intake: capture_distillation
+"#,
+        ))
+        .unwrap();
+        let default = &profiles["default"];
+        let atomic = &profiles["atomic_capture"];
+        assert_eq!(atomic.features["capture_intake"], "capture_distillation");
+        assert_eq!(default.agents, atomic.agents);
+        let lean = &profiles["lean_report"];
+        assert_eq!(
+            lean.workflow("report_generation").unwrap(),
+            "report_generation_lean_workflow"
+        );
+        assert_eq!(
+            lean.workflow("report_task").unwrap(),
+            "report_task_lean_workflow"
+        );
+        assert_eq!(
+            default.workflow("report_task").unwrap(),
+            "report_task_workflow"
+        );
+        for invalid in [
+            "version: 3\nprofiles:\n  broken:\n    agents: {report_verifier: report_verifier}",
+            "version: 3\nprofiles:\n  broken:\n    agents: {capture_intake: report_cleanup}",
+            "version: 3\nprofiles:\n  broken:\n    agents: {report_generation: report_task_workflow}",
+        ] {
+            assert!(load_profiles(Some(invalid)).is_err(), "{invalid}");
+        }
     }
 
     #[test]

@@ -198,6 +198,9 @@ async fn model_json<T: serde::de::DeserializeOwned>(
     context: Value,
     token: &CancellationToken,
 ) -> Result<T, String> {
+    if token.is_cancelled() {
+        return Err("generation_cancelled".into());
+    }
     let controller = AgentController::for_agent(settings_path, agent_id)
         .map_err(|_| "provider_configuration_required")?;
     let mut context = context;
@@ -238,6 +241,25 @@ async fn model_json<T: serde::de::DeserializeOwned>(
         return Err(stage.invalid("oversized_content"));
     }
     serde_json::from_str(raw).map_err(|_| stage.invalid("content_schema"))
+}
+
+// Optional workflow steps retain their operation contract even when their
+// implementation is null. Native guards continue to consume the typed result.
+async fn model_step_json<T: serde::de::DeserializeOwned>(
+    settings_path: &Path,
+    step: &agents::workflow::Step,
+    operation: &str,
+    stage: ResponseStage,
+    context: Value,
+    token: &CancellationToken,
+) -> Result<T, String> {
+    if token.is_cancelled() {
+        return Err("generation_cancelled".into());
+    }
+    if let Some(output) = step.disabled_output(operation)? {
+        return serde_json::from_value(output).map_err(|_| stage.invalid("content_schema"));
+    }
+    model_json(settings_path, step.agent_id()?, stage, context, token).await
 }
 
 #[derive(serde::Deserialize)]
@@ -533,7 +555,7 @@ async fn write_and_verify_task(
                             ))
                     })
                     .collect::<Vec<_>>();
-                let verified: Verification = model_json(settings_path,step.agent_id()?,ResponseStage::Verification,json!({
+                let verified: Verification = model_step_json(settings_path,step,"report_verifier",ResponseStage::Verification,json!({
                     "startDate":request.start_date,"endDate":request.end_date,"claims":claims,"sources":model_sources,
                     "locale":request.locale,
                     "headings":headings.iter().map(|(id, task, source, heading)|
@@ -567,7 +589,11 @@ async fn write_and_verify_task(
                                 .first()
                                 .map(|source| source.title.as_str())
                                 .unwrap_or_default(),
-                            "verifier_no_claims",
+                            if step.disabled_output("report_verifier")?.is_some() {
+                                "verifier_disabled"
+                            } else {
+                                "verifier_no_claims"
+                            },
                         ));
                     }
                 }
@@ -879,7 +905,7 @@ impl ReportRun<'_> {
                             notes.push(omission(id, title, "extra_no_scoped_claims"));
                             continue;
                         }
-                        let response: Result<ExtraSelection, _> = model_json(self.settings, step.agent_id()?, ResponseStage::Draft, json!({
+                        let response: Result<ExtraSelection, _> = model_step_json(self.settings, step, "report_extra_selector", ResponseStage::Draft, json!({
                             "locale":request.locale,"audience":request.audience,"tone":request.tone,
                             "blockId":id,"title":title,"instruction":instruction,
                             "approvedClaims":allowed.iter().map(|(id,line,_)| json!({"id":id,"line":line})).collect::<Vec<_>>()
@@ -901,7 +927,14 @@ impl ReportRun<'_> {
                                         block_id: id.clone(),
                                         title: title.clone(),
                                         code: if claim_ids.is_empty() {
-                                            "extra_no_selected_claims"
+                                            if step
+                                                .disabled_output("report_extra_selector")?
+                                                .is_some()
+                                            {
+                                                "extra_selector_disabled"
+                                            } else {
+                                                "extra_no_selected_claims"
+                                            }
                                         } else {
                                             "unsupported_content_omitted"
                                         }
@@ -962,7 +995,7 @@ impl ReportRun<'_> {
                         return Err("invalid_report_workflow_order".into());
                     }
                     self.phase("polish", completed, total)?;
-                    let polish: Result<Polish, _> = model_json(self.settings, step.agent_id()?, ResponseStage::Draft,json!({
+                    let polish: Result<Polish, _> = model_step_json(self.settings, step, "report_polish", ResponseStage::Draft,json!({
                         "locale":request.locale,"audience":request.audience,"tone":request.tone,
                         "sections":candidate.sections.iter().filter(|section| !section.toc).collect::<Vec<_>>(),
                     }), self.token).await;
@@ -975,11 +1008,17 @@ impl ReportRun<'_> {
                         result => {
                             let applied = result
                                 .is_ok_and(|polish| apply_transitions(request, candidate, polish));
-                            if !applied {
+                            let disabled = step.disabled_output("report_polish")?.is_some();
+                            if disabled || !applied {
                                 candidate.review_notes.push(report::ReviewNote {
                                     block_id: String::new(),
                                     title: String::new(),
-                                    code: "polish_skipped".into(),
+                                    code: if disabled {
+                                        "polish_disabled"
+                                    } else {
+                                        "polish_skipped"
+                                    }
+                                    .into(),
                                 });
                             }
                         }
@@ -2739,6 +2778,101 @@ mod tests {
             sent["messages"][0]["content"].as_str().unwrap().trim(),
             agents::operation_prompt("report_writer").unwrap().trim(),
         );
+    }
+
+    #[tokio::test]
+    async fn nullable_verifier_withholds_claims_in_native_report_generation() {
+        let (_root, app) = fixture();
+        let conn = database::open(&app.db_path).unwrap();
+        task_fixture(&conn, "choose", "in_progress");
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('fixture','choose','Verified 12 migrations.','2025-10-01')", []).unwrap();
+        let input = projected_request("choose");
+        let request: Request = serde_json::from_value(input.clone()).unwrap();
+        let sources = WikiEvidenceCollector
+            .collect(&conn, &request, 65_536)
+            .unwrap();
+        let source = sources
+            .iter()
+            .find(|s| s.kind == SourceKind::WorkLog)
+            .unwrap();
+        settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":"lean_report"}))
+            .unwrap();
+        // Only the writer may call the provider. The draft can pass local
+        // quote checking, even when its actual assertion is false.
+        let claim = |id: &str, text: &str| json!({"id":id,"status":"confirmed","kind":"fact","text":text,"sourceId":source.id,"quote":"Verified 12 migrations."});
+        let (base_url, observed) = crate::workflow_foundation::structured_output::test_server::serve(
+            json!({"sections":[{"blockId":"task","heading":"Migration", "claimIds":[],"claims":[claim("supported","Verified 12 migrations."),claim("false","Verified 12 rollbacks.")]}]}),
+            200,
+        ).await;
+        settings::save_provider(
+            &app.settings_path,
+            &json!({"base_url":base_url,"model":"fixture","api_key":"fixture"}),
+        )
+        .unwrap();
+        let id = input["operationId"].as_str().unwrap().to_owned();
+        let response = app
+            .execute_workflow(super::super::NativeOperation {
+                name: "report.generate".into(),
+                input,
+            })
+            .await;
+        assert_eq!(response.status, 200, "{}", response.body);
+        let report = wait_for(&app, &id, "no_reportable_content").await;
+        assert_eq!(report["evidence"], json!([]));
+        assert!(report["markdown"].is_null());
+        assert!(report["reviewNotes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| note["code"] == "verifier_disabled"));
+        let sent = observed.await.unwrap();
+        assert_eq!(
+            sent["messages"][0]["content"].as_str().unwrap().trim(),
+            agents::operation_prompt("report_writer").unwrap().trim()
+        );
+    }
+
+    #[tokio::test]
+    async fn nullable_polish_returns_typed_noop_without_provider_configuration() {
+        let (_root, app) = fixture();
+        let graph = Workflow::parse_for(
+            "id: optional\ntype: workflow\ncontract: report_generation\ncontract_version: 1\nversion: 1\nsteps:\n  - id: polish\n    operation: report_polish\n    agent: null\n  - id: extras\n    operation: report_extra_selector\n    agent: null",
+            &[], &[],
+        ).unwrap();
+        let token = CancellationToken::new();
+        let polish: Polish = model_step_json(
+            &app.settings_path,
+            &graph.steps()[0],
+            "report_polish",
+            ResponseStage::Draft,
+            json!({}),
+            &token,
+        )
+        .await
+        .unwrap();
+        assert!(polish.transitions.is_empty());
+        let extras: ExtraSelection = model_step_json(
+            &app.settings_path,
+            &graph.steps()[1],
+            "report_extra_selector",
+            ResponseStage::Draft,
+            json!({}),
+            &token,
+        )
+        .await
+        .unwrap();
+        assert!(extras.claim_ids.is_empty());
+        token.cancel();
+        assert!(model_step_json::<Polish>(
+            &app.settings_path,
+            &graph.steps()[0],
+            "report_polish",
+            ResponseStage::Draft,
+            json!({}),
+            &token
+        )
+        .await
+        .is_err());
     }
 
     #[tokio::test]

@@ -102,31 +102,42 @@ persistence and provenance rules.
 
 ## Routing profiles
 
-[agents.conf](../agents.conf) uses version 2 with one `agents` map. An
-operation may select an atomic or workflow implementation that satisfies its
-native contract:
+[agents.conf](../agents.conf) version 3 exposes exactly 13 user-facing AI
+features. The default profile selects workflow agents for every feature. The
+underlying 50 native operation contracts remain implementation interfaces,
+not configuration keys. Native-owned helper paths outside the public feature
+surface retain their built-in implementations.
 
 ```yaml
-version: 2
+version: 3
 profiles:
-  default:
-    agents:
-      capture_distillation: capture_distillation
-      reference_aware_preview: reference_aware_preview_workflow
-  fast:
+  custom:
     extends: default
     agents:
-      reference_aware_preview: reference_aware_preview_fast_workflow
+      capture_intake: capture_distillation
+      task_refinement_preview: reference_aware_preview_fast_workflow
+  lean_report:
+    extends: default
+    agents:
+      report_generation: report_generation_lean_workflow
 ```
 
+For a simple feature, a single-step workflow wrapper can be replaced by its
+compatible atomic agent without changing the native input/output contract.
+Feature wrappers resolve model bindings for native-owned operations; they
+do not replace durable scheduling, conditional paths or transaction guards.
+Compound features use supported native graphs. The report generation graph
+selects its nested report-task graph through `subworkflows`; its optional
+model stages can explicitly declare `operation: report_polish` and
+`agent: null`. Only operations with a typed neutral output can be disabled:
+skipping verification withholds model claims rather than approving them.
+Native evidence checks and persistence still run.
+
 A local optional file beside settings.json overlays the bundled profiles;
-reload profiles in AI setup and explicitly save the chosen one. Version 1
-local overlays with separate `agents` and `workflows` maps are converted
-in memory without rewriting their files. The prior valid identity mapping
-for `knowledge_draft` becomes `knowledge_draft_generation` (the standalone
-generation adapter); the compound `knowledge_draft` operation retains its name.
-Invalid profile names, cycles, unknown agents and incompatible contracts fail
-closed.
+reload profiles in AI setup and explicitly save the chosen one. Version 1 and
+2 local files migrate in memory without rewriting the source: valid redundant
+identity routes disappear, and supported preview variants are preserved.
+Unknown feature names and incompatible implementations fail closed.
 
 Fast remains experimental: it may finish a grounded refinement in one model
 call, but explicit references or required retrieval select the existing exact
@@ -135,7 +146,6 @@ flow without changing canonical Task state. Actual executing prompt identity
 and version continue to be persisted.
 
 Matching a declared contract is necessary but not sufficient for arbitrary
-agent swaps. Existing native atomic operations retain their concrete identity
-for semantic and provenance compatibility, and compound operations use their
-explicitly supported workflow variants. Fast is the current non-identity route;
-the same YAML keys do not imply permission to run an arbitrary implementation.
+agent swaps: typed native operations retain their exact persisted PromptId,
+and compound native operations only accept their explicitly supported graphs.
+No arbitrary native graph replacement or unregistered runtime code is enabled.

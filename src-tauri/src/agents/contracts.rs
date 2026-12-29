@@ -24,6 +24,7 @@ pub(crate) struct OperationContract {
     pub operation_kind: Option<OperationKind>,
     pub input: InputSpec,
     pub output: OutputSpec,
+    pub disabled_output: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -96,6 +97,19 @@ fn load() -> Result<BTreeMap<String, OperationContract>, String> {
             || !formats_match
             || !valid_fields(&spec.input.required)
             || !valid_fields(&spec.output.required)
+            || spec.disabled_output.as_ref().is_some_and(|value| {
+                spec.output.format != ResponseKind::JsonObject
+                    || value.as_object().is_none_or(|fields| {
+                        !spec
+                            .output
+                            .required
+                            .iter()
+                            .all(|key| fields.contains_key(key))
+                            || !fields
+                                .values()
+                                .all(|v| v.as_array().is_some_and(Vec::is_empty))
+                    })
+            })
             || match spec.output.format {
                 ResponseKind::NativeWorkflow => spec.prompt_template.is_some(),
                 _ => spec

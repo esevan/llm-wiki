@@ -22,3 +22,12 @@ Open **Reports**. Choose the recipient, language, tone, period, and Tasks. For e
 - Reports are separate from Task Knowledge publication and search. HTTP and HTTPS links open in the system browser.
 
 The application does not turn absent context into a report claim or a checklist action. It omits unsupported facts while preserving actual recorded failures and explicit open issues.
+
+
+### Experimental disabled agents
+
+Selecting `lean_report` in AI setup skips independent model verification and
+the final presentation call. Native validation continues: no unverified claim
+is promoted to confirmed status. The report may have no reportable content;
+native factual activity lines can still appear when applicable. Review notes
+show when configured stages were disabled. Default report generation is unchanged.

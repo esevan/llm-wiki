@@ -308,6 +308,7 @@ operations:
       required: [passages]
   report_extra_selector:
     version: 1
+    disabled_output: {claimIds: []}
     prompt_template: |-
       {{agent}}
 
@@ -321,6 +322,7 @@ operations:
       required: [claimIds]
   report_polish:
     version: 1
+    disabled_output: {transitions: []}
     prompt_template: |-
       {{agent}}
 
@@ -334,6 +336,7 @@ operations:
       required: [transitions]
   report_verifier:
     version: 1
+    disabled_output: {confirmedClaimIds: [], confirmedHeadingBlockIds: []}
     prompt_template: |-
       {{agent}}
 
