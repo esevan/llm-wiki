@@ -1,5 +1,6 @@
 use super::*;
 use crate::native::{database, semantic::SemanticEngine, settings, task_assistance, vault};
+use crate::workflow_foundation::PromptId;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -205,16 +206,17 @@ fn provider_variant(
                     go_rx.recv_timeout(Duration::from_secs(10)).unwrap();
                 }
                 let r = &context["references"][0];
-                let wire = &request["response_format"]["json_schema"]["schema"]["properties"]
-                    ["findings"]["items"]["properties"]["referenceIds"]["items"];
-                let mut allowed: Vec<_> = context["references"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|r| r["referenceId"].as_str().unwrap())
-                    .collect();
-                allowed.sort_unstable();
-                assert_eq!(wire["enum"], json!(allowed));
+                let wire = &request["response_format"]["json_schema"]["schema"];
+                assert_eq!(
+                    wire,
+                    &crate::agents::contracts::for_prompt(PromptId::WorkPreviewInvestigation)
+                        .output
+                        .schema
+                );
+                assert!(prompt.contains(
+                    "Each referenceIds entry must match a supplied reference's referenceId"
+                ));
+                assert!(!r["referenceId"].as_str().unwrap().is_empty());
                 json!({"findings":[{"priority":"critical","summary":"Approval is required before sending","referenceIds":[r["referenceId"]]}]})
             } else {
                 match i % 3 {

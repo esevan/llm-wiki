@@ -174,7 +174,7 @@ mod tests {
         .is_err());
     }
     #[test]
-    fn investigation_wire_rejects_short_and_out_of_scope_revision_ids() {
+    fn investigation_local_contract_rejects_short_and_out_of_scope_revision_ids() {
         let mut references = refs();
         for r in &mut references {
             r["referenceId"] = json!(format!(
@@ -191,6 +191,18 @@ mod tests {
                 "\"doc\":\"v2\":\"a\"",
                 "\"doc\":\"v2\":\"b\""
             ])
+        );
+        let request = structured_output::request_body(
+            PromptId::WorkPreviewInvestigation,
+            &context,
+            "model",
+            json!("context"),
+        )
+        .unwrap();
+        assert_eq!(
+            request["response_format"]["json_schema"]["schema"]["properties"]["findings"]["items"]
+                ["properties"]["referenceIds"]["items"],
+            json!({"type":"string"})
         );
         let response = |id: &str| json!({"choices":[{"message":{"content":json!({"findings":[{"priority":"critical","summary":"Finding","referenceIds":[id]}]}).to_string()}}]});
         assert!(structured_output::parse_completion(

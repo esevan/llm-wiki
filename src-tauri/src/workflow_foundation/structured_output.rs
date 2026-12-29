@@ -178,6 +178,16 @@ pub(crate) fn request_body(
     if id == PromptId::CaptureDistillation {
         capture_wire_schema(&mut response_schema);
     }
+    if id == PromptId::WorkPreviewInvestigation {
+        // The previous plain-string investigation wire schema succeeded while
+        // a request-scoped enum of exact revision IDs was rejected by a strict
+        // provider. Keep its proven wire representation without relaxing the
+        // scoped local schema used by parse_completion or the native binding gate.
+        // The model receives the exact IDs in the existing references context.
+        response_schema["properties"]["findings"] =
+            crate::agents::contracts::for_prompt(id).output.schema["properties"]["findings"]
+                .clone();
+    }
     Ok(
         json!({"model":model,"messages":[{"role":"user","content":content}],"stream":false,
  "response_format":{"type":"json_schema","json_schema":{"name":id.as_str(),"strict":true,"schema":response_schema}}}),
