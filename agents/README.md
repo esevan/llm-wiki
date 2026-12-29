@@ -247,3 +247,16 @@ This is an encoding experiment, not a reduction in meaningful report content.
 ### Experimental exact revision patch
 
 `revision_patch` inherits Default for all features except Knowledge revision. Its workflow attempts an exact-base text/claim patch for simple review turns. Only uniquely matched, non-overlapping edits against the unchanged base and canonical claim bindings can become a review proposal. Ineligible or invalid patches fall back to the ordinary revision agent once. Native validation and explicit user application remain mandatory; execution provenance identifies the actual accepted strategy. This profile is experimental, not a latency guarantee.
+
+### Bounded compact revision experiment
+
+`revision_patch_compact` changes only Knowledge revision. It retains the full
+immutable source manifest and exact reviewed article, deduplicates identical
+citation identities and uses request-local aliases for the changed claim
+bindings. The controller restores canonical source references before ordinary
+revision validation. The configured provider timeout is one total deadline,
+not two consecutive limits: the patch gets at most 30 seconds and half the
+remaining budget; a fast declined/invalid patch may run the ordinary agent once
+within the remaining total deadline. A transport error or patch timeout ends
+the attempt explicitly rather than adding a queued retry. No edits are applied
+without review.

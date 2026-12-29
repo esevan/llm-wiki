@@ -439,11 +439,12 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 return Err("invalid task history workflow declaration".into());
             }
             agents.insert("task_journey".into(), steps[2].agent_id()?.into());
-        } else if feature == "knowledge_revision" && candidate == "knowledge_revision_patch_workflow" {
+        } else if feature == "knowledge_revision" && matches!(candidate.as_str(),"knowledge_revision_patch_workflow" | "knowledge_revision_patch_compact_workflow") {
             // The patch is a separate intermediate contract. The public
             // feature still returns and validates the canonical full candidate.
+            let patch_agent=if candidate=="knowledge_revision_patch_compact_workflow" {"knowledge_revision_patch_compact"} else {"knowledge_revision_patch"};
             if steps.len() != 3
-                || steps[0].agent_id()? != "knowledge_revision_patch"
+                || steps[0].agent_id()? != patch_agent
                 || steps[0].when.as_deref() != Some("patch_eligible")
                 || !steps[0].depends_on.is_empty()
                 || steps[1].native_id()? != "reconstruct_review_candidate"
@@ -607,7 +608,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "revision_patch"]
+            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "revision_patch", "revision_patch_compact"]
         );
         let legacy = r#"
 version: 1
@@ -627,7 +628,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "revision_patch", "simple"]
+            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "revision_patch", "revision_patch_compact", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(

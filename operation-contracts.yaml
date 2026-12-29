@@ -936,6 +936,79 @@ operations:
                   $ref: '#/$defs/SourceRef'
             required: [claimId, bodyLocator, statement, epistemicState, sourceRefs]
             additionalProperties: false
+  knowledge_revision_patch_compact:
+    version: 1
+    input:
+      format: context
+      schema: *ref_3
+    output:
+      format: json_object
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          message: {type: string}
+          missingEvidence:
+            type: array
+            items: {type: string}
+          patch:
+            anyOf:
+              - type: 'null'
+              - type: object
+                properties:
+                  baseContentHash: {type: string}
+                  bodyEdits:
+                    type: array
+                    maxItems: 16
+                    items:
+                      type: object
+                      properties:
+                        before: {type: string}
+                        after: {type: string}
+                      required: [before, after]
+                      additionalProperties: false
+                  claimEdits:
+                    type: array
+                    maxItems: 24
+                    items:
+                      type: object
+                      properties:
+                        action: {type: string, enum: [add, replace, remove]}
+                        claimId: {type: string}
+                        binding:
+                          anyOf:
+                            - type: 'null'
+                            - $ref: '#/$defs/ClaimBinding'
+                      required: [action, claimId, binding]
+                      additionalProperties: false
+                required: [baseContentHash, bodyEdits, claimEdits]
+                additionalProperties: false
+        required: [message, missingEvidence, patch]
+        additionalProperties: false
+        $defs:
+          SourceRef:
+            type: object
+            properties:
+              citationId: {type: string}
+              quote:
+                anyOf:
+                  - type: 'null'
+                  - type: string
+            required: [citationId, quote]
+            additionalProperties: false
+          ClaimBinding:
+            type: object
+            properties:
+              claimId: {type: string}
+              bodyLocator: {type: string}
+              statement: {type: string}
+              epistemicState: {type: string}
+              sourceRefs:
+                type: array
+                items:
+                  $ref: '#/$defs/SourceRef'
+            required: [claimId, bodyLocator, statement, epistemicState, sourceRefs]
+            additionalProperties: false
   knowledge_revision_chat:
     version: 1
     operation_kind: user_generation

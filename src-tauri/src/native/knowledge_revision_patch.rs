@@ -45,6 +45,60 @@ enum Action {
     Remove,
 }
 
+/// Lossless request-local citation transport for the bounded patch profile.
+/// The full canonical evidence snapshot and reviewed article remain intact.
+pub(crate) fn compact_context(context: &Value) -> Result<Value,String> {
+    let mut compact=context.clone();
+    let entries=compact["citationCatalog"].as_array_mut().ok_or("revision_patch_missing_catalog")?;
+    let mut seen=HashSet::new();
+    entries.retain(|entry|seen.insert(entry["sourceRef"].to_string()));
+    for (index,entry) in entries.iter_mut().enumerate() {
+        let _:kd::SourceRef=serde_json::from_value(entry["sourceRef"].clone()).map_err(|_|"revision_patch_invalid_catalog")?;
+        entry["citationId"]=json!(format!("C{}",index+1));
+        if let Some(obj)=entry.as_object_mut() {obj.remove("contentPointer");}
+    }
+    if compact["reviewedVersion"]["bodyMarkdown"].is_string()
+        && compact["reviewedVersion"]["bodyMarkdown"]==compact["reviewedVersion"]["result"]["article"]["bodyMarkdown"] {
+        compact["reviewedVersion"].as_object_mut().unwrap().remove("bodyMarkdown");
+    }
+    compact["citationWireFormat"]=json!("catalog_id_v1");
+    Ok(compact)
+}
+
+pub(crate) fn restore_compact_citations(context:&Value, value:&mut Value)->Result<(),String> {
+    let mut catalog=std::collections::BTreeMap::new();
+    for entry in context["citationCatalog"].as_array().ok_or("revision_patch_missing_catalog")? {
+        let id=entry["citationId"].as_str().ok_or("revision_patch_missing_citation_id")?;
+        let canonical=entry["sourceRef"].clone();
+        let source:kd::SourceRef=serde_json::from_value(canonical.clone()).map_err(|_|"revision_patch_invalid_catalog")?;
+        if source.quote.trim().is_empty() || catalog.insert(id.to_owned(),canonical).is_some() {return Err("revision_patch_invalid_catalog".into());}
+    }
+    fn walk(value:&mut Value,catalog:&std::collections::BTreeMap<String,Value>)->Result<(),String> {
+        match value {
+            Value::Object(fields)=>for (key,child) in fields {
+                if key=="sourceRefs" {
+                    for reference in child.as_array_mut().ok_or("revision_patch_invalid_citations")? {
+                        let fields=reference.as_object().ok_or("revision_patch_invalid_citation")?;
+                        if fields.len()!=2 || !fields.contains_key("quote") {return Err("revision_patch_invalid_citation".into());}
+                        let id=reference["citationId"].as_str().ok_or("revision_patch_missing_citation_id")?;
+                        let mut canonical=catalog.get(id).cloned().ok_or("revision_patch_unknown_citation_id")?;
+                        if !reference["quote"].is_null() {
+                            let quote=reference["quote"].as_str().filter(|x|!x.trim().is_empty()).ok_or("revision_patch_invalid_quote")?;
+                            if !canonical["quote"].as_str().is_some_and(|source|source.contains(quote)) {return Err("revision_patch_nonexact_quote".into());}
+                            canonical["quote"]=json!(quote);
+                        }
+                        *reference=canonical;
+                    }
+                } else {walk(child,catalog)?;}
+            },
+            Value::Array(items)=>for child in items {walk(child,catalog)?;},
+            _=>{}
+        }
+        Ok(())
+    }
+    walk(value,&catalog)
+}
+
 /// Produce the *complete* original GenerationResult candidate after only
 /// exact, bounded, nonoverlapping edits. No native database write occurs.
 pub(crate) fn reconstruct(base: &Value, reply: PatchReply) -> Result<Value, String> {
@@ -133,6 +187,23 @@ pub(crate) fn reconstruct(base: &Value, reply: PatchReply) -> Result<Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_patch_context_preserves_source_manifest_and_exact_citation() {
+        let source=json!({"type":"task_work_log","id":"log","revision":"1","locator":"body","quote":"Approval remains required."});
+        let context=json!({"sourceManifest":[{"id":"log","content":"Approval remains required."}],"reviewedVersion":{"bodyMarkdown":"Approval flow","result":{"article":{"bodyMarkdown":"Approval flow"}}},"citationCatalog":[{"sourceRef":source,"contentPointer":"/one"},{"sourceRef":source,"contentPointer":"/two"}]});
+        let compact=compact_context(&context).unwrap();
+        assert_eq!(compact["sourceManifest"],context["sourceManifest"]);
+        assert_eq!(compact["reviewedVersion"]["result"],context["reviewedVersion"]["result"]);
+        assert!(compact["reviewedVersion"].get("bodyMarkdown").is_none());
+        assert_eq!(compact["citationCatalog"].as_array().unwrap().len(),1);
+        let mut output=json!({"patch":{"claimEdits":[{"binding":{"sourceRefs":[{"citationId":"C1","quote":null}]}}]}});
+        restore_compact_citations(&compact,&mut output).unwrap();
+        assert_eq!(output["patch"]["claimEdits"][0]["binding"]["sourceRefs"][0],source);
+        for bad in [json!({"citationId":"C2","quote":null}),json!({"citationId":"C1","quote":"invented"})] {
+            let mut output=json!({"sourceRefs":[bad]});assert!(restore_compact_citations(&compact,&mut output).is_err());
+        }
+    }
 
     fn base() -> Value {
         let body = "서두: 원문 유지. Hall A cost $500. Hall A access confirmed. 끝: 원문 유지.";

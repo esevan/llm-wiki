@@ -1,0 +1,18 @@
+id: knowledge_revision_patch_compact_workflow
+type: workflow
+feature: knowledge_revision
+contract: knowledge_revision_chat
+contract_version: 1
+version: 1
+steps:
+  - id: patch
+    agent: knowledge_revision_patch_compact
+    when: patch_eligible
+  - id: reconstruct
+    native: reconstruct_review_candidate
+    depends_on: [patch]
+    when: patch_candidate
+  - id: fallback
+    agent: knowledge_revision_chat
+    depends_on: [reconstruct]
+    when: fallback_required
