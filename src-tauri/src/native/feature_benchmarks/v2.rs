@@ -439,6 +439,7 @@ pub(super) async fn run(base: &str, model: &str, key: &str, selected: Option<Str
         let case = v2case(id);
         let input = &case["input"];
         let (_root, app) = fixture(base, model, key);
+        let profile = benchmark_profile(id, &app);
         let seeded = setup(&app, id, input).unwrap_or_else(|e| panic!("fixture seed {id}: {e}"));
         // No model invocation on preflight. Exercise persisted source preparation only.
         if preflight {
@@ -487,7 +488,7 @@ pub(super) async fn run(base: &str, model: &str, key: &str, selected: Option<Str
             result.unwrap_or_else(|error| ("failed".into(), json!({"error":error}), vec![]));
         println!(
             "WORKBENCH {}",
-            json!({"corpus":"feature-complex-v2","featureId":id,"caseId":case["caseId"],"sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"unknown".into()),"model":model,"profile":"default","status":status,"startedEpochMs":started,"endedEpochMs":epoch(),"elapsedMs":start.elapsed().as_millis(),"input":input,"output":output})
+            json!({"corpus":"feature-complex-v2","featureId":id,"caseId":case["caseId"],"sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"unknown".into()),"model":model,"profile":profile,"status":status,"startedEpochMs":started,"endedEpochMs":epoch(),"elapsedMs":start.elapsed().as_millis(),"input":input,"output":output})
         );
         for jid in background {
             let drained = wait_job(&app, &jid).await;

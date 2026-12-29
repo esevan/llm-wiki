@@ -67,3 +67,5 @@ Markdown 문서를 다시 읽어 번들 모델로 semantic embedding을 재생�
 추가 섹션을 근거와 함께 일괄 작성합니다. 필수 구조 응답을 수용할 수 없다면 기존
 태스크별 grounded 경로로 한 번 전환하고 실제 경로를 기록합니다. 독립 검증을
 주장하지 않으며 Default는 변경하지 않습니다.
+
+실험용 `revision_patch` 프로필은 Knowledge 개정만 변경한다. 가능한 경우 기존 검토 원본에 대해 검증된 정확한 편집을 사용하고, 그 외에는 Default 개정 에이전트를 한 번 실행한다. 편집은 자동 적용되지 않는다. [개정 실험](../testing/revision-patch-experiment.ko.md)을 참고한다.

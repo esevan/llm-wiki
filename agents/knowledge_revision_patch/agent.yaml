@@ -1,0 +1,7 @@
+id: knowledge_revision_patch
+type: atomic
+version: 1
+contract: knowledge_revision_patch
+contract_version: 1
+model_task: completion_report
+user_profile: true

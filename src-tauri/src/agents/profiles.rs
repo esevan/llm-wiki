@@ -117,6 +117,10 @@ fn atomic_slot(id: &str) -> &str {
 }
 
 impl AgentRoutes {
+    pub(crate) fn feature_agent(&self, feature: &str) -> Result<&str, String> {
+        self.features.get(feature).map(String::as_str)
+            .ok_or_else(|| format!("agents.conf: unknown feature '{feature}'"))
+    }
     pub(crate) fn agent(&self, slot: &str) -> Result<&str, String> {
         self.agents
             .get(slot)
@@ -435,6 +439,24 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 return Err("invalid task history workflow declaration".into());
             }
             agents.insert("task_journey".into(), steps[2].agent_id()?.into());
+        } else if feature == "knowledge_revision" && candidate == "knowledge_revision_patch_workflow" {
+            // The patch is a separate intermediate contract. The public
+            // feature still returns and validates the canonical full candidate.
+            if steps.len() != 3
+                || steps[0].agent_id()? != "knowledge_revision_patch"
+                || steps[0].when.as_deref() != Some("patch_eligible")
+                || !steps[0].depends_on.is_empty()
+                || steps[1].native_id()? != "reconstruct_review_candidate"
+                || steps[1].depends_on != [steps[0].id.as_str()]
+                || steps[1].when.as_deref() != Some("patch_candidate")
+                || steps[2].agent_id()? != baseline
+                || steps[2].depends_on != [steps[1].id.as_str()]
+                || steps[2].when.as_deref() != Some("fallback_required")
+            {
+                return Err("invalid Knowledge revision patch workflow".into());
+            }
+            agents.insert(contract_id.into(), baseline.clone());
+            continue;
         } else if steps.len() != 1
             || steps[0].agent_id()? != baseline
             || steps[0].when.is_some()
@@ -585,7 +607,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report"]
+            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "revision_patch"]
         );
         let legacy = r#"
 version: 1
@@ -605,7 +627,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "simple"]
+            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "revision_patch", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(

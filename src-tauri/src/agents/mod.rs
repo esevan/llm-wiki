@@ -465,6 +465,27 @@ impl AgentController {
         self.json_body_with_instruction_suffix(id, context, extras, "")
     }
 
+    /// Opt-in strict transport for a declarative JSON object contract without
+    /// a native PromptId. The caller still owns canonical result validation.
+    /// Existing report/compatibility operations keep their original transport.
+    pub(crate) fn strict_declarative_json_body(
+        &self,
+        id: &str,
+        context: Value,
+    ) -> Result<Value, String> {
+        let target = self.route_slot(id)?;
+        let declared = definition(target)?;
+        if declared.response != ResponseKind::JsonObject {
+            return Err(format!("not a declarative JSON object operation: {id}"));
+        }
+        let contract = contracts::get(&declared.contract, declared.contract_version)?;
+        let mut body = self.json_body_for_target(target, context, Value::Null, "")?;
+        body["response_format"] = json!({"type":"json_schema","json_schema":{
+            "name":declared.contract,"strict":true,"schema":contract.output.schema
+        }});
+        Ok(body)
+    }
+
     pub(crate) fn json_body_with_instruction_suffix(
         &self,
         id: &str,

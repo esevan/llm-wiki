@@ -1,0 +1,7 @@
+# Exact revision patch experiment
+
+Use `BENCH_FEATURE_CASES=knowledge_revision BENCH_FEATURE_PROFILE=revision_patch` with the existing ignored feature benchmark, and repeat with Default using identical model, corpus, input, endpoint, and rubric. Record full source SHA and provider call traces. V2 is selected with `BENCH_FEATURE_CORPUS=v2`. Only this feature changes. The first invalid patch may add a call; measure total time including fallback. All proposals pass existing native revision validation and require explicit user application. No live performance claim has been established.
+
+## Latency constraints
+
+A serial generation of N output tokens at measured r tokens/s has decoding time at least approximately N/r, separate from network and prompt processing. In prior V2 Astra traces, the Knowledge-draft repair took ~167 seconds across 8,117 completion tokens. A 10-second budget at 49 completion tokens/s permits fewer than 490 tokens after prefill/network time. Thus reusing immutable content instead of regenerating it can help substantially, while shortening meaningful output purely to satisfy a timing target is invalid. Independent task report writers, image summaries or log localizations could be concurrent when native dependencies and provider capacity permit. Serial and concurrent modes must be measured separately on the same endpoint and fixtures; no parallel execution is introduced here.

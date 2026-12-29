@@ -670,7 +670,7 @@ mod tests {
         );
         assert_eq!(
             agent_profile_settings(&path).unwrap()["profiles"],
-            json!(["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report"])
+            json!(["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "revision_patch"])
         );
         assert!(save_agent_profile(&path, &json!({})).is_err());
         assert!(save_agent_profile(&path, &json!({"agentProfile":true})).is_err());

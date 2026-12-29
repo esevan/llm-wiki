@@ -243,3 +243,7 @@ Unknown or cross-source IDs, invalid quote strings, malformed blocks and missing
 scope trigger the already-declared per-task canonical writer fallback once.
 The report records which path was used and never claims independent review.
 This is an encoding experiment, not a reduction in meaningful report content.
+
+### Experimental exact revision patch
+
+`revision_patch` inherits Default for all features except Knowledge revision. Its workflow attempts an exact-base text/claim patch for simple review turns. Only uniquely matched, non-overlapping edits against the unchanged base and canonical claim bindings can become a review proposal. Ineligible or invalid patches fall back to the ordinary revision agent once. Native validation and explicit user application remain mandatory; execution provenance identifies the actual accepted strategy. This profile is experimental, not a latency guarantee.

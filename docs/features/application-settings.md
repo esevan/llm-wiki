@@ -73,3 +73,5 @@ attempts one source-bound Report generation call across task and additional
 sections. It falls back to the per-task grounded workflow if the required
 structural response cannot be accepted, records the actual path, and does not
 claim independent verification. Default is unchanged.
+
+The experimental `revision_patch` profile changes only Knowledge revision. It uses exact, validated edits to the existing review base where possible, otherwise runs the Default revision agent once. It does not automatically apply an edit. See [revision experiment](../testing/revision-patch-experiment.md).
