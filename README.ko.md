@@ -247,6 +247,31 @@ Gemma 일부 transport_error는 설정된 브리지 190초 경계에서 발생�
 
 </details>
 
+### 참조 ID 전송 호환 수정 재측정 (별도 cohort)
+
+실행 코드 `fc10574bbefc41945249452c3700a5988015477b` · 회귀 검증 5회 연속 통과 (각 584개). 참조 기반 조사만 V1/V2 × 2모델, 4개 Default 결과를 별도 실측했습니다. 이전 cohort와 합산하지 않습니다.
+
+[정규화 전송 호환 결과 4행](tests/evals/results/transport-fc10574-wire.jsonl)
+
+| 평가/기능 | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| V1 · 참조 기반 조사 | 99 / 14.142s | 61 / 44.835s |
+| V2 · 참조 기반 조사 | 98 / 17.311s | 네이티브 ID 검증 실패 (0) / 31.407s |
+
+모든 요청은 정규 wire 계약과 정확히 일치했고 HTTP200을 받았습니다. Astra의 이전 HTTP400 전송 거절은 해결되었고 V1/V2 모두 실제 참조 ID 검증을 통과했습니다. Gemma V2는 HTTP200 및 wire 스키마 통과에도 불구하고 실제 전달된 3개 ID에 없는 3개 고유 ID를 출력해 네이티브 검증에서 거절되었습니다. 따라서 원점수 없이 전체 기능 보정 0입니다. Gemma V1은 검증 가능했지만 잘못된 언어와 근거 없는 승인 조건으로 품질점수가 낮았습니다.
+
+<details>
+<summary>전송 호환 재측정 6개 품질 차원·토큰·상태 상세</summary>
+
+| 평가 사례 | 모델 | 원점수/보정 | 근거/완전성/제약/기능/명료성/형식 | Wall s | Input/Output/Total tokens | 호출 | 상태 |
+|---|---|---|---|---:|---|---|---|
+| V1 `reference_aware_investigation` | gpt-6.3-astra | 99/99 | 30/19/20/15/10/5 | 14.142 | 1605/557/2162 | 1 | completed |
+| V1 `reference_aware_investigation` | gemma4:latest | 61/61 | 17/14/13/8/4/5 | 44.835 | 1412/2225/3637 | 1 | completed |
+| V2 `reference_aware_investigation` | gpt-6.3-astra | 98/98 | 30/18/20/15/10/5 | 17.311 | 1611/697/2308 | 1 | completed |
+| V2 `reference_aware_investigation` | gemma4:latest | —/0 | —/—/—/—/—/— | 31.407 | 1495/1750/3245 | 1 | failed; native_validator_failure |
+
+</details>
+
 <!-- canonical-feature-evaluation:end -->
 
 <details>

@@ -247,6 +247,31 @@ Runtime `160cf0ebbfe7a3f08bd3e641e348f2ae26de4459` · five consecutive regressio
 
 </details>
 
+### Reference ID transport compatibility remeasurement (separate cohort)
+
+Runtime `fc10574bbefc41945249452c3700a5988015477b` · five consecutive regression passes (584 tests each). Reference-aware investigation only, V1/V2 × two models, four Default observations. Do not blend with earlier cohorts.
+
+[Normalized transport compatibility results (4 rows)](tests/evals/results/transport-fc10574-wire.jsonl)
+
+| Suite / feature | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| V1 · Reference-aware investigation | 99 / 14.142s | 61 / 44.835s |
+| V2 · Reference-aware investigation | 98 / 17.311s | Native ID validation failure (0) / 31.407s |
+
+All requests exactly matched the canonical wire contract and returned HTTP 200. Astra no longer received the earlier HTTP 400; both actual reference-ID validations passed. Gemma V2 passed the wire schema but emitted three distinct IDs not in the three supplied reference IDs, so native validation rejected it; raw score is unavailable and product-adjusted score is zero. Gemma V1 was usable but scored lower for the wrong language and unsupported approval conditions.
+
+<details>
+<summary>Transport compatibility remeasurement: six dimensions, tokens and status</summary>
+
+| Case | Model | Raw/adjusted | Grounded/complete/constraints/fit/clarity/format | Wall s | Input/Output/Total tokens | Calls | Status |
+|---|---|---|---|---:|---|---|---|
+| V1 `reference_aware_investigation` | gpt-6.3-astra | 99/99 | 30/19/20/15/10/5 | 14.142 | 1605/557/2162 | 1 | completed |
+| V1 `reference_aware_investigation` | gemma4:latest | 61/61 | 17/14/13/8/4/5 | 44.835 | 1412/2225/3637 | 1 | completed |
+| V2 `reference_aware_investigation` | gpt-6.3-astra | 98/98 | 30/18/20/15/10/5 | 17.311 | 1611/697/2308 | 1 | completed |
+| V2 `reference_aware_investigation` | gemma4:latest | —/0 | —/—/—/—/—/— | 31.407 | 1495/1750/3245 | 1 | failed; native_validator_failure |
+
+</details>
+
 <!-- canonical-feature-evaluation:end -->
 
 <details>
