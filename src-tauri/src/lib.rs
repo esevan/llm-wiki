@@ -10,6 +10,8 @@ mod gui_owner;
 pub mod mcp;
 pub mod mcp_ipc;
 mod native;
+#[cfg(test)]
+mod operation_benchmarks;
 mod ports;
 mod provider;
 mod system_browser;

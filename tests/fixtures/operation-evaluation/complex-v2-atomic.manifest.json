@@ -1,0 +1,9 @@
+{
+  "corpus": "complex-v2",
+  "inputRevision": 1,
+  "caseCount": 44,
+  "sha256": "d287e04b8c3da21026f456c12ac3dcc5212d714bafebdf6215539a949f39a8ff",
+  "baseline": "2cd91c9",
+  "evaluationOnly": true,
+  "revisionNotes": "Only work_preview_finalizer has revision 1: canonical reference identity fields added; all other cases revision 0. Independently authored expected criteria; no provider outputs are ground truth."
+}
