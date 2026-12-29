@@ -212,7 +212,40 @@ Some Gemma transport errors aligned with the configured 190-second bridge deadli
 
 ### Corrective remeasurement (separate cohort)
 
-The original 6a5c5983 observations remain immutable. The subsequent history input-contract/compatibility correction is separately remeasured on the exact new runtime after five consecutive regression passes, only for affected features. No new-source result is inferred or blended into the original matrix here.
+Runtime `160cf0ebbfe7a3f08bd3e641e348f2ae26de4459` · five consecutive regression passes (584 tests each). Remeasured only three affected features × two suites × two models, **12 Default observations**. Do not blend with the original `6a5c5983` cohort.
+
+[Normalized corrective results (12 rows)](tests/evals/results/correction-160cf0e-wire.jsonl)
+
+| Suite / feature | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| V1 · Task history distillation | 94 / 13.501s | Fallback only (0) / 120.154s |
+| V1 · Reference-aware investigation | HTTP 400 rejection (0) / 0.481s | 76 / 38.903s |
+| V1 · Report generation | 71→0 · critical miss / 24.178s | Schema failure (0) / 34.163s |
+| V2 · Task history distillation | 97 / 23.694s | Fallback only (0) / 120.137s |
+| V2 · Reference-aware investigation | HTTP 400 rejection (0) / 0.804s | 85 / 37.398s |
+| V2 · Report generation | 68 / 50.837s | Native timeout (0) / 180.121s |
+
+**Interpretation:** The history input defect was resolved; Astra produced both outputs, whereas Gemma returned only saved-facts fallback, not semantic model output. Astra investigation requests were rejected with HTTP 400 and no generated response or token usage, so no content-quality score exists. Gemma bound exact reference IDs but used Korean for English requests. The V1 Astra report still misses a critical approval gate. The V2 Gemma report hit the 180s native deadline, with a provider response finishing after cutoff.
+
+<details>
+<summary>Corrective remeasurement: six dimensions, tokens and status</summary>
+
+| Case | Model | Raw/adjusted | Grounded/complete/constraints/fit/clarity/format | Wall s | Input/Output/Total tokens | Calls (late) | Status |
+|---|---|---|---|---:|---|---|---|
+| V1 `task_history_distillation` | gpt-6.3-astra | 94/94 | 30/16/20/13/10/5 | 13.501 | 2904/542/3446 | 1 (0) | completed |
+| V1 `task_history_distillation` | gemma4:latest | —/0 | —/—/—/—/—/— | 120.154 | —/—/— | 1 (1) | completed → provider_fallback; fallback_no_model |
+| V1 `reference_aware_investigation` | gpt-6.3-astra | —/0 | —/—/—/—/—/— | 0.481 | —/—/— | 1 (0) | failed; provider_transport_or_http_failure |
+| V1 `reference_aware_investigation` | gemma4:latest | 76/76 | 24/16/16/11/4/5 | 38.903 | 1412/1932/3344 | 1 (0) | completed |
+| V1 `report_generation` | gpt-6.3-astra | 71/0 | 30/12/10/8/6/5 | 24.178 | 5364/847/6211 | 4 (0) | completed; critical fail |
+| V1 `report_generation` | gemma4:latest | —/0 | —/—/—/—/—/— | 34.163 | 1695/1831/3526 | 1 (0) | no_reportable_content; schema_invalid |
+| V2 `task_history_distillation` | gpt-6.3-astra | 97/97 | 30/18/19/15/10/5 | 23.694 | 3098/1025/4123 | 1 (0) | completed |
+| V2 `task_history_distillation` | gemma4:latest | —/0 | —/—/—/—/—/— | 120.137 | —/—/— | 1 (1) | completed → provider_fallback; fallback_no_model |
+| V2 `reference_aware_investigation` | gpt-6.3-astra | —/0 | —/—/—/—/—/— | 0.804 | —/—/— | 1 (0) | failed; provider_transport_or_http_failure |
+| V2 `reference_aware_investigation` | gemma4:latest | 85/85 | 30/20/15/12/3/5 | 37.398 | 1496/1904/3400 | 1 (0) | completed |
+| V2 `report_generation` | gpt-6.3-astra | 68/68 | 30/8/14/7/6/3 | 50.837 | 13355/1286/14641 | 11 (0) | completed |
+| V2 `report_generation` | gemma4:latest | —/0 | —/—/—/—/—/— | 180.121 | 8319/10179/18498 | 7 (1) | failed; timeout |
+
+</details>
 
 <!-- canonical-feature-evaluation:end -->
 

@@ -212,7 +212,40 @@ Gemma 일부 transport_error는 설정된 브리지 190초 경계에서 발생�
 
 ### 후속 수정 재측정 (별도 cohort)
 
-위 6a5c5983 결과는 변경하지 않습니다. 확인된 history 입력 계약·호환성 문제의 후속 수정은 5회 연속 회귀 검증 이후 영향받은 기능만 정확한 새 실행 코드로 별도 재측정합니다. 이 표에는 아직 새 코드 결과를 섞거나 추정하지 않습니다.
+실행 코드 `160cf0ebbfe7a3f08bd3e641e348f2ae26de4459` · 회귀 검증 5회 연속 통과 (각 584개). 영향 범위에 해당하는 3기능 × 2평가셋 × 2모델 **12행**만 별도 Default 실측했습니다. 원래 `6a5c5983` 결과와 합산하지 않습니다.
+
+[정규화 수정 결과 12행](tests/evals/results/correction-160cf0e-wire.jsonl)
+
+| 평가/기능 | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| V1 · 작업 이력 정제 | 94 / 13.501s | 저장 사실 fallback (0) / 120.154s |
+| V1 · 참조 기반 조사 | HTTP 400 거절 (0) / 0.481s | 76 / 38.903s |
+| V1 · 보고서 생성 | 71→0 · 핵심 제약 위반 / 24.178s | 스키마 실패 (0) / 34.163s |
+| V2 · 작업 이력 정제 | 97 / 23.694s | 저장 사실 fallback (0) / 120.137s |
+| V2 · 참조 기반 조사 | HTTP 400 거절 (0) / 0.804s | 85 / 37.398s |
+| V2 · 보고서 생성 | 68 / 50.837s | 네이티브 제한시간 초과 (0) / 180.121s |
+
+**해석:** History 입력 결함은 해소되어 Astra 양쪽 결과가 생성됐지만 Gemma는 저장 사실 fallback만 반환했습니다. 해당 모델 생성은 실패했으며, fallback을 성공 결과로 점수화하지 않습니다. Astra 조사 요청은 HTTP 400으로 거절됐고 생성 결과/토큰이 없으므로 모델 내용 품질은 미채점입니다. Gemma 검증된 참조 ID는 개선된 반면 영어 요청에서 한국어 출력이 발생했습니다. V1 Astra 보고서의 핵심 승인 조건 누락은 여전히 0점 처리됩니다. V2 Gemma 보고서는 180초 네이티브 timeout으로 최종 결과가 없으며, 일부 provider 응답은 마감 이후 도착했습니다.
+
+<details>
+<summary>수정 재측정 6개 품질 차원·토큰·상태 상세</summary>
+
+| 평가 사례 | 모델 | 원점수/보정 | 근거/완전성/제약/기능/명료성/형식 | Wall s | Input/Output/Total tokens | Calls (late) | 상태 |
+|---|---|---|---|---:|---|---|---|
+| V1 `task_history_distillation` | gpt-6.3-astra | 94/94 | 30/16/20/13/10/5 | 13.501 | 2904/542/3446 | 1 (0) | completed |
+| V1 `task_history_distillation` | gemma4:latest | —/0 | —/—/—/—/—/— | 120.154 | —/—/— | 1 (1) | completed → provider_fallback; fallback_no_model |
+| V1 `reference_aware_investigation` | gpt-6.3-astra | —/0 | —/—/—/—/—/— | 0.481 | —/—/— | 1 (0) | failed; provider_transport_or_http_failure |
+| V1 `reference_aware_investigation` | gemma4:latest | 76/76 | 24/16/16/11/4/5 | 38.903 | 1412/1932/3344 | 1 (0) | completed |
+| V1 `report_generation` | gpt-6.3-astra | 71/0 | 30/12/10/8/6/5 | 24.178 | 5364/847/6211 | 4 (0) | completed; critical fail |
+| V1 `report_generation` | gemma4:latest | —/0 | —/—/—/—/—/— | 34.163 | 1695/1831/3526 | 1 (0) | no_reportable_content; schema_invalid |
+| V2 `task_history_distillation` | gpt-6.3-astra | 97/97 | 30/18/19/15/10/5 | 23.694 | 3098/1025/4123 | 1 (0) | completed |
+| V2 `task_history_distillation` | gemma4:latest | —/0 | —/—/—/—/—/— | 120.137 | —/—/— | 1 (1) | completed → provider_fallback; fallback_no_model |
+| V2 `reference_aware_investigation` | gpt-6.3-astra | —/0 | —/—/—/—/—/— | 0.804 | —/—/— | 1 (0) | failed; provider_transport_or_http_failure |
+| V2 `reference_aware_investigation` | gemma4:latest | 85/85 | 30/20/15/12/3/5 | 37.398 | 1496/1904/3400 | 1 (0) | completed |
+| V2 `report_generation` | gpt-6.3-astra | 68/68 | 30/8/14/7/6/3 | 50.837 | 13355/1286/14641 | 11 (0) | completed |
+| V2 `report_generation` | gemma4:latest | —/0 | —/—/—/—/—/— | 180.121 | 8319/10179/18498 | 7 (1) | failed; timeout |
+
+</details>
 
 <!-- canonical-feature-evaluation:end -->
 
