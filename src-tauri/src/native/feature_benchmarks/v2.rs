@@ -420,6 +420,18 @@ async fn revision(
         vec![],
     ))
 }
+/// Reuse the exact frozen V2 fixture for an offline provider-boundary
+/// regression. The test's loopback server is not a real model.
+pub(super) async fn history_fixture_for_contract(
+    app: &NativeApplication,
+) -> Result<(String, Value, Vec<String>), String> {
+    let case = v2case("task_history_distillation");
+    let input = &case["input"];
+    let seeded = setup(app, "task_history_distillation", input)?;
+    assert!(seeded.get("existingSemanticGraph").unwrap().is_null());
+    history(app, input, &seeded).await
+}
+
 pub(super) async fn run(base: &str, model: &str, key: &str, selected: Option<String>) {
     let selected = selected.unwrap_or_else(|| IDS.into());
     let preflight = std::env::var("BENCH_PREFLIGHT_ONLY").as_deref() == Ok("1");

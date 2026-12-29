@@ -2797,6 +2797,10 @@ mod tests {
             sent["messages"][0]["content"].as_str().unwrap().trim(),
             agents::operation_prompt("report_writer").unwrap().trim(),
         );
+        assert!(sent["messages"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("exact continuous verbatim supporting source text"));
     }
 
     #[tokio::test]

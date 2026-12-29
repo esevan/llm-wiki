@@ -205,6 +205,16 @@ fn provider_variant(
                     go_rx.recv_timeout(Duration::from_secs(10)).unwrap();
                 }
                 let r = &context["references"][0];
+                let wire = &request["response_format"]["json_schema"]["schema"]["properties"]
+                    ["findings"]["items"]["properties"]["referenceIds"]["items"];
+                let mut allowed: Vec<_> = context["references"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| r["referenceId"].as_str().unwrap())
+                    .collect();
+                allowed.sort_unstable();
+                assert_eq!(wire["enum"], json!(allowed));
                 json!({"findings":[{"priority":"critical","summary":"Approval is required before sending","referenceIds":[r["referenceId"]]}]})
             } else {
                 match i % 3 {

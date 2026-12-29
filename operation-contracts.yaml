@@ -2168,8 +2168,14 @@ operations:
               - type: object
                 properties:
                   distillationInput: *ref_5
-                  existingSemanticGraph: *ref_5
-                  readOnlySemanticGraph: *ref_5
+                  existingSemanticGraph:
+                    type:
+                      - object
+                      - 'null'
+                  readOnlySemanticGraph:
+                    type:
+                      - object
+                      - 'null'
                 additionalProperties: true
                 description: >-
                   Native assembled context fields, when present. Native domain entrypoints own
@@ -2862,8 +2868,14 @@ operations:
               - type: object
                 properties:
                   distillationInput: *ref_5
-                  existingSemanticGraph: *ref_5
-                  readOnlySemanticGraph: *ref_5
+                  existingSemanticGraph:
+                    type:
+                      - object
+                      - 'null'
+                  readOnlySemanticGraph:
+                    type:
+                      - object
+                      - 'null'
                 additionalProperties: true
                 description: >-
                   Native assembled context fields, when present. Native domain entrypoints own

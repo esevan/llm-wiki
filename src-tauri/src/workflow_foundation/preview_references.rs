@@ -64,6 +64,24 @@ pub(crate) fn claim_schema(context: &Value) -> Result<Value, String> {
     }
     Ok(schema)
 }
+/// Investigation findings retain exact revision-bound IDs for the native
+/// binding gate. Restrict wire values to the same request-local catalogue.
+pub(crate) fn investigation_schema(context: &Value) -> Result<Value, String> {
+    let catalogue = catalogue(context)?;
+    let mut ids: Vec<_> = catalogue.keys().copied().collect();
+    ids.sort_unstable();
+    let mut schema =
+        crate::agents::contracts::for_prompt(super::PromptId::WorkPreviewInvestigation)
+            .output
+            .schema["properties"]["findings"]
+            .clone();
+    if ids.is_empty() {
+        schema["maxItems"] = json!(0);
+    } else {
+        schema["items"]["properties"]["referenceIds"]["items"]["enum"] = json!(ids);
+    }
+    Ok(schema)
+}
 pub(crate) fn restore(context: &Value, output: &mut Value) -> Result<(), String> {
     let catalogue = catalogue(context)?;
     let Some(claims) = output.get_mut("claimSources") else {
@@ -154,6 +172,41 @@ mod tests {
             &payload(invalid)
         )
         .is_err());
+    }
+    #[test]
+    fn investigation_wire_rejects_short_and_out_of_scope_revision_ids() {
+        let mut references = refs();
+        for r in &mut references {
+            r["referenceId"] = json!(format!(
+                "{}:{}:{}",
+                r["documentId"], r["documentVersion"], r["section"]
+            ));
+        }
+        let context = json!({"references":references});
+        let schema = investigation_schema(&context).unwrap();
+        assert_eq!(
+            schema["items"]["properties"]["referenceIds"]["items"]["enum"],
+            json!([
+                "\"doc\":\"v1\":\"a\"",
+                "\"doc\":\"v2\":\"a\"",
+                "\"doc\":\"v2\":\"b\""
+            ])
+        );
+        let response = |id: &str| json!({"choices":[{"message":{"content":json!({"findings":[{"priority":"critical","summary":"Finding","referenceIds":[id]}]}).to_string()}}]});
+        assert!(structured_output::parse_completion(
+            PromptId::WorkPreviewInvestigation,
+            &context,
+            &response(references[0]["referenceId"].as_str().unwrap())
+        )
+        .is_ok());
+        for wrong in ["doc", "\"doc\":\"obsolete\":\"a\""] {
+            assert!(structured_output::parse_completion(
+                PromptId::WorkPreviewInvestigation,
+                &context,
+                &response(wrong)
+            )
+            .is_err());
+        }
     }
     #[test]
     fn malformed_duplicate_and_empty_bindings_fail_closed() {

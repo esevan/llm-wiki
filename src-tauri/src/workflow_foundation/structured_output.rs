@@ -81,6 +81,10 @@ pub(crate) fn schema(id: PromptId, context: &Value) -> Result<Value, String> {
         PromptId::WorkPreviewFinalizer => {
             value["properties"]["claimSources"] = super::preview_references::claim_schema(context)?;
         }
+        PromptId::WorkPreviewInvestigation => {
+            value["properties"]["findings"] =
+                super::preview_references::investigation_schema(context)?;
+        }
         PromptId::WorkflowRefinement => {
             fn problems(v: &Value) -> bool {
                 v.get("entityType").and_then(Value::as_str) == Some("problems")
