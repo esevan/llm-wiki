@@ -31,3 +31,9 @@ the final presentation call. Native validation continues: no unverified claim
 is promoted to confirmed status. The report may have no reportable content;
 native factual activity lines can still appear when applicable. Review notes
 show when configured stages were disabled. Default report generation is unchanged.
+
+The report evidence collector includes the selected task revision's explicit
+non-goals as a separate, bounded specification source, identified by its
+revision and `non_goals` field. This preserves documented action restrictions
+and approval boundaries even when long task detail is abbreviated. It does
+not infer permissions from task status or change the report verification flow.

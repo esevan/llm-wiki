@@ -74,7 +74,7 @@ const ELIGIBLE_TASKS: &str = "
               WHERE d.entity_type='captures' AND d.entity_id=s.capture_id)
     ), report_tasks AS (
         SELECT t.id,r.title,t.last_user_activity_at,r.revision,r.created_at,
-               r.detail,r.outcome,r.scope,r.validation_criteria,
+               r.detail,r.outcome,r.scope,r.non_goals,r.validation_criteria,
                CASE WHEN t.state='task' THEN 'refining' ELSE t.state END AS report_state
         FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision
         WHERE t.archived_at IS NULL
@@ -2163,6 +2163,67 @@ mod tests {
             .unwrap(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn persisted_non_goals_are_exact_specification_evidence_at_provider_boundary() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (_root, app) = fixture();
+        let conn = database::open(&app.db_path).unwrap();
+        task_fixture(&conn, "workshop", "in_progress");
+        let non_goals = "Do not place order or pay without finance written approval.";
+        let long_detail = "Earlier planning and other background. ".repeat(100);
+        conn.execute("UPDATE task_revisions SET detail=?1,non_goals=?2 WHERE task_id='workshop' AND revision=1",params![long_detail,non_goals]).unwrap();
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('workshop-log','workshop','The current quotation is $540.','2025-10-01')",[]).unwrap();
+        let mut input = projected_request("workshop"); input["locale"] = json!("en");
+        let request:Request = serde_json::from_value(input).unwrap();
+        let sources = WikiEvidenceCollector.collect(&conn,&request,65_536).unwrap();
+        let boundary = sources.iter().find(|s| s.locator == "task:workshop:revision:1:non_goals").unwrap();
+        assert_eq!(boundary.text,non_goals);
+        assert_eq!(boundary.kind,SourceKind::Specification);
+        assert_eq!(boundary.task_id,"workshop");
+        assert!(sources.iter().any(|s|s.kind==SourceKind::WorkLog && s.text.contains("$540")));
+        let detail = sources.iter().find(|s|s.locator=="task:workshop:revision:1").unwrap();
+        assert!(!detail.text.is_empty() && detail.text.len()<=520);
+        assert!(!detail.text.contains(non_goals));
+        let claim = json!({"id":"gate","status":"confirmed","kind":"plan","text":non_goals,"sourceId":boundary.id,"quote":non_goals});
+        let responses = [json!({"sections":[{"blockId":"task","claims":[claim.clone()],"claimIds":[]}]}),json!({"confirmedClaimIds":["gate"],"confirmedHeadingBlockIds":[]})];
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        settings::save_provider(&app.settings_path,&json!({"base_url":format!("http://{}",listener.local_addr().unwrap()),"model":"fixture","api_key":"fixture"})).unwrap();
+        let observed=tokio::spawn(async move {
+            let mut requests:Vec<Value>=Vec::new();
+            for response in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes=Vec::new(); let mut buf=[0u8;4096];
+                let (end,len)=loop {
+                    let n=socket.read(&mut buf).await.unwrap(); assert!(n>0); bytes.extend_from_slice(&buf[..n]);
+                    if let Some(end)=bytes.windows(4).position(|w|w==b"\r\n\r\n") {
+                        let len=String::from_utf8_lossy(&bytes[..end]).lines().find_map(|line|line.to_ascii_lowercase().strip_prefix("content-length:").map(|x|x.trim().parse::<usize>().unwrap())).unwrap();
+                        if bytes.len()>=end+4+len {break (end,len);}
+                    }
+                };
+                requests.push(serde_json::from_slice(&bytes[end+4..end+4+len]).unwrap());
+                let body=json!({"choices":[{"message":{"content":response.to_string()}}]}).to_string();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        let (output, _notes)=write_and_verify_task(&app.settings_path,&request,&sources,&CancellationToken::new()).await.unwrap();
+        let requests=tokio::time::timeout(std::time::Duration::from_secs(3),observed).await.expect("expected default verifier call").unwrap();
+        assert_eq!(requests.len(),2);
+        let writer_input:Value=serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        let supplied=writer_input["sources"].as_array().unwrap().iter().find(|s|s["id"]==boundary.id).unwrap();
+        assert_eq!(supplied["locator"],boundary.locator);
+        assert_eq!(supplied["text"],non_goals);
+        let verifier_input:Value=serde_json::from_str(requests[1]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(verifier_input["claims"][0]["quote"],non_goals);
+        assert_eq!(verifier_input["claims"][0]["sourceId"],boundary.id);
+        let candidate=report::candidate(&request,&sources,output).unwrap();
+        assert_eq!(candidate.evidence.len(),1);
+        assert_eq!(candidate.evidence[0].locator,boundary.locator);
+        assert_eq!(candidate.evidence[0].quote,non_goals);
+        assert!(candidate.sections[0].body.contains(non_goals));
+        assert!(candidate.sections[0].body.contains("Plan:"));
     }
 
     #[test]

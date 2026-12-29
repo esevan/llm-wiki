@@ -35,11 +35,16 @@ impl EvidenceCollector for WikiEvidenceCollector {
             return Err("context_limit".into());
         }
         for task in selected {
-            let (revision,title,specification,updated,state): (i64,String,String,String,String)=connection.query_row(
-            &format!("{ELIGIBLE_TASKS} SELECT revision,title,detail||char(10)||outcome||char(10)||scope||char(10)||validation_criteria,created_at,report_state FROM report_tasks WHERE id=?"),
-            [task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))
+            let (revision,title,specification,non_goals,updated,state): (i64,String,String,String,String,String)=connection.query_row(
+            &format!("{ELIGIBLE_TASKS} SELECT revision,title,detail||char(10)||outcome||char(10)||scope||char(10)||validation_criteria,non_goals,created_at,report_state FROM report_tasks WHERE id=?"),
+            [task],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))
         ).optional().map_err(err)?.ok_or_else(|| format!("missing_task:{task}"))?;
-            let mut left = per;
+            // `per` is already half of the context budget apportioned to this
+            // task. Reserve a small additional, bounded slice from its unused
+            // half for explicit non-goals, without shrinking primary or existing
+            // specification/Knowledge allowances. The provider-size guard stays.
+            let non_goal_budget = non_goals.trim().len().min(per / 10);
+            let mut left = per.saturating_add(non_goal_budget);
             let start = sources.len();
             let mut push = |kind, locator: String, when: &str, text: &str, budget: usize| {
                 let text = text.trim();
@@ -212,6 +217,17 @@ impl EvidenceCollector for WikiEvidenceCollector {
                     );
                 }
             }
+            // Non-goals are a persisted task revision field, not inferred from
+            // activity or completion. Keep their exact source independently of
+            // the long detail/specification prefix, using its reserved slice.
+            // Primary work/completion records above retain their original budgets.
+            push(
+                SourceKind::Specification,
+                format!("task:{task}:revision:{revision}:non_goals"),
+                &updated,
+                &non_goals,
+                non_goal_budget,
+            );
             push(
                 SourceKind::Specification,
                 format!("task:{task}:revision:{revision}"),
