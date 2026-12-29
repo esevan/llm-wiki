@@ -316,7 +316,7 @@ async fn live_complex_workflow_benchmark() {
     let profiles =
         std::env::var("BENCH_WORKFLOW_PROFILES").unwrap_or_else(|_| "default,fast".into());
     for profile in profiles.split(',') {
-        if matches!(profile, "default" | "fast" | "fused_turn")
+        if matches!(profile, "default" | "fast" | "fused_turn" | "optimized")
             && selected("reference_aware_preview")
         {
             let (_root, app) = fixture(&base, &model, &key, profile);
@@ -355,7 +355,7 @@ async fn live_complex_workflow_benchmark() {
                 let _ = wait_investigation(&app, &session).await;
             }
         }
-        if matches!(profile, "default" | "fast" | "fused_turn") && selected("refinement_turn") {
+        if matches!(profile, "default" | "fast" | "fused_turn" | "optimized") && selected("refinement_turn") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let session = open(&app).await;
             let at = start();
@@ -390,7 +390,7 @@ async fn live_complex_workflow_benchmark() {
         }
         // Shared feature routes: measure once. The lean report profile changes
         // only report generation and does not repeat unrelated features.
-        if matches!(profile, "default" | "reference_alias")
+        if matches!(profile, "default" | "reference_alias" | "optimized")
             && selected("reference_aware_investigation")
         {
             let (_root, app) = fixture(&base, &model, &key, profile);
@@ -432,7 +432,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if matches!(profile, "default" | "latency" | "latency_blocks") && selected("knowledge_draft") {
+        if matches!(profile, "default" | "latency" | "latency_blocks" | "optimized") && selected("knowledge_draft") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let at = start();
             let input = json!({"title":fact("title"),"capture":fact("capture"),"logs":[fact("log1"),fact("log2"),fact("log3")],"completion":fact("completion")});
@@ -459,7 +459,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if matches!(profile, "default" | "lean_report" | "latency" | "latency_batch" | "latency_compact_report") && selected("report_generation") {
+        if matches!(profile, "default" | "lean_report" | "latency" | "latency_batch" | "latency_compact_report" | "optimized") && selected("report_generation") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             add_task(&app, "workshop", true);
             let at = start();

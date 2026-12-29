@@ -46,7 +46,7 @@ fn fixture(base: &str, model: &str, key: &str) -> (tempfile::TempDir, NativeAppl
 }
 fn benchmark_profile(id: &str, app: &NativeApplication) -> String {
     let profile = std::env::var("BENCH_FEATURE_PROFILE").unwrap_or_else(|_| "default".into());
-    assert!(profile == "default" || (matches!(profile.as_str(),"revision_patch" | "revision_patch_compact") && id == "knowledge_revision"), "experimental profile only supports knowledge_revision");
+    assert!(matches!(profile.as_str(), "default" | "optimized") || (matches!(profile.as_str(),"revision_patch" | "revision_patch_compact") && id == "knowledge_revision"), "unsupported benchmark profile for selected feature");
     settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":profile})).unwrap();
     profile
 }
