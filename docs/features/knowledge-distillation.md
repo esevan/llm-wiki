@@ -126,3 +126,37 @@ paraphrased prose while source statements and quotes remain unchanged. Optional
 `article.imageDecisions` holds imageRef, disposition (`preserve_visual`,
 `text_integrated`, `omit`), rationale and an optional bodyLocator. Integrated text
 must occur in the body. These fields use the same schema in generation and revision.
+
+### Experimental lossless article-block transport
+
+The optional `latency_blocks` agent profile extends `latency` and selects
+`knowledge_draft_blocks_workflow` only for the Knowledge draft feature. Default,
+Fast and the earlier Latency profile are unchanged. It sends the same frozen
+source manifest, exact citation aliases, and original images. The model writes
+the complete Markdown as ordered fragments; claim locators can refer to a
+fragment by its zero-based index rather than repeat the prose. The original
+claim statement is retained unless it is exactly the referenced text; a
+literal locator remains available for claims spanning fragments or appearing
+in final outcomes. No spaces or line breaks are inserted by the decoder.
+
+The controller reconstructs canonical `bodyMarkdown` and `claimBindings`
+before the same schema, citation, source authority, finality, image and native
+persistence checks. It does not summarize, truncate, invent references, or
+weaken the user's review/publication boundary. Invalid indexes and invented
+quotes fail validation. A repair still uses the original frozen evidence.
+
+Offline re-encoding of two completed synthetic Astra outputs from source
+`fc7630a` preserved every article character and claim exactly (including all
+citation IDs and quotes): V1 12,917 → 11,462 compact JSON bytes (-11.3%),
+V2 9,681 → 8,554 (-11.6%). This is a transport-size result, not a latency or
+quality measurement. Full articles alone are already 5,387 and 3,522 UTF-8
+bytes respectively. At the prior observed decode rate (~45 tokens/s), a
+ten-second full-quality result is not established by this optimization.
+
+The existing frozen feature benchmark accepts profile `latency_blocks`
+for Knowledge in both corpora. Run `live_complex_workflow_benchmark` (V1) and
+`live_feature_workflow_v2_benchmark` (V2), each with
+`BENCH_WORKFLOW_PROFILES=latency_blocks BENCH_FEATURE_CASES=knowledge_draft`
+through the repository provider bridge. Use the same model, fixed corpus and
+native validators; measure actual usable output and elapsed time, rather than
+extrapolating response bytes.

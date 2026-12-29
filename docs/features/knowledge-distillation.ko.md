@@ -117,3 +117,37 @@ Capture, 작업로그, 세션 기록의 이미지는 Knowledge 출처 스냅샷�
 `article.imageDecisions`에는 imageRef, disposition (`preserve_visual`,
 `text_integrated`, `omit`), rationale, 선택적인 bodyLocator를 저장합니다.
 통합된 텍스트는 본문에 있어야 하며 생성과 수정에 같은 스키마를 사용합니다.
+
+### 실험적 무손실 문서 블록 전송
+
+선택적 `latency_blocks` Agent 프로필은 `latency`를 상속하고 Knowledge
+초안 기능에만 `knowledge_draft_blocks_workflow`를 지정합니다. Default,
+Fast, 기존 Latency는 변경하지 않습니다. 동일한 고정 근거 목록, 정확한
+인용 별칭 및 원본 이미지를 전달합니다. 모델은 전체 Markdown을 순서대로
+나눈 조각으로 작성하며, claim locator는 본문을 반복하는 대신 조각의
+0부터 시작하는 인덱스를 참조할 수 있습니다. 참조한 본문과 정확히
+동일한 경우만 기존 claim statement를 생략할 수 있습니다. 여러 조각에
+걸치거나 최종 결과에만 있는 근거는 기존의 정확한 문자 locator를 그대로
+사용할 수 있습니다. 복원기는 공백이나 줄바꿈을 추가하지 않습니다.
+
+Controller는 기존 스키마, 인용, 근거 권한, 최종성, 이미지 및 Native 저장
+검증 이전에 표준 `bodyMarkdown`, `claimBindings`를 복원합니다. 본문을
+요약·절단하거나 근거를 만들어내지 않고 사용자 검토 및 공개 승인 경계를
+완화하지 않습니다. 잘못된 인덱스와 허위 인용은 실패합니다. 수정 시에도
+동일한 고정 근거를 유지합니다.
+
+`fc7630a`의 합성 Astra 결과 두 건을 오프라인에서 재인코딩하여 본문과
+claim, 인용 ID 및 인용문까지 정확히 보존했습니다. V1은 12,917 →
+11,462 JSON 바이트(-11.3%), V2는 9,681 → 8,554 바이트(-11.6%)로
+줄었습니다. 이는 전송 크기의 측정이며 지연시간·품질 측정이 아닙니다.
+본문만도 각각 5,387 및 3,522 UTF-8 바이트입니다. 이전의 디코딩 속도
+(약 45 tokens/s)에서 이 최적화만으로 10초 이내 전체 품질을 보장할 수
+없습니다.
+
+기존 고정 기능 평가 실행기는 V1/V2 Knowledge에서 `latency_blocks`
+프로필을 지원합니다. 저장소의 Provider Bridge로
+`BENCH_WORKFLOW_PROFILES=latency_blocks BENCH_FEATURE_CASES=knowledge_draft`를
+지정하여 `live_complex_workflow_benchmark`(V1)와
+`live_feature_workflow_v2_benchmark`(V2)를 각각 실행하십시오. 같은
+모델·고정 평가셋·Native 검증에서 실제 사용 가능한 출력과 소요 시간을
+비교하며 바이트 수만으로 성능을 추정하지 않습니다.

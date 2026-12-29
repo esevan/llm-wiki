@@ -428,7 +428,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if matches!(profile, "default" | "latency") && selected("knowledge_draft") {
+        if matches!(profile, "default" | "latency" | "latency_blocks") && selected("knowledge_draft") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             let at = start();
             let input = json!({"title":fact("title"),"capture":fact("capture"),"logs":[fact("log1"),fact("log2"),fact("log3")],"completion":fact("completion")});

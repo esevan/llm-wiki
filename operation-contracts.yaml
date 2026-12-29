@@ -575,7 +575,7 @@ operations:
       format: json_schema
       schema_name: knowledge_draft
       schema_variants:
-        compact_source_ref:
+        compact_source_ref: &compact_knowledge_source_ref
           type: object
           properties:
             citationId:
@@ -585,6 +585,31 @@ operations:
               type: [string, 'null']
               description: Null copies the full exact catalog quote; a string must be a contiguous exact substring.
           required: [citationId, quote]
+          additionalProperties: false
+        compact_body_blocks:
+          type: array
+          items:
+            type: string
+          description: Ordered exact authored Markdown fragments, concatenated without inserted characters.
+        compact_claim_binding:
+          type: object
+          properties:
+            bodyLocator:
+              anyOf:
+                - type: integer
+                - type: string
+              description: Zero-based bodyBlocks index, or the original exact literal locator (empty means statement).
+            claimId:
+              type: string
+            epistemicState:
+              type: string
+            sourceRefs:
+              type: array
+              items: *compact_knowledge_source_ref
+            statement:
+              type: [string, 'null']
+              description: Original claim statement; null copies the exact resolved locator.
+          required: [bodyLocator, claimId, epistemicState, sourceRefs, statement]
           additionalProperties: false
       schema:
         $defs:

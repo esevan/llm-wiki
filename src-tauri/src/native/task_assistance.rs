@@ -2954,12 +2954,17 @@ async fn generate_knowledge_candidate(
     agent: PromptId,
 ) -> Result<Value, String> {
     let routes = crate::agents::profiles::resolve(settings_path)?;
-    let compact_context = routes.workflow("knowledge_draft")? == "knowledge_draft_compact_workflow";
+    let knowledge_route = routes.workflow("knowledge_draft")?;
+    let blocks = knowledge_route == "knowledge_draft_blocks_workflow";
+    let compact_context = blocks || knowledge_route == "knowledge_draft_compact_workflow";
     let mut context = if compact_context {
         crate::native::knowledge_distillation::compact_generation_context(&snapshot)
     } else {
         crate::native::knowledge_distillation::generation_context(&snapshot)
     };
+    if blocks {
+        context["articleWireFormat"] = json!("body_blocks_v1");
+    }
     let mut rejected: Option<Value> = None;
     for attempt in 0..2 {
         let (text_context, images) = image_context(&context);

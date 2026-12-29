@@ -326,7 +326,7 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                     candidate.as_str(),
                     "report_generation_workflow" | "report_generation_lean_workflow" | "report_generation_grounded_workflow" | "report_generation_batch_grounded_workflow" | "report_generation_compact_workflow"
                 ),
-                "knowledge_draft" => matches!(candidate.as_str(), "knowledge_draft_workflow" | "knowledge_draft_compact_workflow"),
+                "knowledge_draft" => matches!(candidate.as_str(), "knowledge_draft_workflow" | "knowledge_draft_compact_workflow" | "knowledge_draft_blocks_workflow"),
                 _ => *candidate == baseline,
             };
             if kind != AgentKind::Workflow || !compatible {
@@ -585,7 +585,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "latency_compact_report", "lean_report"]
+            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report"]
         );
         let legacy = r#"
 version: 1
@@ -605,7 +605,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "latency_compact_report", "lean_report", "mid", "office", "simple"]
+            ["default", "fast", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
@@ -668,6 +668,9 @@ profiles:
         assert_eq!(compact.workflow("report_task_fallback").unwrap(), "report_task_batch_grounded_workflow");
         assert_eq!(compact.atomic_agent("report_writer_compact").unwrap(), "report_writer_compact");
         assert_eq!(compact.atomic_agent("report_writer").unwrap(), "report_writer_batch_grounded");
+        let blocks = &profiles["latency_blocks"];
+        assert_eq!(blocks.workflow("knowledge_draft").unwrap(), "knowledge_draft_blocks_workflow");
+        assert_eq!(blocks.workflow("report_generation").unwrap(), latency.workflow("report_generation").unwrap());
         let lean = &profiles["lean_report"];
         assert_eq!(
             lean.workflow("report_generation").unwrap(),

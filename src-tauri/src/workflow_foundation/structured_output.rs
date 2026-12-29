@@ -171,6 +171,13 @@ pub(crate) fn request_body(
     } else {
         crate::agents::wire_instruction(id)
     };
+    let blocks_note;
+    let note = if super::knowledge_citations::blocks_enabled(id, context) {
+        blocks_note = format!("{note}{}", super::knowledge_citations::BLOCKS_WIRE_INSTRUCTION);
+        blocks_note.as_str()
+    } else {
+        note
+    };
     if !note.is_empty() {
         if let Some(text) = content.as_str() {
             content = json!(format!("{text}{note}"));

@@ -517,7 +517,9 @@ async fn live_feature_workflow_v2_benchmark() {
             let fid = string(case, "featureId");
             // Latency is an explicit experiment on the same immutable
             // Knowledge and Reports fixtures; unrelated routes stay Default.
-            let experiment = (profile == "latency" && matches!(fid, "knowledge_draft" | "report_generation")) || (matches!(profile,"latency_batch" | "latency_compact_report") && fid == "report_generation");
+            let experiment = (profile == "latency" && matches!(fid, "knowledge_draft" | "report_generation"))
+                || (matches!(profile,"latency_batch" | "latency_compact_report") && fid == "report_generation")
+                || (profile == "latency_blocks" && fid == "knowledge_draft");
             if (!experiment && !case["profiles"]
                 .as_array()
                 .unwrap()
