@@ -764,7 +764,13 @@ mod tests {
             assert!(composed.contains(strategy));
             assert!(composed.contains(&format!("Operation contract ({operation}@{version})")));
             assert!(!composed.contains("{{agent}}"));
-            let context = json!({});
+            // The compact report transport explicitly requires its actual
+            // structured context. Probe the declared valid shape here rather
+            // than weakening its required native input contract.
+            let context = if operation == "report_writer_compact" {
+                assert!(controller.json_body(agent, json!({}), Value::Null).is_err());
+                json!({"locale":"en","audience":"fixture","tone":"brief","startDate":"2026-10-01","endDate":"2026-10-02","blocks":[],"sources":[],"quotationCatalog":[],"taskAddress":{}})
+            } else { json!({}) };
             match contract.output.format {
                 ResponseKind::JsonSchema => {
                     let id = contract.output.schema_name.parse::<PromptId>().unwrap();
