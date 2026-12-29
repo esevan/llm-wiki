@@ -1,8 +1,8 @@
 //! Natural, immutable user-feature inputs. All records are synthetic and isolated.
 use super::{
     database, feature_note_report_benchmarks as note_report, jobs, knowledge_preparation,
-    reference_aware_workbench, reports, semantic::SemanticEngine, settings, vault,
-    workflow_benchmarks as support, NativeApplication,
+    reference_aware_workbench, reports, settings, vault, workflow_benchmarks as support,
+    NativeApplication,
 };
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -40,8 +40,26 @@ fn fixture(
     let temp = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.tmp");
     std::fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
     let root = tempfile::tempdir_in(temp).map_err(|e| e.to_string())?;
-    let app =
-        NativeApplication::isolated(&root.path().join("vault"), &root.path().join("db.sqlite3"))?;
+    let docs = array(seed, "knowledgeDocuments");
+    let app = if docs.is_empty() {
+        NativeApplication::isolated(&root.path().join("vault"), &root.path().join("db.sqlite3"))?
+    } else {
+        // Match the desktop's bundled semantic retrieval for cases which
+        // actually seed reference documents. No provider call is involved.
+        let model_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/embedding-model");
+        if !model_dir.join("model.onnx").is_file() {
+            return Err("fixture_bundled_embedding_unavailable".into());
+        }
+        let app = NativeApplication::isolated_with_model(
+            &root.path().join("vault"),
+            &root.path().join("db.sqlite3"),
+            &model_dir,
+        )?;
+        if !app.semantic.available() {
+            return Err("fixture_semantic_engine_unavailable".into());
+        }
+        app
+    };
     settings::save_provider(
         &app.settings_path,
         &json!({"base_url":base,"model":model,"api_key":key,"context_size_bytes":65536,"request_timeout_seconds":120}),
@@ -114,7 +132,6 @@ fn fixture(
     }
     tx.commit().map_err(|e| e.to_string())?;
     // Only explicitly seeded knowledge documents, all within the isolated Vault.
-    let docs = array(seed, "knowledgeDocuments");
     if !docs.is_empty() {
         std::fs::create_dir_all(app.vault.join("Knowledge")).map_err(|e| e.to_string())?;
         for doc in docs {
@@ -134,13 +151,12 @@ fn fixture(
             );
             std::fs::write(app.vault.join(path), text).map_err(|e| e.to_string())?;
         }
-        vault::index(
-            &app.db_path,
-            &app.vault,
-            &SemanticEngine::new(None),
-            false,
-            false,
-        )?;
+        let indexed = vault::index(&app.db_path, &app.vault, &app.semantic, true, false)?;
+        if indexed["semantic_available"] != true
+            || indexed["embeddings_applied"].as_u64().unwrap_or(0) == 0
+        {
+            return Err("fixture_semantic_index_missing".into());
+        }
     }
     Ok((root, app))
 }
@@ -254,7 +270,17 @@ async fn run_case(
         None
     };
     if preflight {
-        let result = json!({"preflight":true,"sessionId":session_id,"savedReport":saved_report,"collectedSources":seed_audit});
+        let explicit_refs = if fid == "reference_aware_investigation" {
+            reference_aware_workbench::bench_retrieve_explicit(
+                &app.db_path,
+                &app.vault,
+                &app.semantic,
+                &payload["queries"],
+            )?
+        } else {
+            Value::Null
+        };
+        let result = json!({"preflight":true,"sessionId":session_id,"savedReport":saved_report,"collectedSources":seed_audit,"explicitReferences":explicit_refs,"semanticAvailable":app.semantic.available()});
         return Ok((result, epoch(), 0));
     }
     let started = epoch();
@@ -309,7 +335,10 @@ async fn run_case(
     Ok((output, started, elapsed))
 }
 fn terminal(fid: &str, output: &Value) -> String {
-    if output["error"].is_string() {
+    if output["error"]
+        .as_str()
+        .is_some_and(|error| !error.trim().is_empty())
+    {
         return "failed".into();
     }
     match fid {
@@ -370,6 +399,30 @@ fn terminal(fid: &str, output: &Value) -> String {
         _ => "unknown".into(),
     }
 }
+#[test]
+fn feature_terminal_status_ignores_empty_native_error() {
+    assert_eq!(
+        terminal(
+            "refinement_turn",
+            &json!({"status":"completed","error":"","previewJob":{"status":"completed"}})
+        ),
+        "completed"
+    );
+    assert_eq!(
+        terminal(
+            "refinement_turn",
+            &json!({"status":"completed","error":"","previewJob":{"status":"failed"}})
+        ),
+        "preview_failed"
+    );
+    assert_eq!(
+        terminal(
+            "refinement_turn",
+            &json!({"status":"failed","error":"provider_failure"})
+        ),
+        "failed"
+    );
+}
 #[tokio::test]
 async fn feature_workflow_v2_preflight() {
     let c = corpus();
@@ -390,6 +443,23 @@ async fn feature_workflow_v2_preflight() {
         )
         .await
         .expect(string(case, "featureId"));
+        if !array(&case["input"]["seedRecords"], "knowledgeDocuments").is_empty() {
+            assert_eq!(out["semanticAvailable"], true);
+        }
+        if case["featureId"] == "reference_aware_investigation" {
+            let refs = out["explicitReferences"]["references"]
+                .as_array()
+                .expect("actual exact references");
+            println!(
+                "FEATURE_PREFLIGHT {}",
+                json!({"caseId":case["caseId"],"retrieval":out["explicitReferences"]})
+            );
+            assert_eq!(out["explicitReferences"]["outcome"], "results");
+            assert!(
+                refs.iter().any(|r| r["documentId"] == "equipment-current"),
+                "current equipment policy not retrieved in semantic fixture"
+            );
+        }
         if case["featureId"] == "report_generation" {
             let sources = out["collectedSources"].as_array().unwrap();
             let tasks = sources
@@ -470,7 +540,7 @@ async fn live_feature_workflow_v2_benchmark() {
                 };
             println!(
                 "FEATUREBENCH {}",
-                json!({"corpus":c["corpusId"],"caseId":case["caseId"],"featureId":fid,"workflow":fid,"baseline":c["baselineRef"],"sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"4f90c92".into()),"profile":profile,"model":model,"input":case["input"],"status":status,"output":output,"startedEpochMs":started,"endedEpochMs":started+elapsed,"elapsedMs":elapsed})
+                json!({"corpus":c["corpusId"],"caseId":case["caseId"],"featureId":fid,"workflow":fid,"baseline":c["baselineRef"],"sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"4f90c92".into()),"fixtureRevision":if array(&case["input"]["seedRecords"],"knowledgeDocuments").is_empty(){"v2-no-reference-seed"}else{"v2-semantic-index"},"profile":profile,"model":model,"input":case["input"],"status":status,"output":output,"startedEpochMs":started,"endedEpochMs":started+elapsed,"elapsedMs":elapsed})
             );
         }
     }

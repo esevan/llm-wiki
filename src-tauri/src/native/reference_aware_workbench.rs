@@ -410,3 +410,21 @@ mod runtime_tests;
 pub(crate) fn bench_seed_preview(db: &Path, session: &str, fields: &Value) -> Result<Value, String> {
     append_generated(db,session,0,Some(1),GeneratedPreview{locale:"en",fields,assumptions:&[],references:&[]},"benchmark-existing-preview")
 }
+
+/// Offline benchmark preflight of the same exact-revision retrieval used by
+/// the explicit user-requested investigation path. No model call.
+#[cfg(test)]
+pub(crate) fn bench_retrieve_explicit(
+    db: &Path,
+    vault_root: &Path,
+    semantic: &super::semantic::SemanticEngine,
+    queries: &Value,
+) -> Result<Value, String> {
+    let intent = validate_planner(&json!({"retrieval":{
+        "needed":true,"reason":"User requested a fresh evidence check",
+        "queries":queries,"aspects":["content","applicability","decision"],
+        "filters":{},"requery":null
+    }}))?;
+    let (outcome,references)=runtime::retrieve(db,vault_root,semantic,&intent)?;
+    Ok(json!({"outcome":outcome,"references":references}))
+}
