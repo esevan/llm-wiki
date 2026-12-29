@@ -83,9 +83,145 @@ React/Tauri 네이티브 빌드에는 글꼴과 체크섬으로 검증한 ONNX �
 - [아키텍처](docs/architecture.ko.md) · [SQLite 마이그레이션](docs/database-migrations.ko.md)
 - [기여 안내](CONTRIBUTING.ko.md) · [태스크용 worktree](docs/worktree-workflow.ko.md) · [필요한 데스크톱 E2E만 실행하기](docs/testing/desktop-e2e-runbook.ko.md)
 
+<!-- canonical-feature-evaluation:start -->
+
+## 정규화된 Operation 계약: 실제 기능 평가 (V1 / V2)
+
+실행 코드 `6a5c5983` · 2026-12-28~29 CT · 각 셀 **품질 / 실제 소요 시간**. 품질은 전체 기능 보정점수이며, 핵심 조건 위반은 원점수→0, 실패는 원인으로 표시합니다. 모델 미호출은 모델 품질 평가가 아닌 네이티브 기능 실패입니다.
+
+### V1 Default
+
+| 기능 | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| 초안 생성 | 100 / 21.3s | 마감 경계 전송 실패 / 120.2s |
+| 다듬기·재생성 | 99 / 28.6s | 마감 경계 전송 실패 / 144.0s |
+| 레퍼런스 조사 | 100 / 13.1s | 82 / 36.8s |
+| Knowledge 초안 | 97 / 89.6s | 시간 초과 / 180.1s |
+| 보고서 생성 | 63→0 / 19.8s | 스키마 불일치 / 30.5s |
+| Capture 정리 | 100 / 12.7s | 네이티브 검증 실패 / 18.1s |
+| 메모 정리 | 99 / 6.0s | 97 / 23.1s |
+| 충돌 검토 | 99 / 7.4s | 30 (근거 부족) / 13.8s |
+| 이미지 요약 | 100 / 9.2s | 100 / 20.1s |
+| 작업 이력 정제 | 입력 계약 실패 (모델 미호출) / 0.1s | 입력 계약 실패 (모델 미호출) / 0.1s |
+| Knowledge 수정 | 93 / 56.1s | 마감 경계 전송 실패 / 120.1s |
+| 보고서 다듬기 | 100 / 2.7s | 100 / 6.4s |
+| 작업로그 번역 | 99 / 5.3s | 99 / 8.3s |
+
+### V2 Default
+
+| 기능 | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| 초안 생성 | 100 / 25.8s | 마감 경계 전송 실패 / 120.0s |
+| 다듬기·재생성 | 98 / 24.8s | 마감 경계 전송 실패 / 133.5s |
+| 레퍼런스 조사 | 99 / 16.1s | 네이티브 검증 실패 / 21.7s |
+| Knowledge 초안 | 95 / 166.8s | 시간 초과 / 180.1s |
+| 보고서 생성 | 58 / 38.9s | 52→0 / 175.3s |
+| 메모 정리 | 100 / 7.4s | 85 / 18.9s |
+| 보고서 다듬기 | 100 / 2.8s | 100 / 8.2s |
+| Capture 정리 | 100 / 11.4s | 시간 초과 / 180.1s |
+| 충돌 검토 | 100 / 8.0s | 네이티브 실패 / 17.5s |
+| 이미지 요약 | 100 / 13.1s | 92 / 21.9s |
+| 작업로그 번역 | 99 / 11.4s | 95 / 25.9s |
+| 작업 이력 정제 | 입력 계약 실패 (모델 미호출) / 0.1s | 입력 계약 실패 (모델 미호출) / 0.1s |
+| Knowledge 수정 | 90 / 20.5s | 마감 경계 전송 실패 / 120.0s |
+
+### Fast: 별도 경로가 있는 2개 기능만
+
+| 평가/기능 | Astra Default | Astra Fast | Gemma Default | Gemma Fast |
+|---|---|---|---|---|
+| V1 · 초안 생성 | 100 / 21.3s | 99 / 22.9s | 마감 경계 전송 실패 / 120.2s | 78 / 24.9s |
+| V1 · 다듬기·재생성 | 99 / 28.6s | 95 / 26.3s | 마감 경계 전송 실패 / 144.0s | 마감 경계 전송 실패 / 138.8s |
+| V2 · 초안 생성 | 100 / 25.8s | 100 / 25.6s | 마감 경계 전송 실패 / 120.0s | 78 / 28.9s |
+| V2 · 다듬기·재생성 | 98 / 24.8s | 97 / 16.9s | 마감 경계 전송 실패 / 133.5s | 77 / 45.0s |
+
+다른 11개 기능은 Default와 다른 Fast 경로가 없으므로 별도 측정하지 않았습니다. 상세 점수·6개 차원·토큰·소스·실패 상태는 아래에서 확인할 수 있습니다.
+
+<details>
+<summary>상세 평가 매트릭스·방법·정규화 결과 (펼치기)</summary>
+
+측정: **2026-12-28 23:14 – 2026-12-29 00:06 CT** · 실행 코드 `6a5c5983a36a629c3455a256faa086a77062da5d` · 계측 브리지 `920906360213110d0190813bac69f3023c2a848d` (실제 호출별 체크아웃 ref와 동일한 브리지 파일 SHA는 정규화 결과에 보존).
+
+동일한 실행 코드에서 독립 V1/V2 평가셋을 실제 네이티브 기능 경로로 실행했습니다. 각각 **Default 13개, Fast 2개**의 사용자 기능 결과를 측정했습니다. Fast가 별도 설정을 갖는 것은 초안 생성·다듬기 2개뿐입니다. 아래 역사적 V1은 혼합 커밋·이전 평가 기준으로, 현재 실제 wire 평가와 혼합하지 않습니다. 평가셋은 학습 자료가 아닙니다.
+
+채점: 정확한 GPT-6.3 Astra 블라인드 판정. 실제 전달된 prompt/input·해당 operation 계약·합성 이미지 SHA와 사용자 표시/저장 결과만 판단 근거로 사용합니다. 전달하지 않은 context는 모델에 귀속하지 않습니다. 원시 prompt/응답 wire는 로컬에만 보관하며 공개 자료에는 정규화 지표와 검증 hash만 포함합니다.
+
+**품질 셀 = 원점수 / 모델 시도 보정점수 / 전체 기능 보정점수**; 6개 벡터 순서: 근거(30) / 완전성(20) / 제약(20) / 기능 적합(15) / 명료성(10) / 형식(5). 실제 모델 호출 실패 및 핵심 조건 위반은 모델 보정 0; 호출 전 네이티브 실패는 모델 품질 —/—, 전체 기능 보정 0 (모델 위반 아님). 성능 셀 = 관측 wall time / input·output·total 토큰 / 실제 상태. 토큰 미보고는 0이 아닌 —, timeout과 계약/품질 실패를 구분합니다.
+
+[정규화 실제 결과 60행](tests/evals/results/canonical-6a5c5983-wire.jsonl) · [V1 평가셋](tests/evals/feature-complex-v1.json) · [V2 workflow](tests/evals/feature-complex-v2-workflow.json) · [V2 추가 기능](tests/evals/feature-complex-v2-additional.json)
+
+실제 provider 호출 101건: 전달 시 입력 스키마 101/101 통과, 선택된 정규 계약 82건 exact +19건 요청별 정당한 스키마 적응(grounding reference ID enum/최대 개수, capture provider 호환 길이 한도). 다른 operation 계약/marker 불일치 0건. 응답은 strict schema 60건, prompt 선언 schema 28건 통과, provider 실패 12건, 실제 report_writer schema 실패 1건. 호출 전 history 입력 계약 실패(각 모델/V1·V2 총 4건)는 이 provider 호출 집계에 포함하지 않습니다.
+
+Gemma 일부 transport_error는 설정된 브리지 190초 경계에서 발생했으므로 원인이 확인된 timeout과 구분해 기록합니다. wall time에는 네이티브 파이프라인 및 대기 시간이 포함되며 모델 고유 속도로 단정하지 않습니다.
+
+### V1 — 실제 wire 평가
+
+| 평가 사례 | 실행 코드 | Astra Default 품질 | Astra Default 성능 | Astra Fast 품질 | Astra Fast 성능 | Gemma Default 품질 | Gemma Default 성능 | Gemma Fast 품질 | Gemma Fast 성능 |
+|---|---|---|---|---|---|---|---|---|---|
+| `task_refinement_preview`<br>`workshop.preview.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 21.299s<br>3637/822/4459<br>completed | 99/99/99<br>30/20/20/15/9/5 | 22.950s<br>4568/861/5429<br>completed | —/0/0<br>—/—/—/—/—/— | 120.150s<br>—/—/— (불완전)<br>failed; deadline_aligned_transport_failure | 78/78/78<br>24/15/15/11/8/5 | 24.930s<br>1233/1229/2462<br>completed |
+| `task_refinement_turn`<br>`workshop.turn.v1` | `6a5c5983` | 99/99/99<br>30/19/20/15/10/5 | 28.628s<br>5533/1183/6716<br>completed | 95/95/95<br>30/18/19/14/9/5 | 26.335s<br>3808/1105/4913<br>completed | —/0/0<br>—/—/—/—/—/— | 144.026s<br>—/—/— (불완전)<br>preview_failed; deadline_aligned_transport_failure | —/0/0<br>—/—/—/—/—/— | 138.831s<br>—/—/— (불완전)<br>preview_failed; deadline_aligned_transport_failure |
+| `task_reference_investigation`<br>`workshop.investigate.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 13.065s<br>1604/577/2181<br>completed | — (비별도) | 공통 Default 경로 | 82/82/82<br>28/16/16/12/5/5 | 36.833s<br>1415/1895/3310<br>completed | — (비별도) | 공통 Default 경로 |
+| `knowledge_draft`<br>`workshop.knowledge.v1` | `6a5c5983` | 97/97/97<br>30/20/19/14/9/5 | 89.564s<br>10523/4266/14789<br>completed | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 180.089s<br>—/—/— (불완전)<br>failed; timeout | — (비별도) | 공통 Default 경로 |
+| `report_generation`<br>`workshop.report-generation.v1` | `6a5c5983` | 63/0/0<br>29/8/9/6/6/5 | 19.835s<br>4950/628/5578<br>completed; critical fail | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 30.492s<br>1653/1995/3648<br>no_reportable_content; schema_invalid | — (비별도) | 공통 Default 경로 |
+| `capture_intake`<br>`feature.capture_intake.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 12.705s<br>1288/559/1847<br>completed | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 18.088s<br>974/1228/2202<br>failed; native_validator_failure | — (비별도) | 공통 Default 경로 |
+| `notepad_organization`<br>`feature.notepad_organization.v1` | `6a5c5983` | 99/99/99<br>30/19/20/15/10/5 | 6.028s<br>748/171/919<br>completed | — (비별도) | 공통 Default 경로 | 97/97/97<br>30/19/20/14/9/5 | 23.089s<br>391/1230/1621<br>completed | — (비별도) | 공통 Default 경로 |
+| `task_conflict_review`<br>`feature.task_conflict_review.v1` | `6a5c5983` | 99/99/99<br>29/20/20/15/10/5 | 7.441s<br>859/300/1159<br>findings | — (비별도) | 공통 Default 경로 | 30/30/30<br>3/0/18/1/5/3 | 13.799s<br>599/1023/1622<br>insufficient_evidence | — (비별도) | 공통 Default 경로 |
+| `image_summary`<br>`feature.image_summary.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 9.202s<br>1836/286/2122<br>completed | — (비별도) | 공통 Default 경로 | 100/100/100<br>30/20/20/15/10/5 | 20.149s<br>752/1460/2212<br>completed | — (비별도) | 공통 Default 경로 |
+| `task_history_distillation`<br>`feature.task_history_distillation.v1` | `6a5c5983` | —/—/0<br>—/—/—/—/—/— | 0.144s<br>—/—/— (불완전)<br>failed; native_input_validator_no_model; no model call | — (비별도) | 공통 Default 경로 | —/—/0<br>—/—/—/—/—/— | 0.145s<br>—/—/— (불완전)<br>failed; native_input_validator_no_model; no model call | — (비별도) | 공통 Default 경로 |
+| `knowledge_revision`<br>`feature.knowledge_revision.v1` | `6a5c5983` | 93/93/93<br>28/20/19/13/8/5 | 56.148s<br>7557/2690/10247<br>proposed | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 120.054s<br>—/—/— (불완전)<br>failed; deadline_aligned_transport_failure | — (비별도) | 공통 Default 경로 |
+| `report_cleanup`<br>`feature.report_cleanup.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 2.720s<br>600/39/639<br>completed | — (비별도) | 공통 Default 경로 | 100/100/100<br>30/20/20/15/10/5 | 6.382s<br>317/561/878<br>completed | — (비별도) | 공통 Default 경로 |
+| `work_log_localization`<br>`feature.work_log_localization.v1` | `6a5c5983` | 99/99/99<br>30/20/20/15/9/5 | 5.273s<br>685/163/848<br>completed | — (비별도) | 공통 Default 경로 | 99/99/99<br>30/20/20/15/9/5 | 8.298s<br>340/706/1046<br>completed | — (비별도) | 공통 Default 경로 |
+
+#### 설정별 요약
+
+| 모델 | 설정 | 기능 수 | 모델 시도 | 정상 기능 | 핵심 통과/모델 시도 | 정상 원점수 평균 | 모델 시도 보정 | 전체 기능 보정 | 전체 wall s | 정상 wall s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| gpt-6.3-astra | default | 13 | 12/13 | 12/13 | 11/12 | 95.75 | 90.50 | 83.54 | 20.93 | 22.66 |
+| gpt-6.3-astra | fast | 2 | 2/2 | 2/2 | 2/2 | 97.00 | 97.00 | 97.00 | 24.64 | 24.64 |
+| gemma4:latest | default | 13 | 12/13 | 6/13 | 6/12 | 84.67 | 42.33 | 39.08 | 55.51 | 18.09 |
+| gemma4:latest | fast | 2 | 2/2 | 1/2 | 1/2 | 78.00 | 39.00 | 39.00 | 81.88 | 24.93 |
+
+
+### V2 — 실제 wire 평가
+
+| 평가 사례 | 실행 코드 | Astra Default 품질 | Astra Default 성능 | Astra Fast 품질 | Astra Fast 성능 | Gemma Default 품질 | Gemma Default 성능 | Gemma Fast 품질 | Gemma Fast 성능 |
+|---|---|---|---|---|---|---|---|---|---|
+| `reference_aware_preview`<br>`feature.reference_aware_preview.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 25.762s<br>3892/1032/4924<br>completed | 100/100/100<br>30/20/20/15/10/5 | 25.583s<br>4814/1060/5874<br>completed | —/0/0<br>—/—/—/—/—/— | 120.040s<br>—/—/— (불완전)<br>failed; deadline_aligned_transport_failure | 78/78/78<br>25/15/17/11/7/3 | 28.950s<br>1127/1568/2695<br>completed |
+| `refinement_turn`<br>`feature.refinement_turn.v2` | `6a5c5983` | 98/98/98<br>30/20/20/14/9/5 | 24.768s<br>5010/934/5944<br>completed | 97/97/97<br>30/18/20/14/10/5 | 16.911s<br>3338/679/4017<br>completed | —/0/0<br>—/—/—/—/—/— | 133.531s<br>—/—/— (불완전)<br>preview_failed; deadline_aligned_transport_failure | 77/77/77<br>27/13/16/11/6/4 | 45.013s<br>2106/2282/4388<br>completed |
+| `reference_aware_investigation`<br>`feature.reference_aware_investigation.v2` | `6a5c5983` | 99/99/99<br>30/19/20/15/10/5 | 16.053s<br>1616/695/2311<br>completed | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 21.697s<br>1491/1161/2652<br>failed; native_validator_failure | — (비별도) | 공통 Default 경로 |
+| `knowledge_draft`<br>`feature.knowledge_draft.v2` | `6a5c5983` | 95/95/95<br>30/18/20/14/8/5 | 166.827s<br>25229/8117/33346<br>completed | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 180.117s<br>—/—/— (불완전)<br>failed; timeout | — (비별도) | 공통 Default 경로 |
+| `report_generation`<br>`feature.report_generation.v2` | `6a5c5983` | 58/58/58<br>30/5/12/4/5/2 | 38.870s<br>11021/1143/12164<br>completed | — (비별도) | 공통 Default 경로 | 52/0/0<br>24/7/9/5/4/3 | 175.344s<br>9980/11062/21042<br>completed; critical fail | — (비별도) | 공통 Default 경로 |
+| `notepad_organization`<br>`feature.notepad_organization.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 7.362s<br>776/263/1039<br>completed | — (비별도) | 공통 Default 경로 | 85/85/85<br>26/16/17/12/9/5 | 18.873s<br>419/1183/1602<br>completed | — (비별도) | 공통 Default 경로 |
+| `report_cleanup`<br>`feature.report_cleanup.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 2.795s<br>642/49/691<br>completed | — (비별도) | 공통 Default 경로 | 100/100/100<br>30/20/20/15/10/5 | 8.174s<br>363/625/988<br>completed | — (비별도) | 공통 Default 경로 |
+| `capture_intake`<br>`feature.capture_intake.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 11.434s<br>3137/484/3621<br>completed | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 180.146s<br>—/—/— (불완전)<br>failed; timeout | — (비별도) | 공통 Default 경로 |
+| `task_conflict_review`<br>`feature.task_conflict_review.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 8.036s<br>1124/304/1428<br>findings | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 17.548s<br>895/1238/2133<br>failed; native_failure_unspecified | — (비별도) | 공통 Default 경로 |
+| `image_summary`<br>`feature.image_summary.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 13.071s<br>2238/441/2679<br>completed | — (비별도) | 공통 Default 경로 | 92/92/92<br>30/15/20/13/9/5 | 21.919s<br>1003/1490/2493<br>completed | — (비별도) | 공통 Default 경로 |
+| `work_log_localization`<br>`feature.work_log_localization.v2` | `6a5c5983` | 99/99/99<br>30/20/20/15/9/5 | 11.391s<br>2072/411/2483<br>completed | — (비별도) | 공통 Default 경로 | 95/95/95<br>30/17/20/14/9/5 | 25.921s<br>1074/1913/2987<br>completed | — (비별도) | 공통 Default 경로 |
+| `task_history_distillation`<br>`feature.task_history_distillation.v2` | `6a5c5983` | —/—/0<br>—/—/—/—/—/— | 0.138s<br>—/—/— (불완전)<br>partial_or_failed; native_input_validator_no_model; no model call | — (비별도) | 공통 Default 경로 | —/—/0<br>—/—/—/—/—/— | 0.138s<br>—/—/— (불완전)<br>partial_or_failed; native_input_validator_no_model; no model call | — (비별도) | 공통 Default 경로 |
+| `knowledge_revision`<br>`feature.knowledge_revision.v2` | `6a5c5983` | 90/90/90<br>30/16/15/15/9/5 | 20.520s<br>8782/947/9729<br>proposed | — (비별도) | 공통 Default 경로 | —/0/0<br>—/—/—/—/—/— | 120.042s<br>—/—/— (불완전)<br>failed; deadline_aligned_transport_failure | — (비별도) | 공통 Default 경로 |
+
+#### 설정별 요약
+
+| 모델 | 설정 | 기능 수 | 모델 시도 | 정상 기능 | 핵심 통과/모델 시도 | 정상 원점수 평균 | 모델 시도 보정 | 전체 기능 보정 | 전체 wall s | 정상 wall s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| gpt-6.3-astra | default | 13 | 12/13 | 12/13 | 12/12 | 94.92 | 94.92 | 87.62 | 26.69 | 28.91 |
+| gpt-6.3-astra | fast | 2 | 2/2 | 2/2 | 2/2 | 98.50 | 98.50 | 98.50 | 21.25 | 21.25 |
+| gemma4:latest | default | 13 | 12/13 | 5/13 | 4/12 | 84.80 | 31.00 | 28.62 | 78.73 | 50.05 |
+| gemma4:latest | fast | 2 | 2/2 | 2/2 | 2/2 | 77.50 | 77.50 | 77.50 | 36.98 | 36.98 |
+
+</details>
+
+### 후속 수정 재측정 (별도 cohort)
+
+위 6a5c5983 결과는 변경하지 않습니다. 확인된 history 입력 계약·호환성 문제의 후속 수정은 5회 연속 회귀 검증 이후 영향받은 기능만 정확한 새 실행 코드로 별도 재측정합니다. 이 표에는 아직 새 코드 결과를 섞거나 추정하지 않습니다.
+
+<!-- canonical-feature-evaluation:end -->
+
+<details>
+<summary>이전 진단용 V1 평가 결과 (다른 실행 코드/채점 기준, 펼치기)</summary>
+
 <!-- operation-evaluation:start -->
 
-## AI 기능 평가 매트릭스 (v1)
+## 이전 진단용 AI 기능 평가 매트릭스 (v1)
 
 평가일: **2026-12-28 (미 중부시간)** · 사용자가 실행하는 AI 기능 **13개**.
 v1은 최초 진단용 평가로 실제 기능 경로를 실행했으나 입력 다양성·출력 계약 표현에 한계가 있습니다. v2와 같은 기준으로 비교하지 않습니다.
@@ -150,3 +286,5 @@ v1의 Default 집계는 실제로 측정된 13개 사례(5개 기존 2cd91c9, 8�
 V1 Gemma: Knowledge 실행의 upstream timeout 이후 일부 Report/Fast 요청은 대기열 영향이 있었으므로 관측된 실패 및 지연을 그대로 기록하며 모델 고유 성능으로 해석하지 않습니다.
 
 <!-- operation-evaluation:end -->
+
+</details>

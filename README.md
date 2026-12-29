@@ -83,9 +83,145 @@ The native React/Tauri build bundles fonts and a checksum-verified ONNX embeddin
 - [Architecture](docs/architecture.md) · [SQLite migrations](docs/database-migrations.md)
 - [Contributing](CONTRIBUTING.md) · [Task worktrees](docs/worktree-workflow.md) · [Focused desktop E2E](docs/testing/desktop-e2e-runbook.md)
 
+<!-- canonical-feature-evaluation:start -->
+
+## Canonical operation contracts: actual feature evaluation (V1 / V2)
+
+Runtime `6a5c5983` · 2026-12-28–29 CT · each cell is **quality / observed wall time**. Quality is product-adjusted; critical misses show raw→0 and failures show their reason. A native pre-provider failure is not a model quality score.
+
+### V1 Default
+
+| Feature | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| Draft preview | 100 / 21.3s | Deadline transport failure / 120.2s |
+| Refine + regenerate | 99 / 28.6s | Deadline transport failure / 144.0s |
+| Reference investigation | 100 / 13.1s | 82 / 36.8s |
+| Knowledge draft | 97 / 89.6s | Timeout / 180.1s |
+| Report generation | 63→0 / 19.8s | Schema invalid / 30.5s |
+| Capture organization | 100 / 12.7s | Native validator failure / 18.1s |
+| Notepad organization | 99 / 6.0s | 97 / 23.1s |
+| Conflict review | 99 / 7.4s | 30 (insufficient evidence) / 13.8s |
+| Image summary | 100 / 9.2s | 100 / 20.1s |
+| History distillation | Native input error (no model call) / 0.1s | Native input error (no model call) / 0.1s |
+| Knowledge revision | 93 / 56.1s | Deadline transport failure / 120.1s |
+| Report cleanup | 100 / 2.7s | 100 / 6.4s |
+| Localization | 99 / 5.3s | 99 / 8.3s |
+
+### V2 Default
+
+| Feature | Astra 6.3 | Gemma4 local |
+|---|---|---|
+| Draft preview | 100 / 25.8s | Deadline transport failure / 120.0s |
+| Refine + regenerate | 98 / 24.8s | Deadline transport failure / 133.5s |
+| Reference investigation | 99 / 16.1s | Native validator failure / 21.7s |
+| Knowledge draft | 95 / 166.8s | Timeout / 180.1s |
+| Report generation | 58 / 38.9s | 52→0 / 175.3s |
+| Notepad organization | 100 / 7.4s | 85 / 18.9s |
+| Report cleanup | 100 / 2.8s | 100 / 8.2s |
+| Capture organization | 100 / 11.4s | Timeout / 180.1s |
+| Conflict review | 100 / 8.0s | Native failure / 17.5s |
+| Image summary | 100 / 13.1s | 92 / 21.9s |
+| Localization | 99 / 11.4s | 95 / 25.9s |
+| History distillation | Native input error (no model call) / 0.1s | Native input error (no model call) / 0.1s |
+| Knowledge revision | 90 / 20.5s | Deadline transport failure / 120.0s |
+
+### Fast: the only two distinct feature routes
+
+| Suite / feature | Astra Default | Astra Fast | Gemma Default | Gemma Fast |
+|---|---|---|---|---|
+| V1 · Draft preview | 100 / 21.3s | 99 / 22.9s | Deadline transport failure / 120.2s | 78 / 24.9s |
+| V1 · Refine + regenerate | 99 / 28.6s | 95 / 26.3s | Deadline transport failure / 144.0s | Deadline transport failure / 138.8s |
+| V2 · Draft preview | 100 / 25.8s | 100 / 25.6s | Deadline transport failure / 120.0s | 78 / 28.9s |
+| V2 · Refine + regenerate | 98 / 24.8s | 97 / 16.9s | Deadline transport failure / 133.5s | 77 / 45.0s |
+
+The other 11 features have no separate Fast route; they were not remeasured. Expand the detailed appendix below for all six dimensions, tokens, source refs and exact failure statuses.
+
+<details>
+<summary>Detailed evaluation matrices, methods and normalized results (expand)</summary>
+
+Measured: **2026-12-28 23:14 – 2026-12-29 00:06 CT** · runtime `6a5c5983a36a629c3455a256faa086a77062da5d` · initial instrumentation bridge `920906360213110d0190813bac69f3023c2a848d` (per-call checkout ref and stable bridge-file SHA are preserved in normalized results).
+
+Independent frozen V1 and V2 suites were exercised through actual native user-facing paths on the same runtime: **13 Default + 2 Fast observations** per model and suite. Only preview generation and refinement turn have distinct Fast routes; other functions use Default and are not remeasured. The historical V1 below uses mixed runtime commits and an earlier rubric; do not blend it with these actual-wire results. Evaluation fixtures are not training data.
+
+Blind quality judge: exact GPT-6.3 Astra. The judge evaluates actual passed prompt/input, selected operation contract, SHA-matched synthetic images and user-visible saved/displayed outcomes; unpassed context is not attributed to the model. Raw request/response wire stays local; only normalized metrics and verification hashes are published.
+
+**Quality cell = raw / attempted-model adjusted / all-feature product adjusted**; six subscores in order: Groundedness(30) / Completeness(20) / Constraints(20) / Operation fit(15) / Clarity(10) / Format(5). Actual model failure and critical misses contribute model-adjusted 0; a native pre-provider failure has model quality —/— and product-adjusted 0 (not a model violation). Performance cell = observed wall time / input·output·total tokens / actual status. Unreported tokens are —, not zero; timeout, schema/native validation, and quality failures are distinct.
+
+[Normalized actual results (60 rows)](tests/evals/results/canonical-6a5c5983-wire.jsonl) · [V1 corpus](tests/evals/feature-complex-v1.json) · [V2 workflow](tests/evals/feature-complex-v2-workflow.json) · [V2 additional features](tests/evals/feature-complex-v2-additional.json)
+
+101 actual provider requests: 101/101 transmitted input schemas passed; 82 exact selected canonical contracts +19 request-scoped schema adaptations (grounding reference ID enumeration/item limits; capture wire length limits for provider compatibility). Zero mismatched operation markers/unrelated contracts. Responses: 60 strict-schema passes, 28 prompt-declared schema passes, 12 provider failures, one actual report_writer schema failure. The four pre-provider history input-contract failures (both models × V1/V2) are not included in the provider-call count.
+
+Some Gemma transport errors aligned with the configured 190-second bridge deadline; these remain distinct from explicitly confirmed native timeout. Wall time includes native pipeline/queue effects and is not intrinsic model throughput.
+
+### V1 — actual wire evaluation
+
+| Evaluation case | Runtime ref | Astra Default quality | Astra Default performance | Astra Fast quality | Astra Fast performance | Gemma Default quality | Gemma Default performance | Gemma Fast quality | Gemma Fast performance |
+|---|---|---|---|---|---|---|---|---|---|
+| `task_refinement_preview`<br>`workshop.preview.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 21.299s<br>3637/822/4459<br>completed | 99/99/99<br>30/20/20/15/9/5 | 22.950s<br>4568/861/5429<br>completed | —/0/0<br>—/—/—/—/—/— | 120.150s<br>—/—/— (partial)<br>failed; deadline_aligned_transport_failure | 78/78/78<br>24/15/15/11/8/5 | 24.930s<br>1233/1229/2462<br>completed |
+| `task_refinement_turn`<br>`workshop.turn.v1` | `6a5c5983` | 99/99/99<br>30/19/20/15/10/5 | 28.628s<br>5533/1183/6716<br>completed | 95/95/95<br>30/18/19/14/9/5 | 26.335s<br>3808/1105/4913<br>completed | —/0/0<br>—/—/—/—/—/— | 144.026s<br>—/—/— (partial)<br>preview_failed; deadline_aligned_transport_failure | —/0/0<br>—/—/—/—/—/— | 138.831s<br>—/—/— (partial)<br>preview_failed; deadline_aligned_transport_failure |
+| `task_reference_investigation`<br>`workshop.investigate.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 13.065s<br>1604/577/2181<br>completed | — (not distinct) | Shared Default route | 82/82/82<br>28/16/16/12/5/5 | 36.833s<br>1415/1895/3310<br>completed | — (not distinct) | Shared Default route |
+| `knowledge_draft`<br>`workshop.knowledge.v1` | `6a5c5983` | 97/97/97<br>30/20/19/14/9/5 | 89.564s<br>10523/4266/14789<br>completed | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 180.089s<br>—/—/— (partial)<br>failed; timeout | — (not distinct) | Shared Default route |
+| `report_generation`<br>`workshop.report-generation.v1` | `6a5c5983` | 63/0/0<br>29/8/9/6/6/5 | 19.835s<br>4950/628/5578<br>completed; critical fail | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 30.492s<br>1653/1995/3648<br>no_reportable_content; schema_invalid | — (not distinct) | Shared Default route |
+| `capture_intake`<br>`feature.capture_intake.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 12.705s<br>1288/559/1847<br>completed | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 18.088s<br>974/1228/2202<br>failed; native_validator_failure | — (not distinct) | Shared Default route |
+| `notepad_organization`<br>`feature.notepad_organization.v1` | `6a5c5983` | 99/99/99<br>30/19/20/15/10/5 | 6.028s<br>748/171/919<br>completed | — (not distinct) | Shared Default route | 97/97/97<br>30/19/20/14/9/5 | 23.089s<br>391/1230/1621<br>completed | — (not distinct) | Shared Default route |
+| `task_conflict_review`<br>`feature.task_conflict_review.v1` | `6a5c5983` | 99/99/99<br>29/20/20/15/10/5 | 7.441s<br>859/300/1159<br>findings | — (not distinct) | Shared Default route | 30/30/30<br>3/0/18/1/5/3 | 13.799s<br>599/1023/1622<br>insufficient_evidence | — (not distinct) | Shared Default route |
+| `image_summary`<br>`feature.image_summary.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 9.202s<br>1836/286/2122<br>completed | — (not distinct) | Shared Default route | 100/100/100<br>30/20/20/15/10/5 | 20.149s<br>752/1460/2212<br>completed | — (not distinct) | Shared Default route |
+| `task_history_distillation`<br>`feature.task_history_distillation.v1` | `6a5c5983` | —/—/0<br>—/—/—/—/—/— | 0.144s<br>—/—/— (partial)<br>failed; native_input_validator_no_model; no model call | — (not distinct) | Shared Default route | —/—/0<br>—/—/—/—/—/— | 0.145s<br>—/—/— (partial)<br>failed; native_input_validator_no_model; no model call | — (not distinct) | Shared Default route |
+| `knowledge_revision`<br>`feature.knowledge_revision.v1` | `6a5c5983` | 93/93/93<br>28/20/19/13/8/5 | 56.148s<br>7557/2690/10247<br>proposed | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 120.054s<br>—/—/— (partial)<br>failed; deadline_aligned_transport_failure | — (not distinct) | Shared Default route |
+| `report_cleanup`<br>`feature.report_cleanup.v1` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 2.720s<br>600/39/639<br>completed | — (not distinct) | Shared Default route | 100/100/100<br>30/20/20/15/10/5 | 6.382s<br>317/561/878<br>completed | — (not distinct) | Shared Default route |
+| `work_log_localization`<br>`feature.work_log_localization.v1` | `6a5c5983` | 99/99/99<br>30/20/20/15/9/5 | 5.273s<br>685/163/848<br>completed | — (not distinct) | Shared Default route | 99/99/99<br>30/20/20/15/9/5 | 8.298s<br>340/706/1046<br>completed | — (not distinct) | Shared Default route |
+
+#### Configuration summary
+
+| Model | Profile | Features | Model attempts | Usable features | Critical pass/model attempts | Raw mean (usable) | Model adjusted | Product adjusted | All wall s | Usable wall s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| gpt-6.3-astra | default | 13 | 12/13 | 12/13 | 11/12 | 95.75 | 90.50 | 83.54 | 20.93 | 22.66 |
+| gpt-6.3-astra | fast | 2 | 2/2 | 2/2 | 2/2 | 97.00 | 97.00 | 97.00 | 24.64 | 24.64 |
+| gemma4:latest | default | 13 | 12/13 | 6/13 | 6/12 | 84.67 | 42.33 | 39.08 | 55.51 | 18.09 |
+| gemma4:latest | fast | 2 | 2/2 | 1/2 | 1/2 | 78.00 | 39.00 | 39.00 | 81.88 | 24.93 |
+
+
+### V2 — actual wire evaluation
+
+| Evaluation case | Runtime ref | Astra Default quality | Astra Default performance | Astra Fast quality | Astra Fast performance | Gemma Default quality | Gemma Default performance | Gemma Fast quality | Gemma Fast performance |
+|---|---|---|---|---|---|---|---|---|---|
+| `reference_aware_preview`<br>`feature.reference_aware_preview.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 25.762s<br>3892/1032/4924<br>completed | 100/100/100<br>30/20/20/15/10/5 | 25.583s<br>4814/1060/5874<br>completed | —/0/0<br>—/—/—/—/—/— | 120.040s<br>—/—/— (partial)<br>failed; deadline_aligned_transport_failure | 78/78/78<br>25/15/17/11/7/3 | 28.950s<br>1127/1568/2695<br>completed |
+| `refinement_turn`<br>`feature.refinement_turn.v2` | `6a5c5983` | 98/98/98<br>30/20/20/14/9/5 | 24.768s<br>5010/934/5944<br>completed | 97/97/97<br>30/18/20/14/10/5 | 16.911s<br>3338/679/4017<br>completed | —/0/0<br>—/—/—/—/—/— | 133.531s<br>—/—/— (partial)<br>preview_failed; deadline_aligned_transport_failure | 77/77/77<br>27/13/16/11/6/4 | 45.013s<br>2106/2282/4388<br>completed |
+| `reference_aware_investigation`<br>`feature.reference_aware_investigation.v2` | `6a5c5983` | 99/99/99<br>30/19/20/15/10/5 | 16.053s<br>1616/695/2311<br>completed | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 21.697s<br>1491/1161/2652<br>failed; native_validator_failure | — (not distinct) | Shared Default route |
+| `knowledge_draft`<br>`feature.knowledge_draft.v2` | `6a5c5983` | 95/95/95<br>30/18/20/14/8/5 | 166.827s<br>25229/8117/33346<br>completed | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 180.117s<br>—/—/— (partial)<br>failed; timeout | — (not distinct) | Shared Default route |
+| `report_generation`<br>`feature.report_generation.v2` | `6a5c5983` | 58/58/58<br>30/5/12/4/5/2 | 38.870s<br>11021/1143/12164<br>completed | — (not distinct) | Shared Default route | 52/0/0<br>24/7/9/5/4/3 | 175.344s<br>9980/11062/21042<br>completed; critical fail | — (not distinct) | Shared Default route |
+| `notepad_organization`<br>`feature.notepad_organization.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 7.362s<br>776/263/1039<br>completed | — (not distinct) | Shared Default route | 85/85/85<br>26/16/17/12/9/5 | 18.873s<br>419/1183/1602<br>completed | — (not distinct) | Shared Default route |
+| `report_cleanup`<br>`feature.report_cleanup.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 2.795s<br>642/49/691<br>completed | — (not distinct) | Shared Default route | 100/100/100<br>30/20/20/15/10/5 | 8.174s<br>363/625/988<br>completed | — (not distinct) | Shared Default route |
+| `capture_intake`<br>`feature.capture_intake.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 11.434s<br>3137/484/3621<br>completed | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 180.146s<br>—/—/— (partial)<br>failed; timeout | — (not distinct) | Shared Default route |
+| `task_conflict_review`<br>`feature.task_conflict_review.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 8.036s<br>1124/304/1428<br>findings | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 17.548s<br>895/1238/2133<br>failed; native_failure_unspecified | — (not distinct) | Shared Default route |
+| `image_summary`<br>`feature.image_summary.v2` | `6a5c5983` | 100/100/100<br>30/20/20/15/10/5 | 13.071s<br>2238/441/2679<br>completed | — (not distinct) | Shared Default route | 92/92/92<br>30/15/20/13/9/5 | 21.919s<br>1003/1490/2493<br>completed | — (not distinct) | Shared Default route |
+| `work_log_localization`<br>`feature.work_log_localization.v2` | `6a5c5983` | 99/99/99<br>30/20/20/15/9/5 | 11.391s<br>2072/411/2483<br>completed | — (not distinct) | Shared Default route | 95/95/95<br>30/17/20/14/9/5 | 25.921s<br>1074/1913/2987<br>completed | — (not distinct) | Shared Default route |
+| `task_history_distillation`<br>`feature.task_history_distillation.v2` | `6a5c5983` | —/—/0<br>—/—/—/—/—/— | 0.138s<br>—/—/— (partial)<br>partial_or_failed; native_input_validator_no_model; no model call | — (not distinct) | Shared Default route | —/—/0<br>—/—/—/—/—/— | 0.138s<br>—/—/— (partial)<br>partial_or_failed; native_input_validator_no_model; no model call | — (not distinct) | Shared Default route |
+| `knowledge_revision`<br>`feature.knowledge_revision.v2` | `6a5c5983` | 90/90/90<br>30/16/15/15/9/5 | 20.520s<br>8782/947/9729<br>proposed | — (not distinct) | Shared Default route | —/0/0<br>—/—/—/—/—/— | 120.042s<br>—/—/— (partial)<br>failed; deadline_aligned_transport_failure | — (not distinct) | Shared Default route |
+
+#### Configuration summary
+
+| Model | Profile | Features | Model attempts | Usable features | Critical pass/model attempts | Raw mean (usable) | Model adjusted | Product adjusted | All wall s | Usable wall s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| gpt-6.3-astra | default | 13 | 12/13 | 12/13 | 12/12 | 94.92 | 94.92 | 87.62 | 26.69 | 28.91 |
+| gpt-6.3-astra | fast | 2 | 2/2 | 2/2 | 2/2 | 98.50 | 98.50 | 98.50 | 21.25 | 21.25 |
+| gemma4:latest | default | 13 | 12/13 | 5/13 | 4/12 | 84.80 | 31.00 | 28.62 | 78.73 | 50.05 |
+| gemma4:latest | fast | 2 | 2/2 | 2/2 | 2/2 | 77.50 | 77.50 | 77.50 | 36.98 | 36.98 |
+
+</details>
+
+### Corrective remeasurement (separate cohort)
+
+The original 6a5c5983 observations remain immutable. The subsequent history input-contract/compatibility correction is separately remeasured on the exact new runtime after five consecutive regression passes, only for affected features. No new-source result is inferred or blended into the original matrix here.
+
+<!-- canonical-feature-evaluation:end -->
+
+<details>
+<summary>Historical V1 diagnostic results (different runtime/rubric, expand)</summary>
+
 <!-- operation-evaluation:start -->
 
-## AI feature evaluation matrix (v1)
+## Historical AI feature evaluation matrix (v1)
 
 Evaluation date: **2026-12-28 (US Central)** · **13 user-facing AI functions**.
 V1 is an initial diagnostic evaluation: it exercises native features but has limited input diversity and imperfect output-contract coverage. Do not compare its quality scores directly with V2.
@@ -150,3 +286,5 @@ V1 Default aggregates the 13 measured cases (five on 2cd91c9 and eight on 1ca03d
 V1 Gemma: an upstream Knowledge timeout affected the queue for subsequent Report/Fast requests. Their observed failures and delays are retained, not interpreted as intrinsic model performance.
 
 <!-- operation-evaluation:end -->
+
+</details>

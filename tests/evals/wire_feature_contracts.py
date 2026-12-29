@@ -217,6 +217,25 @@ def canonical_contract_audit(stage,messages,fmt,selected,registry,source_context
     return result
 
 
+def known_native_binding_check(stage,source_contexts,parsed):
+    """Mechanical native semantic checks beyond JSON shape, only where exact source rule is known."""
+    if stage!="work_preview_investigation" or not isinstance(parsed,dict):return {"status":"not_applicable","errors":[]}
+    context=next((x for x in source_contexts if isinstance(x,dict) and isinstance(x.get("references"),list)),None)
+    findings=parsed.get("findings")
+    if context is None or not isinstance(findings,list):return {"status":"not_verifiable","errors":[]}
+    allowed={r.get("referenceId") for r in context["references"] if isinstance(r,dict) and isinstance(r.get("referenceId"),str)}
+    errors=[];invalid=set()
+    if len(findings)>16:errors.append("Native investigation accepts at most 16 findings.")
+    for i,f in enumerate(findings):
+        if not isinstance(f,dict):continue
+        ids=f.get("referenceIds")
+        if not isinstance(ids,list) or not ids:errors.append(f"Finding {i}: referenceIds must be nonempty.")
+        else:invalid.update(v for v in ids if isinstance(v,str) and v not in allowed)
+        if isinstance(f.get("summary"),str) and len(f["summary"].encode())>2000:errors.append(f"Finding {i}: summary exceeds native 2000-byte limit.")
+    if invalid:errors.append(f"{len(invalid)} distinct emitted referenceIds are not among {len(allowed)} actual passed reference IDs.")
+    return {"status":"known_native_binding_failure" if errors else "known_native_binding_pass","errors":errors}
+
+
 def stage_audit(record,fixture,model,registry=None):
     request=record.get("request") or {}
     if request.get("model")!=model or record.get("modelRequested")!=model:
@@ -255,7 +274,7 @@ def stage_audit(record,fixture,model,registry=None):
                     errors=schema_errors(parsed,embedded);stage_status="prompt_declared_schema_pass" if not errors else "prompt_declared_schema_fail_or_unsupported"
                 else:stage_status="json_object_only_pass"
             else:stage_status="no_machine_contract_captured"
-    return {"callIndex":record.get("callIndex"),"stage":record.get("stage"),"httpStatus":record.get("httpStatus"),"modelRequested":record.get("modelRequested"),"modelReturned":record.get("modelReturned"),"modelIdentity":"verified" if record.get("httpStatus")==200 and record.get("modelReturned")==model else "unverified_or_mismatch" if record.get("httpStatus")==200 else "provider_failed","transportErrorKind":record.get("transportErrorKind"),"configuredTimeoutSeconds":record.get("timeoutSeconds"),"providerQueueMs":record.get("providerQueueMs"),"acceptedEpochMs":record.get("acceptedEpochMs"),"harnessRef":record.get("harnessRef"),"harnessFileSha256":record.get("harnessFileSha256"),"runtimeSourceRef":record.get("runtimeSourceRef"),"binarySha256":record.get("binarySha256"),"requestMessages":messages,"actualContextEnvelopes":source_contexts,"actualContextSuffixes":context_suffixes,"responseFormat":fmt,"embeddedPromptSchema":embedded,"canonicalContract":canonical_contract_audit(record.get("stage"),messages,fmt,schema or embedded,registry,source_contexts),"stageContractStatus":stage_status,"contractErrors":errors[:40],"assistantContent":response,"parsedAssistantOutput":parsed,"imageDigests":actual_images,"wirePromptHash":digest(messages),"wireSchemaHash":digest({"responseFormat":fmt,"embeddedPromptSchema":embedded}),"wireOutputHash":digest(parsed if parsed is not None else response),"finishReason":choices[0].get("finish_reason") if choices else None,"startedEpochMs":record.get("startedEpochMs"),"endedEpochMs":record.get("endedEpochMs")}
+    return {"callIndex":record.get("callIndex"),"stage":record.get("stage"),"httpStatus":record.get("httpStatus"),"modelRequested":record.get("modelRequested"),"modelReturned":record.get("modelReturned"),"modelIdentity":"verified" if record.get("httpStatus")==200 and record.get("modelReturned")==model else "unverified_or_mismatch" if record.get("httpStatus")==200 else "provider_failed","transportErrorKind":record.get("transportErrorKind"),"configuredTimeoutSeconds":record.get("timeoutSeconds"),"providerQueueMs":record.get("providerQueueMs"),"elapsedMs":record.get("elapsedMs"),"acceptedEpochMs":record.get("acceptedEpochMs"),"harnessRef":record.get("harnessRef"),"harnessFileSha256":record.get("harnessFileSha256"),"runtimeSourceRef":record.get("runtimeSourceRef"),"binarySha256":record.get("binarySha256"),"requestMessages":messages,"actualContextEnvelopes":source_contexts,"actualContextSuffixes":context_suffixes,"responseFormat":fmt,"embeddedPromptSchema":embedded,"canonicalContract":canonical_contract_audit(record.get("stage"),messages,fmt,schema or embedded,registry,source_contexts),"stageContractStatus":stage_status,"contractErrors":errors[:40],"nativeBindingCheck":known_native_binding_check(record.get("stage"),source_contexts,parsed),"assistantContent":response,"parsedAssistantOutput":parsed,"imageDigests":actual_images,"wirePromptHash":digest(messages),"wireSchemaHash":digest({"responseFormat":fmt,"embeddedPromptSchema":embedded}),"wireOutputHash":digest(parsed if parsed is not None else response),"finishReason":choices[0].get("finish_reason") if choices else None,"startedEpochMs":record.get("startedEpochMs"),"endedEpochMs":record.get("endedEpochMs")}
 
 
 def native_wire(path,row,fixture,registry=None):
@@ -270,7 +289,7 @@ def native_wire(path,row,fixture,registry=None):
         item=stage_audit(record,fixture,row["model"],registry)
         item["insideForegroundWindow"]=isinstance(item["startedEpochMs"],(int,float)) and start<=item["startedEpochMs"]<end
         audits.append(item)
-    return {"trace":trace.name,"calls":audits,"summary":{"calls":len(audits),"foregroundCalls":sum(a["insideForegroundWindow"] for a in audits),"queueMsKnownTotal":sum(a["providerQueueMs"] for a in audits if isinstance(a.get("providerQueueMs"),(int,float))) if any(isinstance(a.get("providerQueueMs"),(int,float)) for a in audits) else None,"contractStatuses":dict(collections.Counter(a["stageContractStatus"] for a in audits)),"modelIdentityStatuses":dict(collections.Counter(a["modelIdentity"] for a in audits)),"canonicalContractMatches":dict(collections.Counter(a["canonicalContract"]["canonicalMatch"] for a in audits)),"canonicalInputStatuses":dict(collections.Counter(a["canonicalContract"].get("canonicalInputStatus","not_available") for a in audits)),"harnessRefs":sorted({a["harnessRef"] for a in audits if a.get("harnessRef")}),"harnessFileSha256s":sorted({a["harnessFileSha256"] for a in audits if a.get("harnessFileSha256")}),"binarySha256s":sorted({a["binarySha256"] for a in audits if a.get("binarySha256")}),"wirePromptSetHash":digest([a["wirePromptHash"] for a in audits]),"wireContractSetHash":digest([a["wireSchemaHash"] for a in audits]),"wireImageDigests":sorted({d["syntheticImageSha256"] for a in audits for d in a["imageDigests"]})}}
+    return {"trace":trace.name,"calls":audits,"summary":{"calls":len(audits),"foregroundCalls":sum(a["insideForegroundWindow"] for a in audits),"queueMsKnownTotal":sum(a["providerQueueMs"] for a in audits if isinstance(a.get("providerQueueMs"),(int,float))) if any(isinstance(a.get("providerQueueMs"),(int,float)) for a in audits) else None,"contractStatuses":dict(collections.Counter(a["stageContractStatus"] for a in audits)),"modelIdentityStatuses":dict(collections.Counter(a["modelIdentity"] for a in audits)),"nativeBindingStatuses":dict(collections.Counter(a["nativeBindingCheck"]["status"] for a in audits)),"canonicalContractMatches":dict(collections.Counter(a["canonicalContract"]["canonicalMatch"] for a in audits)),"canonicalInputStatuses":dict(collections.Counter(a["canonicalContract"].get("canonicalInputStatus","not_available") for a in audits)),"harnessRefs":sorted({a["harnessRef"] for a in audits if a.get("harnessRef")}),"harnessFileSha256s":sorted({a["harnessFileSha256"] for a in audits if a.get("harnessFileSha256")}),"binarySha256s":sorted({a["binarySha256"] for a in audits if a.get("binarySha256")}),"wirePromptSetHash":digest([a["wirePromptHash"] for a in audits]),"wireContractSetHash":digest([a["wireSchemaHash"] for a in audits]),"wireImageDigests":sorted({d["syntheticImageSha256"] for a in audits for d in a["imageDigests"]})}}
 
 
 def blind_wire_context(wire):

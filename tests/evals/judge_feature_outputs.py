@@ -289,7 +289,7 @@ def observed_provider_usage(path,row,traces):
         observed=[u.get(name) for u in uses];known=[v for v in observed if type(v) is int]
         return (sum(known) if group and len(known)==len(group) else None,sum(known) if known else None)
     p,pk=counts("prompt_tokens");c,ck=counts("completion_tokens");n,nk=counts("total_tokens")
-    return {"prompt":p,"completion":c,"total":n,"providerCalls":len(group),"usageComplete":bool(group and n is not None),"usageKnownSubtotal":{"prompt":pk,"completion":ck,"total":nk},"lateProviderCalls":sum(t.get("endedEpochMs",0)>end for t in group),"providerStages":[{"stage":t.get("stage"),"status":t.get("httpStatus"),"total":(t.get("usage") or {}).get("total_tokens"),"elapsedMs":t.get("elapsedMs"),"transportErrorKind":t.get("transportErrorKind"),"providerQueueMs":t.get("providerQueueMs")} for t in group],"sourceTrace":path.with_suffix(".http.jsonl").name if path.with_suffix(".http.jsonl").exists() else None,"emptyWireCapture":path.with_suffix(".io.jsonl").exists() and path.with_suffix(".io.jsonl").stat().st_size==0,"observationWindowEpochMs":[start,end]}
+    return {"prompt":p,"completion":c,"total":n,"providerCalls":len(group),"usageComplete":bool(group and n is not None),"usageKnownSubtotal":{"prompt":pk,"completion":ck,"total":nk},"lateProviderCalls":sum(t.get("endedEpochMs",0)>end for t in group),"providerStages":[{"stage":t.get("stage"),"status":t.get("httpStatus"),"total":(t.get("usage") or {}).get("total_tokens"),"elapsedMs":t.get("elapsedMs"),"transportErrorKind":t.get("transportErrorKind"),"providerQueueMs":t.get("providerQueueMs"),"timeoutSeconds":t.get("timeoutSeconds")} for t in group],"sourceTrace":path.with_suffix(".http.jsonl").name if path.with_suffix(".http.jsonl").exists() else None,"emptyWireCapture":path.with_suffix(".io.jsonl").exists() and path.with_suffix(".io.jsonl").stat().st_size==0,"observationWindowEpochMs":[start,end]}
 def native_failure_details(output):
     """Collect only native error/status diagnostics, never input/task/source prose."""
     out=[]
@@ -314,16 +314,29 @@ def classify_failure(status,ok,attempted,output,usage,wire):
     evidence=native_failure_details(output); text=(status+" "+" ".join(evidence)).lower()
     stages=wire["calls"] if wire else []
     if ok:return None,evidence
-    if not attempted:return "native_retrieval_no_model",evidence
+    if not attempted:
+        if status=="no_suitable_result":return "native_retrieval_no_model",evidence
+        if "invalid_prompt_input" in text or "invalid agent input" in text:return "native_input_validator_no_model",evidence
+        return "native_no_provider_call",evidence
     if status=="provider_fallback":return "fallback_no_model",evidence
     if status=="wire_model_identity_mismatch":return "provider_model_identity_unverified_or_mismatch",evidence
-    if "timeout" in text or "timed out" in text or any(x.get("transportErrorKind")=="timeout" for x in stages) or any(x.get("transportErrorKind")=="timeout" for x in usage.get("providerStages",[])):return "timeout",evidence
-    if any(a.get("stageContractStatus") in ("invalid_json","json_object_fail") or (a.get("stageContractStatus") in ("strict_wire_schema_fail_or_unsupported","prompt_declared_schema_fail_or_unsupported") and not any("unsupported schema" in e or "unsupported regex" in e for e in a.get("contractErrors",[]))) for a in stages):return "schema_invalid",evidence
+    deadline=[]
+    for a in stages:
+        dur=a.get("elapsedMs");limit=a.get("configuredTimeoutSeconds");kind=a.get("transportErrorKind")
+        if a.get("httpStatus")==599 and kind=="transport_error" and isinstance(dur,(int,float)) and isinstance(limit,(int,float)) and abs(dur-1000*limit)<=max(1000,10*limit):
+            deadline.append(f"{a.get('stage')}: transport_error at configured bridge deadline ({dur}ms / {limit}s); typed timeout not confirmed.")
+    if "timeout" in text or "timed out" in text or any(x.get("transportErrorKind")=="timeout" for x in stages) or any(x.get("transportErrorKind")=="timeout" for x in usage.get("providerStages",[])):return "timeout",evidence+deadline
+    invalid=[a for a in stages if a.get("stageContractStatus") in ("invalid_json","json_object_fail") or (a.get("stageContractStatus") in ("strict_wire_schema_fail_or_unsupported","prompt_declared_schema_fail_or_unsupported") and not any("unsupported schema" in e or "unsupported regex" in e for e in a.get("contractErrors",[])))]
+    if invalid:return "schema_invalid",evidence+[f"{a.get('stage')}: {e}" for a in invalid for e in a.get("contractErrors",[])[:3]][:6]
+    binding=[a for a in stages if (a.get("nativeBindingCheck") or {}).get("status")=="known_native_binding_failure"]
+    if binding:return "native_validator_failure",evidence+[f"{a.get('stage')}: {e}" for a in binding for e in a["nativeBindingCheck"]["errors"]][:6]
     if "quality_blocked" in text or "blocked_unsupported" in text or "invalid_knowledge" in text or "quality finding" in text:return "native_quality_rejection",evidence
     if any(term in text for term in ("invalid_result","invalid_prompt_output","grounding.","invalid_reference_binding","invalid_response")):return "native_validator_failure",evidence
     if status=="no_reportable_content":return "native_no_reportable_content",evidence
+    if deadline:return "deadline_aligned_transport_failure",evidence+deadline
     if any(a.get("httpStatus")!=200 for a in stages) or any(x.get("status") not in (None,200) for x in usage.get("providerStages",[])):return "provider_transport_or_http_failure",evidence
     return "native_failure_unspecified",evidence
+
 def load_runs(paths,cases):
     result={}
     for path in paths:
@@ -358,7 +371,7 @@ def load_runs(paths,cases):
                 warnings=[w for entry in entries if isinstance(entry,dict) for w in (pathget(entry,"distillation","result","warnings") or []) if isinstance(w,str)]
                 if any("Semantic Distillation is unavailable" in w or "Semantic metadata unavailable" in w for w in warnings):
                     status="provider_fallback";normalization="Native completed using saved Run facts only; semantic model output unavailable."
-            ok=status in ("completed","succeeded","ready","draft_ready","review_needed","findings","no_findings","clear","saved","applicable") or ((EVAL_VERSION==2 or WIRE_MODE) and name=="knowledge_revision" and status=="proposed" and pathget(raw_output,"reply","applicable") is True)
+            ok=status in ("completed","succeeded","ready","draft_ready","review_needed","findings","no_findings","clear","saved","applicable") or (name=="task_conflict_review" and status=="insufficient_evidence" and pathget(raw_output,"review","status")=="insufficient_evidence") or ((EVAL_VERSION==2 or WIRE_MODE) and name=="knowledge_revision" and status=="proposed" and pathget(raw_output,"reply","applicable") is True)
             artifact,error=((feature_artifact_v2 if EVAL_VERSION==2 else feature_artifact)(name,x.get("output"),pinned["input"]) if scope=="feature" else workflow_artifact(name,x.get("output"))) if ok else (None,"feature/workflow failed or timed out")
             if artifact is None:ok=False
             usage=observed_provider_usage(path,x,traces)
@@ -366,6 +379,10 @@ def load_runs(paths,cases):
             if EVAL_VERSION==2 and status=="no_suitable_result" and (usage.get("sourceTrace") or usage.get("emptyWireCapture")) and usage.get("providerCalls")==0:
                 attempted=False;ok=False;error="Native retrieval supplied no suitable result; no model call or model-quality score. Feature availability failure recorded separately."
             wire=native_wire(path,x,pinned["input"],CONTRACT_REGISTRY) if WIRE_MODE else None
+            if wire is not None and wire["summary"]["calls"]==0:
+                attempted=False
+                normalization="Actual isolated synthetic wire capture contains zero provider calls; not a model-quality observation."
+                if not ok:error=normalization
             if wire and any(a.get("modelIdentity")=="unverified_or_mismatch" for a in wire["calls"]):
                 ok=False;artifact=None;status="wire_model_identity_mismatch";normalization="Actual successful provider response did not verify requested model identity.";error=normalization
             failure_kind,failure_evidence=classify_failure(status,ok,attempted,raw_output,usage,wire)
@@ -440,7 +457,7 @@ def score_batch(key,blind):
                 if hashlib.sha256(data).hexdigest()!=asset["sha256"]:raise ValueError("synthetic asset hash mismatch")
                 media=asset.get("mediaType","image/png")
                 if not media.startswith("image/"):raise ValueError("unexpected non-image v2 asset")
-                content.extend([{"type":"text","text":"Frozen synthetic fixture image "+case["case_id"]+" / "+asset["id"]},{"type":"image_url","image_url":{"url":"data:"+media+";base64,"+base64.b64encode(data).decode()}}])
+                content.extend([{"type":"text","text":"Frozen synthetic fixture image "+case["case_id"]+" / "+asset.get("id",asset["path"])},{"type":"image_url","image_url":{"url":"data:"+media+";base64,"+base64.b64encode(data).decode()}}])
     payload={"model":JUDGE,"messages":[{"role":"system","content":SYSTEM+("\n"+V2_POLICY if EVAL_VERSION==2 or WIRE_MODE else "")+("\n"+WIRE_POLICY if WIRE_MODE else "")},{"role":"user","content":content if len(content)>1 else content[0]["text"]}],"stream":False,
       "response_format":{"type":"json_schema","json_schema":{"name":"heldout_product_scores","strict":True,"schema":response_schema(ids,dims,checks)}}}
     host,port,judge_path=judge_endpoint(JUDGE_URL)
@@ -562,7 +579,7 @@ def main():
         fp=r["resultFingerprint"]
         if fp in existing:
             prior=existing[fp];prior["token_counts"]=run["token_counts"];output_rows.append(prior);continue
-        if not run["contract_ok"]:
+        if not run["contract_ok"] or not run["model_attempted"]:
             r.update(raw_score=None,adjusted_score=0 if run["model_attempted"] else None,critical_pass=False if run["model_attempted"] else None,judge=None,rationale=(run.get("failureKind") or "unusable native outcome")+": "+("; ".join(run.get("failureEvidence",[])) or run["error"] or "No usable provider output; model failure penalty only"),dimensions=None,critical_checks=None,deterministic_failures=run["deterministic_failures"])
             append(scored,r);output_rows.append(r)
         else:pending[run["case"]].append((k,run))

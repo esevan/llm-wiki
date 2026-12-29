@@ -36,13 +36,19 @@ def wire_counts(r):
     failed=sum(v for k,v in c.items() if k not in ('strict_wire_schema_pass','prompt_declared_schema_pass','json_object_only_pass'))
     return f'{strict} strict / {prompt} prompt-schema / {objects} object-only / {failed} other'
 
+def product_adjusted(r):
+    # Native no-provider failure affects product availability, not model quality.
+    if not r.get('model_attempted',True) and not r.get('contract_ok',False):return 0
+    return r.get('adjusted_score')
+
 def summarize(v):
     model=[r for r in v if r.get('model_attempted',True)];usable=[r for r in model if r.get('contract_ok')];judged=[r for r in usable if r.get('raw_score') is not None];passed=[r for r in judged if r.get('critical_pass')];known=[r for r in model if r.get('adjusted_score') is not None]
     feature_usable=sum(r.get('contract_ok',False) for r in v)
+    feature_scores=[product_adjusted(r) for r in v]
     latency=[r['latency_ms']/1000 for r in v if isinstance(r.get('latency_ms'),(float,int))]
     ok_latency=[r['latency_ms']/1000 for r in usable if isinstance(r.get('latency_ms'),(float,int))]
     total_known=[(r.get('token_counts') or {}).get('total') for r in v];total_known=[x for x in total_known if isinstance(x,int)]
-    return [str(len(v)),part(len(model),len(v)),part(feature_usable,len(v)),part(len(passed),len(model)),mean([r['raw_score'] for r in judged]),mean([r['adjusted_score'] for r in known]) if len(known)==len(model) else 'pending / incomplete',mean(latency),mean(ok_latency),f'{sum(total_known):,} known ({len(total_known)}/{len(v)} rows)' if total_known else '—']
+    return [str(len(v)),part(len(model),len(v)),part(feature_usable,len(v)),part(len(passed),len(model)),mean([r['raw_score'] for r in judged]),mean([r['adjusted_score'] for r in known]) if len(known)==len(model) else 'pending / incomplete',mean(feature_scores) if all(x is not None for x in feature_scores) else 'pending / incomplete',mean(latency),mean(ok_latency),f'{sum(total_known):,} known ({len(total_known)}/{len(v)} rows)' if total_known else '—']
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--scores',type=pathlib.Path,action='append',required=True);p.add_argument('--wire-audit',type=pathlib.Path,action='append',default=[]);p.add_argument('--model',required=True);p.add_argument('--version',required=True);p.add_argument('--cohort-label',required=True,help='e.g. final native source, or historical pre-change (never mix them)');p.add_argument('--expected-source-ref',help='known pinned full SHA; validates exact or >=7-character observed prefix without relabeling raw sourceRef');p.add_argument('--out',type=pathlib.Path,required=True);args=p.parse_args()
@@ -62,17 +68,17 @@ def main():
             key=(r['caseId'],r['profile'],r.get('sourceRef'));evidence[key]=str(pathlib.Path(f.parent.name)/f.name)
     lines=[f'# {args.version} · {args.model} — feature evaluation',f'\nCohort: {args.cohort_label}',f'\nRubric: `{rubrics[0]}`. Tested sourceRefs (as recorded): '+', '.join(f'`{r}`' for r in refs)]
     if args.expected_source_ref:lines.append(f'\nVerified pinned full source: `{args.expected_source_ref}`. Short sourceRef values remain as observed in each row.')
-    lines+=['\n**Basis:** '+('actual synthetic native wire request messages, actual per-call response_format contracts, original passed data and hash-matched image assets; final user-visible native artifacts. Stage schema compliance is mechanical, not a second quality score.' if any(r.get('wireSummary') for r in data) else 'Historical frozen fixture + actual native output artifacts. Actual wire context not available for this historical cohort; do not compare as identical rubric to wire-context evaluation.'),'\nQuality dimensions: groundedness 30, completeness 20, constraints 20, operation fit 15, clarity 10, format 5. Raw quality conditional on actual usable output; reliability-adjusted quality counts critical failures and native/model failures as zero when a model attempt was made. Native retrieval without provider call has no model quality score and is reported separately as feature availability. Provider latency includes native pipeline and any queue; no intrinsic model throughput claim. Missing token usage is not zero.','\n## Summary by configuration','\n| Config | Features | Model attempted | Feature usable | Critical pass / model attempts | Raw quality (usable + judged) | Adjusted quality | Wall s all | Wall s usable | Total tokens, known rows only |','|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
+    lines+=['\n**Basis:** '+('actual synthetic native wire request messages, actual per-call response_format contracts, original passed data and hash-matched image assets; final user-visible native artifacts. Stage schema compliance is mechanical, not a second quality score.' if any(r.get('wireSummary') for r in data) else 'Historical frozen fixture + actual native output artifacts. Actual wire context not available for this historical cohort; do not compare as identical rubric to wire-context evaluation.'),'\nQuality dimensions: groundedness 30, completeness 20, constraints 20, operation fit 15, clarity 10, format 5. Raw quality conditional on actual usable output; reliability-adjusted quality counts critical failures and native/model failures as zero when a model attempt was made. Native failure without a provider call has no model quality score; it contributes zero only to product/feature reliability across all evaluated cases. Report model-attempt reliability and product reliability separately. This is not a model violation. Provider latency includes native pipeline and any queue; no intrinsic model throughput claim. Missing token usage is not zero.','\n## Summary by configuration','\n| Config | Features | Model attempted | Feature usable | Critical pass / model attempts | Raw quality (usable + judged) | Adjusted (model attempts) | Product adjusted (all features) | Wall s all | Wall s usable | Total tokens, known rows only |','|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|']
     groups=collections.defaultdict(list)
     for r in data:groups[r['profile']].append(r)
     for profile,v in sorted(groups.items(),key=lambda kv:(kv[0]!='default',kv[0])):
         lines.append('| '+' | '.join([profile]+summarize(v))+' |')
-    lines+=['\n## Per-case outcomes','\n| Feature / case | Config | Tested source | Status (raw → normalized) | G/C/Constraints/Fit/Clarity/Fmt | Raw | Adjusted | Native wall s | Prompt / completion / total tokens | Calls | Wire compliance |','|---|---|---|---|---|---:|---:|---:|---|---:|---|']
+    lines+=['\n## Per-case outcomes','\n| Feature / case | Config | Tested source | Status (raw → normalized) | G/C/Constraints/Fit/Clarity/Fmt | Raw | Model adjusted | Product adjusted | Native wall s | Prompt / completion / total tokens | Calls | Wire compliance |','|---|---|---|---|---|---:|---:|---:|---:|---|---:|---|']
     ordered=sorted(data,key=lambda r:(r['caseId'],r['profile']!='default',r['profile'],r.get('sourceRef','')))
     for r in ordered:
         t=r.get('token_counts') or {};dims=r.get('dimensions');vector='/'.join(str(dims[k]) for k in DIMS) if dims else '—'
         lat=f'{r["latency_ms"]/1000:.3f}' if isinstance(r.get('latency_ms'),(float,int)) else '—'
-        cells=[f'{r["operation"]} / `{r["caseId"]}`',r['profile'],r.get('sourceRef') or r.get('baseline'),status(r),vector,r.get('raw_score'),r.get('adjusted_score'),lat,' / '.join(esc(t.get(v)) for v in ('prompt','completion','total')),t.get('providerCalls'),wire_counts(r)]
+        cells=[f'{r["operation"]} / `{r["caseId"]}`',r['profile'],r.get('sourceRef') or r.get('baseline'),status(r),vector,r.get('raw_score'),r.get('adjusted_score'),product_adjusted(r),lat,' / '.join(esc(t.get(v)) for v in ('prompt','completion','total')),t.get('providerCalls'),wire_counts(r)]
         lines.append('| '+' | '.join(esc(x) for x in cells)+' |')
     lines+=['\n## Evidence and failure details','\nFull exact synthetic request/response_schema/assistant content is retained in the corresponding wire audit artifact, not repeated in this summary. Prompt, schema and output hashes identify the actual inputs and outputs. No provider headers, private reasoning, or credentials are part of this report.']
     for r in ordered:
@@ -87,6 +93,7 @@ def main():
         t=r.get('token_counts') or {}; w=r.get('wireSummary') or {}
         if w:
             lines.append(f'- Wire: {wire_counts(r)}; actual foreground calls {w.get("foregroundCalls")}; known provider queue total {esc(w.get("queueMsKnownTotal"))} ms; prompt set hash `{w.get("wirePromptSetHash")}`; contract set hash `{w.get("wireContractSetHash")}`.')
+            if w.get("nativeBindingStatuses"):lines.append("- Mechanical native binding checks (where applicable): "+str(w["nativeBindingStatuses"])+".")
             if w.get("canonicalInputStatuses"):lines.append("- Actual rendered input contract check: "+str(w["canonicalInputStatuses"])+".")
             if w.get("canonicalContractMatches"):lines.append("- Selected canonical operation schema comparison: "+str(w["canonicalContractMatches"])+". Request-scoped schema differences recorded, not silently exact.")
             if w.get('harnessRefs'):lines.append('- Harness commit(s): '+', '.join(f'`{x}`' for x in w['harnessRefs'])+'; script SHA256: '+', '.join(f'`{x}`' for x in w.get('harnessFileSha256s',[]))+'; binary SHA256: '+', '.join(f'`{x}`' for x in w.get('binarySha256s',[])))
