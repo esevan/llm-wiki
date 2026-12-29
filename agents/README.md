@@ -130,25 +130,38 @@ persistence and provenance rules.
 
 ## Routing profiles
 
-[agents.conf](../agents.conf) version 3 exposes exactly 13 user-facing AI
-features. The default profile selects workflow agents for every feature. The
-underlying 50 native operation contracts remain implementation interfaces,
-not configuration keys. Native-owned helper paths outside the public feature
-surface retain their built-in implementations.
+[agents.conf](../agents.conf) version 4 registers one imported file per profile. Each profile
+selects exactly 13 user-facing AI features (an inherited profile may override only the
+features it changes). Default selects workflow agents throughout. The underlying 50
+native operation contracts remain implementation interfaces, not configuration keys.
+Native-owned helper paths outside the public feature surface retain their built-in implementations.
 
 ```yaml
-version: 3
+# agents.conf
+version: 4
 profiles:
-  custom:
-    extends: default
-    agents:
-      capture_intake: capture_distillation
-      task_refinement_preview: reference_aware_preview_fast_workflow
+  default:
+    import: profiles/default.conf
+  fast:
+    import: profiles/fast.conf
   lean_report:
-    extends: default
-    agents:
-      report_generation: report_generation_lean_workflow
+    import: profiles/lean_report.conf
 ```
+
+```yaml
+# profiles/fast.conf
+extends: default
+agents:
+  task_refinement_preview: reference_aware_preview_fast_workflow
+```
+
+The built-in profile files are embedded in the application binary. An optional
+local agents.conf beside settings.json registers additional or overriding
+profiles using the same syntax. Local import paths are relative to that
+directory; each imported file is a leaf profile, not another registry.
+Paths must be normalized relative .conf paths without traversal or symlink
+escape. Missing files, duplicate imports or YAML keys, unknown fields,
+unknown inherited profiles and inheritance cycles are errors.
 
 For a simple feature, a single-step workflow wrapper can be replaced by its
 compatible atomic agent without changing the native input/output contract.
@@ -162,8 +175,8 @@ skipping verification withholds model claims rather than approving them.
 Native evidence checks and persistence still run.
 
 A local optional file beside settings.json overlays the bundled profiles;
-reload profiles in AI setup and explicitly save the chosen one. Version 1 and
-2 local files migrate in memory without rewriting the source: valid redundant
+reload profiles in AI setup and explicitly save the chosen one. Existing inline version 1, 2 and
+3 local files migrate in memory without rewriting the source: valid redundant
 identity routes disappear, and supported preview variants are preserved.
 Unknown feature names and incompatible implementations fail closed.
 

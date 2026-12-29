@@ -3,15 +3,16 @@
 use super::{
     agent_contract, contracts, workflow::Workflow, workflow_declaration, AgentKind, ResponseKind,
 };
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 use std::{
-    collections::BTreeMap,
-    fs::File,
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
 };
 
 const DEFAULT_CONFIG: &str = include_str!("../../../agents.conf");
+include!(concat!(env!("OUT_DIR"), "/profile_assets.rs"));
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 const MAX_PROFILES: usize = 64;
 
@@ -20,6 +21,29 @@ const MAX_PROFILES: usize = 64;
 struct Config {
     version: u32,
     profiles: BTreeMap<String, Profile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportManifest {
+    version: u32,
+    profiles: BTreeMap<String, ProfileImport>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProfileImport {
+    import: String,
+}
+
+/// An imported file is a leaf profile, never another registry. It shares the
+/// public feature map and inheritance semantics of inline v3 profiles.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImportedProfile {
+    extends: Option<String>,
+    #[serde(default)]
+    agents: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -178,12 +202,32 @@ fn profile_name_valid(value: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
 }
 
-fn parse(text: &str, location: &str) -> Result<Config, String> {
-    let mut config: Config =
-        serde_yaml::from_str(text).map_err(|e| format!("agents.conf ({location}): {e}"))?;
+fn yaml_value(text: &str, location: &str) -> Result<serde_yaml::Value, String> {
+    // The YAML value mapping visitor rejects duplicate keys before typed maps
+    // (which would otherwise overwrite a repeated name) are deserialized.
+    serde_yaml::from_str(text).map_err(|e| format!("agents.conf ({location}): {e}"))
+}
+
+fn typed_yaml<T: DeserializeOwned>(value: serde_yaml::Value, location: &str) -> Result<T, String> {
+    serde_yaml::from_value(value).map_err(|e| format!("agents.conf ({location}): {e}"))
+}
+
+enum ImportSource<'a> {
+    Bundled,
+    Local(&'a Path),
+    #[cfg(test)]
+    InlineOnly,
+}
+
+fn parse(text: &str, location: &str, source: ImportSource<'_>) -> Result<Config, String> {
+    let value = yaml_value(text, location)?;
+    if value.get("version").and_then(serde_yaml::Value::as_u64) == Some(4) {
+        return parse_import_manifest(typed_yaml(value, location)?, location, source);
+    }
+    let mut config: Config = typed_yaml(value, location)?;
     if !matches!(config.version, 1 | 2 | 3) {
         return Err(format!(
-            "agents.conf ({location}): unsupported version {}; expected 1, 2 or 3",
+            "agents.conf ({location}): unsupported version {}; expected 1, 2, 3 or 4",
             config.version
         ));
     }
@@ -221,6 +265,128 @@ fn parse(text: &str, location: &str) -> Result<Config, String> {
     Ok(config)
 }
 
+/// Use portable, normalized relative paths. Reject Windows prefixes and
+/// separators on all hosts, dot components, root paths and parent traversal.
+fn valid_import_path(path: &str) -> bool {
+    !path.contains(['\\', ':', '\0'])
+        && path
+            .split('/')
+            .all(|p| !p.is_empty() && p != "." && p != "..")
+        && Path::new(path)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+        && Path::new(path).extension().is_some_and(|ext| ext == "conf")
+}
+
+fn parse_import_manifest(
+    manifest: ImportManifest,
+    location: &str,
+    source: ImportSource<'_>,
+) -> Result<Config, String> {
+    if manifest.version != 4 || manifest.profiles.len() > MAX_PROFILES {
+        return Err(format!(
+            "agents.conf ({location}): at most {MAX_PROFILES} imported profiles are allowed"
+        ));
+    }
+    let mut profiles = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for (name, entry) in manifest.profiles {
+        if !profile_name_valid(&name) {
+            return Err(format!(
+                "agents.conf ({location}): invalid profile name '{name}'"
+            ));
+        }
+        if !valid_import_path(&entry.import) {
+            return Err(format!(
+                "agents.conf ({location}): invalid relative profile import '{}'",
+                entry.import
+            ));
+        }
+        let (identity, text) = match &source {
+            ImportSource::Bundled => {
+                let text = BUILTIN_PROFILES
+                    .iter()
+                    .find(|(path, _)| *path == entry.import)
+                    .map(|(_, text)| *text)
+                    .ok_or_else(|| {
+                        format!(
+                            "agents.conf ({location}): missing bundled profile import '{}'",
+                            entry.import
+                        )
+                    })?;
+                if text.len() as u64 > MAX_CONFIG_BYTES {
+                    return Err(format!("agents.conf ({location}): profile import '{}' exceeds {MAX_CONFIG_BYTES} bytes", entry.import));
+                }
+                (PathBuf::from(&entry.import), text.to_owned())
+            }
+            ImportSource::Local(directory) => {
+                let root = fs::canonicalize(directory).map_err(|e| {
+                    format!("agents.conf ({location}): could not resolve profile directory: {e}")
+                })?;
+                let path = fs::canonicalize(root.join(&entry.import)).map_err(|e| {
+                    format!(
+                        "agents.conf ({location}): could not resolve profile import '{}': {e}",
+                        entry.import
+                    )
+                })?;
+                if !path.starts_with(&root) || path == root {
+                    return Err(format!(
+                        "agents.conf ({location}): profile import '{}' escapes config directory",
+                        entry.import
+                    ));
+                }
+                let metadata = fs::metadata(&path).map_err(|e| {
+                    format!(
+                        "agents.conf ({location}): could not read profile import '{}': {e}",
+                        entry.import
+                    )
+                })?;
+                if !metadata.is_file() {
+                    return Err(format!(
+                        "agents.conf ({location}): profile import '{}' is not a regular file",
+                        entry.import
+                    ));
+                }
+                let file = File::open(&path).map_err(|e| {
+                    format!(
+                        "agents.conf ({location}): could not read profile import '{}': {e}",
+                        entry.import
+                    )
+                })?;
+                let text = read_config_file(file, &path)?;
+                (path, text)
+            }
+            #[cfg(test)]
+            ImportSource::InlineOnly => {
+                return Err(format!(
+                    "agents.conf ({location}): imports require a config directory"
+                ))
+            }
+        };
+        if !seen.insert(identity) {
+            return Err(format!(
+                "agents.conf ({location}): duplicate profile import '{}'",
+                entry.import
+            ));
+        }
+        let import_location = format!("{location}: {}", entry.import);
+        let profile: ImportedProfile =
+            typed_yaml(yaml_value(&text, &import_location)?, &import_location)?;
+        profiles.insert(
+            name,
+            Profile {
+                extends: profile.extends,
+                agents: profile.agents,
+                workflows: None,
+            },
+        );
+    }
+    Ok(Config {
+        version: 4,
+        profiles,
+    })
+}
+
 pub(crate) fn config_path(settings_path: &Path) -> Result<PathBuf, String> {
     settings_path
         .parent()
@@ -240,6 +406,10 @@ fn read_override(settings_path: &Path) -> Result<Option<String>, String> {
             ))
         }
     };
+    Ok(Some(read_config_file(file, &path)?))
+}
+
+fn read_config_file(file: File, path: &Path) -> Result<String, String> {
     let mut bytes = Vec::new();
     file.take(MAX_CONFIG_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -250,9 +420,7 @@ fn read_override(settings_path: &Path) -> Result<Option<String>, String> {
             path.display()
         ));
     }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|_| format!("agents.conf: {} must be UTF-8", path.display()))
+    String::from_utf8(bytes).map_err(|_| format!("agents.conf: {} must be UTF-8", path.display()))
 }
 
 fn extend_profiles(builtin: &mut Config, overlay: Config) -> Result<(), String> {
@@ -444,16 +612,18 @@ fn inherited_routes(
     Ok(routes)
 }
 
-fn load_profiles(config_override: Option<&str>) -> Result<BTreeMap<String, AgentRoutes>, String> {
-    let mut config = parse(DEFAULT_CONFIG, "built-in")?;
+fn load_profiles_from(
+    config_override: Option<(&str, ImportSource<'_>)>,
+) -> Result<BTreeMap<String, AgentRoutes>, String> {
+    let mut config = parse(DEFAULT_CONFIG, "built-in", ImportSource::Bundled)?;
     let defaults = config
         .profiles
         .get("default")
         .ok_or_else(|| "agents.conf: built-in default profile missing".to_string())?
         .agents
         .clone();
-    if let Some(text) = config_override {
-        extend_profiles(&mut config, parse(text, "local override")?)?;
+    if let Some((text, source)) = config_override {
+        extend_profiles(&mut config, parse(text, "local override", source)?)?;
     }
     let mut resolved = BTreeMap::new();
     for name in config.profiles.keys() {
@@ -471,14 +641,29 @@ fn load_profiles(config_override: Option<&str>) -> Result<BTreeMap<String, Agent
     Ok(resolved)
 }
 
-pub(crate) fn available_profiles(settings_path: &Path) -> Result<Vec<String>, String> {
+#[cfg(test)]
+fn load_profiles(config_override: Option<&str>) -> Result<BTreeMap<String, AgentRoutes>, String> {
+    load_profiles_from(config_override.map(|text| (text, ImportSource::InlineOnly)))
+}
+
+fn load_settings_profiles(settings_path: &Path) -> Result<BTreeMap<String, AgentRoutes>, String> {
     let overlay = read_override(settings_path)?;
-    Ok(load_profiles(overlay.as_deref())?.into_keys().collect())
+    let directory = settings_path
+        .parent()
+        .ok_or("agents.conf: settings directory is unavailable")?;
+    load_profiles_from(
+        overlay
+            .as_deref()
+            .map(|text| (text, ImportSource::Local(directory))),
+    )
+}
+
+pub(crate) fn available_profiles(settings_path: &Path) -> Result<Vec<String>, String> {
+    Ok(load_settings_profiles(settings_path)?.into_keys().collect())
 }
 
 pub(crate) fn load_resolved(settings_path: &Path, profile: &str) -> Result<AgentRoutes, String> {
-    let overlay = read_override(settings_path)?;
-    load_profiles(overlay.as_deref())?
+    load_settings_profiles(settings_path)?
         .remove(profile)
         .ok_or_else(|| format!("agents.conf: unknown selected profile '{profile}'"))
 }
@@ -530,6 +715,207 @@ mod tests {
             .unwrap()
             .contains("id: reference_aware_preview_fast_workflow"));
         assert!(default.workflow("report_writer").is_err());
+    }
+
+    #[test]
+    fn bundled_imports_preserve_every_v3_route() {
+        let legacy = r#"version: 3
+profiles:
+  default:
+    agents:
+      task_refinement_preview: reference_aware_preview_workflow
+      task_refinement_turn: refinement_turn_workflow
+      task_reference_investigation: reference_aware_investigation_workflow
+      knowledge_draft: knowledge_draft_workflow
+      report_generation: report_generation_workflow
+      capture_intake: capture_intake_workflow
+      notepad_organization: notepad_organization_workflow
+      task_conflict_review: task_conflict_review_workflow
+      image_summary: image_summary_workflow
+      task_history_distillation: task_history_distillation_workflow
+      knowledge_revision: knowledge_revision_workflow
+      report_cleanup: report_cleanup_workflow
+      work_log_localization: work_log_localization_workflow
+  fast:
+    extends: default
+    agents:
+      task_refinement_preview: reference_aware_preview_fast_workflow
+  lean_report:
+    extends: default
+    agents:
+      report_generation: report_generation_lean_workflow
+"#;
+        assert_eq!(
+            load_profiles(None).unwrap(),
+            load_profiles(Some(legacy)).unwrap()
+        );
+        let manifest: ImportManifest = serde_yaml::from_str(DEFAULT_CONFIG).unwrap();
+        let paths: BTreeSet<_> = manifest
+            .profiles
+            .values()
+            .map(|p| p.import.as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            BUILTIN_PROFILES.iter().map(|(path, _)| *path).collect()
+        );
+    }
+
+    #[test]
+    fn local_imports_overlay_inherit_reload_and_select() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let directory = temp.path().join("profiles");
+        fs::create_dir(&directory).unwrap();
+        fs::write(temp.path().join("agents.conf"),
+            "version: 4\nprofiles:\n  custom:\n    import: profiles/custom.conf\n  default:\n    import: profiles/default.conf").unwrap();
+        fs::write(
+            directory.join("default.conf"),
+            "agents: {capture_intake: capture_distillation}",
+        )
+        .unwrap();
+        let custom = directory.join("custom.conf");
+        fs::write(&custom, "extends: fast\nagents: {}").unwrap();
+        assert_eq!(
+            available_profiles(&settings).unwrap(),
+            ["custom", "default", "fast", "lean_report"]
+        );
+        crate::native::settings::save_agent_profile(
+            &settings,
+            &serde_json::json!({"agentProfile":"custom"}),
+        )
+        .unwrap();
+        let routes = resolve(&settings).unwrap();
+        assert_eq!(routes.features["capture_intake"], "capture_distillation");
+        assert!(routes.fast_preview_enabled().unwrap());
+        fs::write(&custom, "extends: lean_report").unwrap();
+        let routes = resolve(&settings).unwrap();
+        assert!(!routes.fast_preview_enabled().unwrap());
+        assert_eq!(
+            routes.workflow("report_task").unwrap(),
+            "report_task_lean_workflow"
+        );
+        fs::write(&custom, "extends: missing").unwrap();
+        assert!(resolve(&settings)
+            .unwrap_err()
+            .contains("unknown inherited profile"));
+        assert!(crate::native::settings::save_agent_profile(
+            &settings,
+            &serde_json::json!({"agentProfile":"default"})
+        )
+        .is_err());
+        assert_eq!(
+            crate::native::settings::agent_profile(&settings).unwrap(),
+            "custom"
+        );
+    }
+
+    #[test]
+    fn imported_profiles_reject_invalid_manifest_paths_and_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let manifest = temp.path().join("agents.conf");
+        let leaf = temp.path().join("valid.conf");
+        fs::write(&leaf, "agents: {}").unwrap();
+        for (yaml, expected) in [
+            (
+                "version: 4\nprofiles: {a: {import: /valid.conf}}",
+                "invalid relative",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: ../valid.conf}}",
+                "invalid relative",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: profiles/../valid.conf}}",
+                "invalid relative",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: ./valid.conf}}",
+                "invalid relative",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: 'C:\\valid.conf'}}",
+                "invalid relative",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: other.yaml}}",
+                "invalid relative",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: missing.conf}}",
+                "could not resolve profile import",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: valid.conf}, b: {import: valid.conf}}",
+                "duplicate profile import",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: valid.conf}, a: {import: valid.conf}}",
+                "duplicate",
+            ),
+            (
+                "version: 4\nprofiles: {INVALID: {import: valid.conf}}",
+                "invalid profile name",
+            ),
+            (
+                "version: 4\nprofiles: {a: {import: valid.conf, agents: {}}}",
+                "unknown field",
+            ),
+        ] {
+            fs::write(&manifest, yaml).unwrap();
+            let error = available_profiles(&settings).unwrap_err();
+            assert!(
+                error.contains(expected),
+                "{yaml}: {error}; expected {expected}"
+            );
+        }
+        fs::write(&manifest, "version: 4\nprofiles: {a: {import: valid.conf}}").unwrap();
+        for (yaml, expected) in [
+            ("import: valid.conf", "unknown field"),
+            ("extends: a", "inheritance cycle"),
+            ("agents: {report_verifier: report_verifier}", "unknown feature"),
+            ("agents: {capture_intake: report_cleanup}", "incompatible"),
+            ("agents: {capture_intake: capture_distillation, capture_intake: capture_distillation}", "duplicate"),
+        ] {
+            fs::write(&leaf, yaml).unwrap();
+            let error = available_profiles(&settings).unwrap_err();
+            assert!(error.contains(expected), "{yaml}: {error}; expected {expected}");
+        }
+        fs::write(&leaf, vec![b' '; MAX_CONFIG_BYTES as usize + 1]).unwrap();
+        assert!(available_profiles(&settings)
+            .unwrap_err()
+            .contains("exceeds"));
+        fs::write(&leaf, [0xff]).unwrap();
+        assert!(available_profiles(&settings).unwrap_err().contains("UTF-8"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn imported_profiles_reject_symlink_escape_and_duplicate_alias() {
+        let temp = tempfile::tempdir().unwrap();
+        let external = tempfile::tempdir().unwrap();
+        let settings = temp.path().join("settings.json");
+        let manifest = temp.path().join("agents.conf");
+        let target = external.path().join("outside.conf");
+        fs::write(&target, "agents: {}").unwrap();
+        std::os::unix::fs::symlink(&target, temp.path().join("link.conf")).unwrap();
+        fs::write(&manifest, "version: 4\nprofiles: {a: {import: link.conf}}").unwrap();
+        assert!(available_profiles(&settings)
+            .unwrap_err()
+            .contains("escapes config directory"));
+        fs::remove_file(temp.path().join("link.conf")).unwrap();
+        let target = temp.path().join("valid.conf");
+        fs::write(&target, "agents: {}").unwrap();
+        std::os::unix::fs::symlink(&target, temp.path().join("link.conf")).unwrap();
+        fs::write(
+            &manifest,
+            "version: 4\nprofiles: {a: {import: link.conf}, b: {import: valid.conf}}",
+        )
+        .unwrap();
+        assert!(available_profiles(&settings)
+            .unwrap_err()
+            .contains("duplicate profile import"));
     }
 
     #[test]

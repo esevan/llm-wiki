@@ -32,8 +32,11 @@ still checked, and when needed the regular retrieval path runs. Actual speed dep
 and task. Selecting Default restores the usual refinement path. The choice is saved locally as
 `agentProfile` and applies to new refinements without changing existing tasks or provider settings.
 An optional `agents.conf` next to the settings file can declare additional profiles; valid names
-appear in the selector after **Reload profiles**. Version 3 uses one `agents` map with feature keys, not internal operation keys.
-Version 1 and 2 local configurations migrate in memory without rewriting them.
+appear in the selector after **Reload profiles**. Version 4 registers a separate relative profile file with `import` for every profile name.
+The imported file uses one `agents` map with feature keys, not internal operation keys,
+and may use `extends` to inherit another profile. Built-in files are embedded in the app;
+local imports must stay beside or below the local configuration directory.
+Existing inline version 1, 2 and 3 configurations remain readable without rewriting them.
 See the [agent catalog](../../agents/README.md) for contracts and DAG examples. Invalid
 configuration or selections do not silently overwrite the saved profile.
 

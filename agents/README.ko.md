@@ -107,24 +107,37 @@ Knowledge 작성, 보고서 Task 작성·검증, 보고서 생성입니다.
 
 ## 라우팅 프로필
 
-[agents.conf](../agents.conf) 버전 3에서는 사용자 관점의 AI 기능 13개만 설정합니다.
-기본 프로필은 모든 기능에 Workflow Agent를 연결합니다. 내부 논리 작업 계약 50개는
-구현 인터페이스로 남지만 프로필 설정 키는 아닙니다. 공개 기능 밖의 native 보조
-경로는 기존 내장 구현을 사용합니다.
+[agents.conf](../agents.conf) 버전 4에서는 프로필마다 별도 파일을 import합니다.
+각 프로필은 사용자 관점의 AI 기능 13개를 선택하며 상속받는 프로필은 달라지는 기능만
+재정의할 수 있습니다. 기본 프로필은 모든 기능에 Workflow Agent를 연결합니다.
+내부 논리 작업 계약 50개는 구현 인터페이스이며 프로필 설정 키는 아닙니다.
+공개 기능 밖의 native 보조 경로는 기존 내장 구현을 사용합니다.
 
 ```yaml
-version: 3
+# agents.conf
+version: 4
 profiles:
-  custom:
-    extends: default
-    agents:
-      capture_intake: capture_distillation
-      task_refinement_preview: reference_aware_preview_fast_workflow
+  default:
+    import: profiles/default.conf
+  fast:
+    import: profiles/fast.conf
   lean_report:
-    extends: default
-    agents:
-      report_generation: report_generation_lean_workflow
+    import: profiles/lean_report.conf
 ```
+
+```yaml
+# profiles/fast.conf
+extends: default
+agents:
+  task_refinement_preview: reference_aware_preview_fast_workflow
+```
+
+내장 프로필 파일은 앱 바이너리에 포함됩니다. 설정 파일 옆의 선택적 agents.conf로
+같은 문법의 추가 프로필을 등록하거나 기존 프로필을 덮어쓸 수 있습니다.
+로컬 import는 해당 설정 디렉터리 기준 상대 경로이며, 각 파일은 프로필만 정의합니다
+(다른 레지스트리를 import하지 않음). 정규화된 상대 .conf 경로만 허용하며
+상위 경로나 심볼릭 링크를 통한 디렉터리 탈출은 거부합니다.
+누락된 파일, 중복 import·YAML 키, 알 수 없는 필드·상속 프로필, 순환 상속은 오류입니다.
 
 단순 기능은 단일 단계 Workflow를 동일한 입력/출력 계약의 원자 Agent로 교체할
 수 있습니다. 이 Wrapper는 native 처리의 모델 연결을 결정하며 기존 작업 스케줄링,
@@ -135,7 +148,7 @@ Workflow를 선택합니다. 보고서 Workflow는 `subworkflows`로 Task 보고
 경우 모델 주장을 승인하는 대신 제외하며 native 증거 검증과 저장 보호는 유지됩니다.
 
 설정 파일 옆의 선택적 agents.conf가 내장 프로필을 덮어씁니다. AI 설정에서
-프로필을 다시 불러온 후 선택·저장합니다. 버전 1 및 2는 파일 변경 없이
+프로필을 다시 불러온 후 선택·저장합니다. 기존 인라인 버전 1, 2, 3도 파일 변경 없이
 메모리에서 변환합니다. 기존의 유효한 동일 ID 매핑은 제거하고 지원하는 다듬기
 변형 선택은 유지합니다. 알 수 없거나 비호환인 기능·Agent는 설정 오류가 됩니다.
 

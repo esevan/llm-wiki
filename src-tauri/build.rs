@@ -34,5 +34,28 @@ fn main() {
         data,
     )
     .expect("write embedded agent asset manifest");
+    // Package profile source files with the same immutable embedding strategy.
+    // The import registry is resolved from these embedded relative names, not
+    // from an installed app's working directory or source checkout.
+    let profile_root = root.parent().unwrap().join("profiles");
+    println!("cargo:rerun-if-changed={}", profile_root.display());
+    let mut profile_files: Vec<_> = fs::read_dir(&profile_root)
+        .expect("read profiles directory")
+        .map(|item| item.expect("read profile entry").path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "conf"))
+        .collect();
+    profile_files.sort();
+    let mut profiles = String::from("const BUILTIN_PROFILES: &[(&str, &str)] = &[\n");
+    for path in profile_files {
+        let name = format!("profiles/{}", path.file_name().unwrap().to_str().unwrap());
+        println!("cargo:rerun-if-changed={}", path.display());
+        profiles.push_str(&format!("({name:?}, include_str!({path:?})),\n"));
+    }
+    profiles.push_str("];\n");
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("profile_assets.rs"),
+        profiles,
+    )
+    .expect("write embedded profile asset manifest");
     tauri_build::build()
 }
