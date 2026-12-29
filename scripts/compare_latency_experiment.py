@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import mean
 
 
-def read_rows(path, sha, model, profile):
+def read_rows(path, sha, model, profile, operations=None):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Use a full 40-character measured runtime source SHA")
     out = {}
@@ -20,9 +20,9 @@ def read_rows(path, sha, model, profile):
         if not line.strip():
             continue
         row = json.loads(line)
-        if (row.get("scope"), row.get("model"), row.get("profile")) != (
-            "feature", model, profile
-        ):
+        if (row.get("scope") not in ("feature", "workflow")
+                or row.get("model") != model or row.get("profile") != profile
+                or (operations is not None and row.get("operation") not in operations)):
             continue
         if row.get("sourceRef") != sha:
             raise ValueError(f"Unexpected sourceRef for {row.get('caseId')}: {row.get('sourceRef')}")
@@ -41,6 +41,7 @@ def summarize(row):
     return {
         "sourceRef": row["sourceRef"],
         "caseId": row["caseId"],
+        "scope": row.get("scope"),
         "operation": row.get("operation"),
         "model": row.get("model"),
         "profile": row.get("profile"),
@@ -56,6 +57,8 @@ def summarize(row):
         "criticalPass": row.get("critical_pass"),
         "rawQuality": row.get("raw_score"),
         "adjustedQuality": row.get("adjusted_score"),
+        "qualityDimensions": row.get("dimensions"),
+        "criticalChecks": row.get("critical_checks"),
         "wallMs": row.get("latency_ms"),
         "providerCalls": calls.get("providerCalls"),
         "promptTokens": calls.get("prompt"),
@@ -68,9 +71,16 @@ def summarize(row):
 
 
 def comparable(a, b):
-    keys = ("caseId", "operation", "model", "inputSha256", "manifestSha256",
-            "inputRevision", "rubric")
-    return all(a.get(k) is not None and a.get(k) == b.get(k) for k in keys)
+    keys = ("caseId", "scope", "operation", "model", "inputSha256", "inputRevision", "rubric")
+    if not all(a.get(k) is not None and a.get(k) == b.get(k) for k in keys):
+        return False
+    left, right = a["manifestSha256"], b["manifestSha256"]
+    if left is not None or right is not None:
+        return left is not None and left == right
+    # Frozen legacy V1 rows have no manifest digest in the judge output.
+    # Do not invent one: an exact input digest and same V1 rubric/case can
+    # still establish an input-level comparison, flagged in the result.
+    return a["scope"] == "workflow" and "-v1-" in a["rubric"]
 
 
 def quality_retained(a, b):
@@ -98,6 +108,7 @@ def compare(baseline, experiment, target_ms, expected_count):
         rows.append({
             "caseId": case, "baseline": a, "experiment": b,
             "comparable": bool(matched),
+            "manifestDigestAvailable": bool(matched and a["manifestSha256"] is not None),
             "wallDeltaMs": b["wallMs"] - a["wallMs"] if wall_ok and
                 isinstance(a["wallMs"], (int, float)) else None,
             "targetMet": b["wallMs"] <= target_ms if wall_ok else None,
@@ -131,8 +142,8 @@ def markdown(result, a_sha, b_sha):
         f"- Comparable cases: {result['comparableRows']}/{result['expectedFeatures']}",
         "- Missing/different cases are not measured improvements. Quality must use the same Astra judge and frozen input.",
         "",
-        "| Case | Baseline wall s | Experiment wall s | Baseline / experiment adjusted | Calls baseline / experiment | Target | Quality retained |",
-        "|---|---:|---:|---:|---:|---|---|",
+        "| Case | Baseline wall s | Experiment wall s | Raw baseline / experiment | Adjusted baseline / experiment | Critical pass baseline / experiment | Calls baseline / experiment | Input tokens baseline / experiment | Output tokens baseline / experiment | Target | Quality retained | Manifest digest |",
+        "|---|---:|---:|---:|---:|---|---:|---:|---:|---|---|---|",
     ]
 
     def value(row, key, scale=1):
@@ -143,19 +154,25 @@ def markdown(result, a_sha, b_sha):
         a, b = r["baseline"], r["experiment"]
         flag = lambda x: "yes" if x is True else ("no" if x is False else "unmeasured")
         lines.append(f"| {r['caseId']} | {value(a,'wallMs',1000)} | {value(b,'wallMs',1000)} | "
+                     f"{value(a,'rawQuality')} / {value(b,'rawQuality')} | "
                      f"{value(a,'adjustedQuality')} / {value(b,'adjustedQuality')} | "
+                     f"{flag(a.get('criticalPass') if a else None)} / {flag(b.get('criticalPass') if b else None)} | "
                      f"{value(a,'providerCalls')} / {value(b,'providerCalls')} | "
-                     f"{flag(r['targetMet'])} | {flag(r['qualityRetained'])} |")
+                     f"{value(a,'promptTokens')} / {value(b,'promptTokens')} | "
+                     f"{value(a,'completionTokens')} / {value(b,'completionTokens')} | "
+                     f"{flag(r['targetMet'])} | {flag(r['qualityRetained'])} | "
+                     f"{'matched' if r['manifestDigestAvailable'] else 'unavailable'} |")
     lines.extend(["", f"Full target + quality gate: {'PASS' if result['allFeaturesMeetLatencyAndQuality'] else 'NOT MET OR INCOMPLETE'}."])
     return "\n".join(lines) + "\n"
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--baseline", required=True)
-    ap.add_argument("--experiment", required=True)
-    ap.add_argument("--baseline-sha", required=True)
-    ap.add_argument("--experiment-sha", required=True)
+    ap.add_argument("--baseline", required=True, action="append")
+    ap.add_argument("--experiment", required=True, action="append")
+    ap.add_argument("--baseline-sha", required=True, action="append")
+    ap.add_argument("--experiment-sha", required=True, action="append")
+    ap.add_argument("--operations", help="Comma-separated feature names; defaults to all")
     ap.add_argument("--model", required=True)
     ap.add_argument("--baseline-profile", default="default")
     ap.add_argument("--experiment-profile", default="latency")
@@ -163,14 +180,25 @@ def main():
     ap.add_argument("--expected-features", type=int, default=13)
     ap.add_argument("--json-out")
     args = ap.parse_args()
-    a = read_rows(args.baseline, args.baseline_sha, args.model, args.baseline_profile)
-    b = read_rows(args.experiment, args.experiment_sha, args.model, args.experiment_profile)
+    operations = set(args.operations.split(",")) if args.operations else None
+    def merged(paths, shas, profile):
+        if len(paths) != len(shas):
+            ap.error("Supply one exact source SHA per input file in the same order")
+        rows = {}
+        for path, sha in zip(paths, shas):
+            subset = read_rows(path, sha, args.model, profile, operations)
+            if set(subset) & set(rows):
+                ap.error("Duplicate cases across inputs; select a single measured baseline per case")
+            rows.update(subset)
+        return rows
+    a = merged(args.baseline, args.baseline_sha, args.baseline_profile)
+    b = merged(args.experiment, args.experiment_sha, args.experiment_profile)
     result = compare(a, b, args.target_ms, args.expected_features)
-    result["baselineSourceRef"] = args.baseline_sha
-    result["experimentSourceRef"] = args.experiment_sha
+    result["baselineSourceRefs"] = args.baseline_sha
+    result["experimentSourceRefs"] = args.experiment_sha
     if args.json_out:
         Path(args.json_out).write_text(json.dumps(result, indent=2) + "\n")
-    print(markdown(result, args.baseline_sha, args.experiment_sha), end="")
+    print(markdown(result, ", ".join(args.baseline_sha), ", ".join(args.experiment_sha)), end="")
 
 
 if __name__ == "__main__":
