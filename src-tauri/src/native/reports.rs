@@ -2339,7 +2339,7 @@ mod tests {
             }
             requests
         });
-        let (output, _notes)=write_and_verify_task(&app.settings_path,&request,&sources,&CancellationToken::new()).await.unwrap();
+        let (output, _notes)=execute_report_task(&app.settings_path,&request,&sources,&CancellationToken::new()).await.unwrap();
         let requests=tokio::time::timeout(std::time::Duration::from_secs(3),observed).await.expect("expected default verifier call").unwrap();
         assert_eq!(requests.len(),2);
         let writer_input:Value=serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
