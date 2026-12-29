@@ -67,3 +67,9 @@ Structured AI operations require an OpenAI-compatible Chat Completions endpoint 
 The protocol follows the [official Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs). Custom compatible endpoints must honor the same contract; local tests do not establish compatibility with every provider or model.
 
 The experimental `latency` profile changes only Reports and Knowledge draft. It retains a writer-grounded evidence label instead of claiming independent report verification, and uses a compact, lossless Knowledge citation transport. It is not a measured quality or latency guarantee.
+
+The experimental `latency_batch` profile inherits compact Knowledge and
+attempts one source-bound Report generation call across task and additional
+sections. It falls back to the per-task grounded workflow if the required
+structural response cannot be accepted, records the actual path, and does not
+claim independent verification. Default is unchanged.

@@ -592,11 +592,17 @@ async fn execute_report_task(
                     // Model claims have only the writer's analysis. Native
                     // keeps structurally valid bindings and tags that provenance;
                     // no independent confirmation IDs exist or are manufactured.
-                    if review_result.is_some() || routes.atomic_agent("report_writer")? != "report_writer_grounded" {
+                    let writer = routes.atomic_agent("report_writer")?;
+                    if review_result.is_some() || !matches!(writer, "report_writer_grounded" | "report_writer_batch_grounded") {
                         return Err("invalid_writer_grounded_workflow".into());
                     }
                     for section in &mut output.sections {
-                        section.heading = None;
+                        // Batch headings are writer-proposed source title translations;
+                        // candidate rendering still applies the same literal/script guard.
+                        // No independent review is represented for this workflow.
+                        if writer != "report_writer_batch_grounded" {
+                            section.heading = None;
+                        }
                         for claim in &mut section.claims {
                             claim.status = if eligible.contains(&claim.id) {
                                 "writer_grounded"
@@ -745,6 +751,19 @@ fn apply_transitions(request: &Request, candidate: &mut Candidate, polish: Polis
     true
 }
 
+/// The batch response must have every requested structural block and usable
+/// source-bound evidence. No new native semantic assessment is introduced.
+fn batch_result_usable(request: &Request, sources: &[Source], output: &ModelOutput, notes: &[report::ReviewNote]) -> bool {
+    let expected = request.blocks.iter().filter(|block| !matches!(block, Block::Toc { .. }))
+        .map(Block::id).collect::<HashSet<_>>();
+    let actual = output.sections.iter().map(|section| section.block_id.as_str()).collect::<HashSet<_>>();
+    if actual != expected || notes.iter().any(|note| matches!(note.code.as_str(), "invalid_section_omitted" | "unknown_section_omitted")) {
+        return false;
+    }
+    let Ok(cloned) = serde_json::to_value(output).and_then(serde_json::from_value) else { return false; };
+    report::candidate_with_mode(request, sources, cloned, true).is_ok_and(|candidate| !candidate.evidence.is_empty())
+}
+
 struct ReportRun<'a> {
     db: &'a Path,
     settings: &'a Path,
@@ -784,18 +803,17 @@ impl ReportRun<'_> {
         let mut first_failure = None;
         let mut verified = Vec::new();
         let routes = crate::agents::profiles::resolve(self.settings)?;
-        let writer_grounded = routes.workflow("report_task")? == "report_task_grounded_workflow";
+        let writer_grounded = matches!(routes.workflow("report_task")?,
+            "report_task_grounded_workflow" | "report_task_batch_grounded_workflow");
         let workflow = routes.native_workflow(
             "report_generation",
-            &["task_workflows", "screen_approved", "assemble_candidate"],
-            &["compression_needed", "candidate_evidence"],
+            &["batch_task_workflow", "task_workflows", "screen_approved", "assemble_candidate"],
+            &["compression_needed", "candidate_evidence", "batch_fallback_required"],
         )?;
-        let mut flags = HashMap::from([(
-            "compression_needed".into(),
-            sources
-                .iter()
-                .any(|source| source.compression_budget.is_some()),
-        )]);
+        let mut flags = HashMap::from([
+            ("compression_needed".into(), sources.iter().any(|source| source.compression_budget.is_some())),
+            ("batch_fallback_required".into(), false),
+        ]);
         let mut tasks_done = false;
         let mut screen_done = false;
         let mut extras_done = false;
@@ -819,6 +837,35 @@ impl ReportRun<'_> {
                         step.operation_id()?,
                     )
                     .await?;
+                }
+                "batch" => {
+                    if step.native_id()? != "batch_task_workflow" || tasks_done || extras_done
+                        || sources.iter().any(|source| source.compression_budget.is_some())
+                        || routes.workflow("report_task")? != "report_task_batch_grounded_workflow"
+                    {
+                        return Err("invalid_report_workflow_order".into());
+                    }
+                    self.phase("tasks", 0, total)?;
+                    let attempt = execute_report_task(self.settings, request, sources, self.token).await;
+                    match attempt {
+                        Ok((part, warnings)) if batch_result_usable(request, sources, &part, &warnings) => {
+                            // Global IDs already passed the existing duplicate/quote/scope
+                            // screen and must stay unchanged for the extra block references.
+                            output = part;
+                            notes.extend(warnings);
+                            notes.push(omission("", "", "batch_report"));
+                            completed = total.saturating_sub(1);
+                            tasks_done = true;
+                            extras_done = true;
+                        }
+                        Err(error) if self.token.is_cancelled() || error == "generation_cancelled" => return Err(error),
+                        _ => {
+                            // Exactly one declared fallback traversal. It uses the same
+                            // scoped writer and normal additional-section selection.
+                            flags.insert("batch_fallback_required".into(), true);
+                            notes.push(omission("", "", "batch_report_fallback"));
+                        }
+                    }
                 }
                 "tasks" => {
                     if step.native_id()? != "task_workflows"
@@ -3016,6 +3063,97 @@ mod tests {
         let sent = observed.await.unwrap();
         assert_eq!(sent["messages"][0]["content"].as_str().unwrap().trim(),
             agents::operation_prompt("report_writer_grounded").unwrap().trim());
+    }
+
+    #[tokio::test]
+    async fn batch_report_writes_tasks_and_scoped_extra_in_one_call() {
+        let (_root, app) = fixture();
+        let conn = database::open(&app.db_path).unwrap();
+        task_fixture(&conn, "venue", "in_progress");
+        task_fixture(&conn, "print", "in_progress");
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('venue-log','venue','Do not order or pay until written Finance approval.','2025-10-01'),('print-log','print','Printed 12 notices.','2025-10-01')", []).unwrap();
+        let mut input = projected_request("venue");
+        input["locale"] = json!("en");
+        input["blocks"] = json!([
+            {"type":"task","id":"venue-block","taskId":"venue","intent":"report","emphasis":""},
+            {"type":"extra","id":"venue-summary","title":"Decisions","instruction":"Include blockers only","taskIds":["venue"]},
+            {"type":"task","id":"print-block","taskId":"print","intent":"report","emphasis":""}
+        ]);
+        let request: Request = serde_json::from_value(input.clone()).unwrap();
+        let sources = WikiEvidenceCollector.collect(&conn, &request, 65_536).unwrap();
+        let venue = sources.iter().find(|s| s.kind == SourceKind::WorkLog && s.task_id == "venue").unwrap();
+        let print = sources.iter().find(|s| s.kind == SourceKind::WorkLog && s.task_id == "print").unwrap();
+        settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":"latency_batch"})).unwrap();
+        let (base_url, observed) = crate::workflow_foundation::structured_output::test_server::serve(json!({"sections":[
+            {"blockId":"venue-block","claims":[{"id":"gate","status":"confirmed","kind":"fact","text":venue.text,"quote":venue.text,"sourceId":venue.id}],"claimIds":[]},
+            {"blockId":"venue-summary","claims":[],"claimIds":["gate","print-count"]},
+            {"blockId":"print-block","claims":[{"id":"print-count","status":"confirmed","kind":"fact","text":print.text,"quote":print.text,"sourceId":print.id}],"claimIds":[]}
+        ]}),200).await;
+        settings::save_provider(&app.settings_path,&json!({"base_url":base_url,"model":"fixture","api_key":"fixture"})).unwrap();
+        let id = input["operationId"].as_str().unwrap().to_owned();
+        let response = app.execute_workflow(super::super::NativeOperation{name:"report.generate".into(),input}).await;
+        assert_eq!(response.status,200,"{}",response.body);
+        let report = wait_for(&app,&id,"saved").await;
+        assert_eq!(report["evidence"].as_array().unwrap().len(),2);
+        let sections = report["sections"].as_array().unwrap();
+        let summary = sections.iter().find(|x| x["id"] == "venue-summary").unwrap()["body"].as_str().unwrap();
+        assert!(summary.contains("Do not order or pay until written Finance approval."));
+        assert!(!summary.contains("Printed 12 notices."));
+        assert!(report["reviewNotes"].as_array().unwrap().iter().any(|x| x["code"]=="batch_report"));
+        assert!(report["evidence"].as_array().unwrap().iter().all(|x| x["verificationMode"] == "writer_grounded"));
+        let sent = observed.await.unwrap();
+        assert_eq!(sent["messages"][0]["content"].as_str().unwrap().trim(),agents::operation_prompt("report_writer_batch_grounded").unwrap().trim());
+        let context:Value = serde_json::from_str(sent["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(context["blocks"].as_array().unwrap().len(),3);
+    }
+
+    async fn batch_sequence_provider(settings_path: &Path, responses: Vec<Value>) -> tokio::task::JoinHandle<Vec<Value>> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        settings::save_provider(settings_path,&json!({"base_url":format!("http://{}",listener.local_addr().unwrap()),"model":"fixture","api_key":"fixture"})).unwrap();
+        tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for response in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut buf = [0u8;4096];
+                let (end,len) = loop {
+                    let n = socket.read(&mut buf).await.unwrap(); assert!(n > 0); bytes.extend_from_slice(&buf[..n]);
+                    if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let len = String::from_utf8_lossy(&bytes[..end]).lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:").map(|v|v.trim().parse::<usize>().unwrap())).unwrap();
+                        if bytes.len() >= end+4+len {break (end,len);}
+                    }
+                };
+                requests.push(serde_json::from_slice(&bytes[end+4..end+4+len]).unwrap());
+                let body = json!({"choices":[{"message":{"content":response.to_string()}}]}).to_string();
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).as_bytes()).await.unwrap();
+            }
+            requests
+        })
+    }
+
+    #[tokio::test]
+    async fn batch_report_missing_required_scope_falls_back_once() {
+        let (_root, app) = fixture();
+        let conn = database::open(&app.db_path).unwrap();
+        task_fixture(&conn,"venue","in_progress");
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('venue-log','venue','Recorded written approval requirement.','2025-10-01')", []).unwrap();
+        let mut input = projected_request("venue"); input["locale"] = json!("en");
+        let request:Request=serde_json::from_value(input.clone()).unwrap();
+        let sources=WikiEvidenceCollector.collect(&conn,&request,65_536).unwrap();
+        let source=sources.iter().find(|x|x.kind==SourceKind::WorkLog).unwrap();
+        settings::save_agent_profile(&app.settings_path,&json!({"agentProfile":"latency_batch"})).unwrap();
+        let server=batch_sequence_provider(&app.settings_path,vec![json!({"sections":[]}),json!({"sections":[{"blockId":"task","claims":[{"id":"x","status":"confirmed","kind":"fact","text":source.text,"quote":source.text,"sourceId":source.id}],"claimIds":[]} ]})]).await;
+        let id=input["operationId"].as_str().unwrap().to_owned();
+        let response=app.execute_workflow(super::super::NativeOperation{name:"report.generate".into(),input}).await;
+        assert_eq!(response.status,200,"{}",response.body);
+        let report=wait_for(&app,&id,"saved").await;
+        assert!(report["markdown"].as_str().unwrap().contains("Recorded written approval requirement."));
+        let notes=report["reviewNotes"].as_array().unwrap();
+        assert!(notes.iter().any(|x|x["code"]=="batch_report_fallback"));
+        assert!(!notes.iter().any(|x|x["code"]=="batch_report"));
+        let requests=tokio::time::timeout(std::time::Duration::from_secs(3),server).await.expect("fallback request not received").unwrap();
+        assert_eq!(requests.len(),2);
     }
 
     #[tokio::test]

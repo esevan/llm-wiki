@@ -213,3 +213,18 @@ wire contract prohibits unsupported final outcomes. Repair retains the
 full candidate and all diagnostic findings, removing duplicate copies only.
 The experiment must be compared against Default on the same feature
 fixtures for both quality/reliability and elapsed time before adoption.
+
+### Batch report experiment
+
+`latency_batch` inherits `latency` and changes only Reports. A single declared
+writer receives all requested non-TOC blocks and their immutable source records.
+Task claims keep globally unique IDs; additional sections select only existing
+source-bound, task-scoped IDs. The native report validates exact quotation,
+source identity, literal numerals, source kind, date and scope before rendering.
+A missing/invalid structural block or no usable evidence triggers one declared
+per-task fallback traversal, with explicit review provenance. Cancellation is
+not retried. Writer-proposed faithful title translations face the existing
+literal/script guard, and no independent semantic verification is claimed.
+Report instructions preserve explicit prospective order/payment prohibitions
+and conditions, not merely historical non-execution. The profile is opt-in and
+must be compared on the same frozen V1/V2 fixtures before adoption.

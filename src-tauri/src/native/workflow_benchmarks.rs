@@ -455,7 +455,7 @@ async fn live_complex_workflow_benchmark() {
                 ),
             }
         }
-        if matches!(profile, "default" | "lean_report" | "latency") && selected("report_generation") {
+        if matches!(profile, "default" | "lean_report" | "latency" | "latency_batch") && selected("report_generation") {
             let (_root, app) = fixture(&base, &model, &key, profile);
             add_task(&app, "workshop", true);
             let at = start();

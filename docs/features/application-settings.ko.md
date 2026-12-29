@@ -62,3 +62,8 @@ Markdown 문서를 다시 읽어 번들 모델로 semantic embedding을 재생�
 프로토콜은 [공식 Structured Outputs 가이드](https://developers.openai.com/api/docs/guides/structured-outputs)를 따릅니다. 사용자 지정 호환 엔드포인트도 같은 계약을 지켜야 하며, 로컬 테스트가 모든 provider와 모델의 호환성을 보장하지는 않습니다.
 
 실험용 `latency` 프로필은 보고서 및 Knowledge 초안 경로만 변경합니다. 보고서에는 별도 검증이 아니라 작성 Agent의 출처 기반 문장이라는 정보를 기록하며 Knowledge는 무손실 인용 전송을 사용합니다. 품질 및 시간 개선은 실제 평가로 확인해야 합니다.
+
+실험 프로필 `latency_batch`는 compact Knowledge를 상속하고 보고서는 태스크 및
+추가 섹션을 근거와 함께 일괄 작성합니다. 필수 구조 응답을 수용할 수 없다면 기존
+태스크별 grounded 경로로 한 번 전환하고 실제 경로를 기록합니다. 독립 검증을
+주장하지 않으며 Default는 변경하지 않습니다.

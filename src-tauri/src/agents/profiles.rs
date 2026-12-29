@@ -324,7 +324,7 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 ),
                 "report_generation" => matches!(
                     candidate.as_str(),
-                    "report_generation_workflow" | "report_generation_lean_workflow" | "report_generation_grounded_workflow"
+                    "report_generation_workflow" | "report_generation_lean_workflow" | "report_generation_grounded_workflow" | "report_generation_batch_grounded_workflow"
                 ),
                 "knowledge_draft" => matches!(candidate.as_str(), "knowledge_draft_workflow" | "knowledge_draft_compact_workflow"),
                 _ => *candidate == baseline,
@@ -343,19 +343,24 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 if graph.subworkflows.len() != 1
                     || !matches!(
                         nested.as_str(),
-                        "report_task_workflow" | "report_task_lean_workflow" | "report_task_grounded_workflow"
+                        "report_task_workflow" | "report_task_lean_workflow" | "report_task_grounded_workflow" | "report_task_batch_grounded_workflow"
                     )
                     || agent_contract(nested)? != ("report_task", 1, AgentKind::Workflow)
                 {
                     return Err("invalid report task subworkflow".into());
                 }
-                if nested == "report_task_grounded_workflow" {
-                    if candidate != "report_generation_grounded_workflow" {
+                if matches!(nested.as_str(), "report_task_grounded_workflow" | "report_task_batch_grounded_workflow") {
+                    let (expected_workflow, expected_writer) = if nested == "report_task_batch_grounded_workflow" {
+                        ("report_generation_batch_grounded_workflow", "report_writer_batch_grounded")
+                    } else {
+                        ("report_generation_grounded_workflow", "report_writer_grounded")
+                    };
+                    if candidate != expected_workflow {
                         return Err("invalid grounded report workflow binding".into());
                     }
                     let nested_graph = Workflow::manifest(workflow_declaration(nested)?)?;
                     for (flow, step_id, operation, expected) in [
-                        (&nested_graph, "draft", "report_writer", "report_writer_grounded"),
+                        (&nested_graph, "draft", "report_writer", expected_writer),
                         (&graph, "extras", "report_extra_selector", "report_extra_selector_grounded"),
                     ] {
                         let step = flow.steps().iter().find(|step| step.id == step_id)
@@ -557,7 +562,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "lean_report"]
+            ["default", "fast", "latency", "latency_batch", "lean_report"]
         );
         let legacy = r#"
 version: 1
@@ -577,7 +582,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "lean_report", "mid", "office", "simple"]
+            ["default", "fast", "latency", "latency_batch", "lean_report", "mid", "office", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
@@ -631,6 +636,10 @@ profiles:
         assert_eq!(latency.atomic_agent("report_extra_selector").unwrap(), "report_extra_selector_grounded");
         assert_eq!(latency.workflow("report_task").unwrap(), "report_task_grounded_workflow");
         assert_eq!(latency.workflow("knowledge_draft").unwrap(), "knowledge_draft_compact_workflow");
+        let batch = &profiles["latency_batch"];
+        assert_eq!(batch.atomic_agent("report_writer").unwrap(), "report_writer_batch_grounded");
+        assert_eq!(batch.workflow("report_task").unwrap(), "report_task_batch_grounded_workflow");
+        assert_eq!(batch.workflow("knowledge_draft").unwrap(), "knowledge_draft_compact_workflow");
         let lean = &profiles["lean_report"];
         assert_eq!(
             lean.workflow("report_generation").unwrap(),

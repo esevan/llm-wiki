@@ -1,0 +1,3 @@
+# Batch report latency experiment
+
+Use the existing frozen report cases, `--profiles latency_batch --cases report_generation`, for both V1 (`live_complex_workflow_benchmark`) and V2 (`live_feature_workflow_v2_benchmark`). Record full source SHA, actual model, request/response traces, native output, actual batch/fallback status, token counts and end-to-end wall time. Compare with the grounded `latency` profile and exact pinned Default cases under the same Astra judge. Quality and all critical checks must pass before latency gains count; do not shorten substantive report content for a timing target. The batch agent only changes report assembly strategy, not native source or authority checks. No live results are claimed yet.
