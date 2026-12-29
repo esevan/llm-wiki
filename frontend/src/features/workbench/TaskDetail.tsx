@@ -72,6 +72,28 @@ function WorkLogExecutionDetails({ summary, execution, renderEvidence }: {
     {open ? renderEvidence(execution) : null}
   </details>;
 }
+type WorkLogImage = { src: string; name: string; opener: HTMLButtonElement };
+
+function WorkLogImagePopup({ image, close, closeLabel }: { image: WorkLogImage; close: () => void; closeLabel: string }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useModalInteraction(panel, 40, close);
+  useEffect(() => {
+    closeButton.current?.focus();
+    return () => { if (image.opener.isConnected) image.opener.focus({ preventScroll: true }); };
+  }, [image.opener]);
+  return createPortal(
+    <div className="task-worklog-image-overlay" data-control="task-worklog-image-overlay" onClick={close}>
+      <div className="task-worklog-image-dialog" ref={panel} role="dialog" aria-modal="true" aria-label={image.name} onClick={event => event.stopPropagation()}>
+        <button ref={closeButton} type="button" className="task-worklog-image-close" data-control="task-worklog-image-close" onClick={close} aria-label={closeLabel}>×</button>
+        <button type="button" className="task-worklog-image-full" aria-label={`${closeLabel}: ${image.name}`} onClick={close}>
+          <img src={image.src} alt={image.name} />
+        </button>
+      </div>
+    </div>, document.body,
+  );
+}
+
 export type DetailSession = {
   detailState?: DetailState;
   entry: string;
@@ -89,6 +111,8 @@ export type DetailSession = {
   tab: DetailTab;
   editing: boolean;
   scrollTop: number;
+  workLogScrollTop?: number;
+  workContextScrollTop?: number;
   workSessionDrafts?: Map<string, WorkSessionDraft>;
 };
 
@@ -157,6 +181,7 @@ export function TaskDetail({
   const loaded = Boolean(detailState);
   const [error, setError] = useState("");
   const [imageQueueError, setImageQueueError] = useState("");
+  const [imagePreview, setImagePreview] = useState<WorkLogImage>();
   const [entry, setEntry] = useState(session?.entry ?? "");
   const [check, setCheck] = useState(session?.check ?? "");
   const [decision, setDecision] = useState(session?.decision ?? "");
@@ -199,6 +224,16 @@ export function TaskDetail({
   const [closePrompt, setClosePrompt] = useState(false);
   const pendingLeave = useRef<(() => void) | undefined>(undefined);
   const panelRef = useRef<HTMLElement>(null);
+  const workLogListRef = useRef<HTMLDivElement>(null);
+  const workContextRef = useRef<HTMLElement>(null);
+  const workLogScrollTop = useRef(session?.workLogScrollTop ?? 0);
+  const workContextScrollTop = useRef(session?.workContextScrollTop ?? 0);
+  useLayoutEffect(() => {
+    if (!loaded || tab !== "work") return;
+    if (workLogListRef.current) workLogListRef.current.scrollTop = workLogScrollTop.current;
+    if (workContextRef.current) workContextRef.current.scrollTop = workContextScrollTop.current;
+  }, [loaded, tab]);
+
   const knowledgeReviewRef = useRef<KnowledgeReviewPanelHandle>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -225,7 +260,7 @@ export function TaskDetail({
   const mutationQueue = useRef<Promise<void>>(Promise.resolve());
   const mutationBusyRef = useRef(false);
   useEffect(() => {
-    detailSessions.set(taskId, { detailState, entry, check, decision, attachment, comments, completionEvidence, relatedTaskId, relatedTaskSearch, relationshipKind, readinessReasons, knowledgeDraft, knowledgeReviewDirty, tab, editing, workSessionDrafts, scrollTop: restoredScroll.current ? panelRef.current?.scrollTop ?? 0 : initialScrollTop.current });
+    detailSessions.set(taskId, { detailState, entry, check, decision, attachment, comments, completionEvidence, relatedTaskId, relatedTaskSearch, relationshipKind, readinessReasons, knowledgeDraft, knowledgeReviewDirty, tab, editing, workSessionDrafts, scrollTop: restoredScroll.current ? panelRef.current?.scrollTop ?? 0 : initialScrollTop.current, workLogScrollTop: workLogScrollTop.current, workContextScrollTop: workContextScrollTop.current });
   }, [attachment, check, comments, completionEvidence, decision, detailSessions, detailState, editing, entry, knowledgeDraft, knowledgeReviewDirty, readinessReasons, relatedTaskId, relatedTaskSearch, relationshipKind, session?.scrollTop, tab, taskId, workSessionDrafts]);
   useEffect(() => {
     const panel = panelRef.current;
@@ -515,6 +550,15 @@ export function TaskDetail({
           }),
         ),
       )
+      .then(() => {
+        if (currentTaskIdRef.current !== task.id) return;
+        workLogScrollTop.current = 0;
+        const current = detailSessions.get(taskId);
+        if (current) current.workLogScrollTop = 0;
+        requestAnimationFrame(() => {
+          if (currentTaskIdRef.current === task.id && workLogListRef.current) workLogListRef.current.scrollTop = 0;
+        });
+      })
       .catch((e) => setError(String(e instanceof Error ? e.message : e)));
   };
   const saveDraft = async () => {
@@ -628,6 +672,7 @@ export function TaskDetail({
       ? <div className="task-journey-empty" role="alert"><p>{lineage.journeyStatus.error || text.journeyFailed}</p>{lineage.journeyStatus.jobId && <button type="button" data-control="task-lineage-retry" disabled={lineageRetrying} onClick={() => { setLineageRetrying(true); void taskClient.retryJob(lineage.journeyStatus!.jobId!).then(loadLineage).catch((cause) => setError(String(cause instanceof Error ? cause.message : cause))).finally(() => setLineageRetrying(false)); }}>{text.retry}</button>}</div>
       : <p className="task-journey-empty" aria-live="polite">{text.loading}</p>;
   return modal(
+    <>
     <aside
       ref={panelRef}
       className="task-detail"
@@ -637,7 +682,7 @@ export function TaskDetail({
       data-task-state={task.state}
       data-task-revision={revision}
       aria-busy={mutationBusy}
-      inert={mutationBusy}
+      inert={mutationBusy || Boolean(imagePreview)}
       onScroll={(event) => { const current = detailSessions.get(taskId); if (current && restoredScroll.current) current.scrollTop = event.currentTarget.scrollTop; }}
     >
       <div className="task-detail-header"><header>
@@ -650,7 +695,7 @@ export function TaskDetail({
                 : text.ready}
           </small>
           <h2 ref={headingRef} tabIndex={-1} title={task.title}><ContentRevisionTransition as="span" cause={application?.taskId === task.id && application.revision === revision ? application.cause : undefined} entityKey={`task-detail:${task.id}`} revision={revision} variant="title">{task.title}</ContentRevisionTransition></h2>
-          <p className="task-goal" title={task.outcome}>{task.outcome || text.goalMissing}</p>
+          {tab !== "work" && <p className="task-goal" title={task.outcome}>{task.outcome || text.goalMissing}</p>}
         </div>
         <button type="button" data-control="task-detail-close" aria-label={text.closeTaskDetail} onClick={() => requestLeave(onClose)}>
           <span aria-hidden="true">×</span><span className="task-detail-back">{text.back}</span>
@@ -761,7 +806,25 @@ export function TaskDetail({
 
       </div>
       <div id="task-tab-work" aria-labelledby="task-detail-tab-work" className="task-tab-panel" role="tabpanel" data-task-tab="work" hidden={tab !== "work"}>
-      <section className="task-panel">
+        <div className="task-work-layout">
+          <aside className="task-work-context" ref={workContextRef} tabIndex={0} aria-label={text.currentTask}
+            onScroll={event => {
+              if (tab !== "work") return;
+              workContextScrollTop.current = event.currentTarget.scrollTop;
+              const current = detailSessions.get(taskId);
+              if (current) current.workContextScrollTop = workContextScrollTop.current;
+            }}>
+            {tab === "work" && <details open className="task-panel task-work-definition" data-control="task-work-definition">
+              <summary>{text.currentTask}</summary>
+              {definitions.some(({ field, value }) => field !== "title" && value.trim()) ? (
+                <dl className="task-definition-read" tabIndex={0} aria-label={text.currentTask}>
+                  {definitions.filter(({ field, value }) => field !== "title" && value.trim()).map(({ field, label, value }) => (
+                    <div key={field}><dt>{label}</dt><dd>{value}</dd></div>
+                  ))}
+                </dl>
+              ) : <p className="region-empty">{text.noTaskDefinition}</p>}
+            </details>}
+      <section className="task-panel task-work-checklist">
         <header><h3>{text.checklist}</h3><small>{task.checklist?.filter((item) => item.checked).length ?? 0} / {task.checklist?.length ?? 0}</small></header>
         {task.checklist?.filter((item) => showCompletedChecklist || !item.checked).slice(0, showCompletedChecklist ? undefined : 5).map((item) => (
           <label key={item.id}>
@@ -817,8 +880,42 @@ export function TaskDetail({
           </button>
         </div>
       </section>
-      <section className="task-panel">
+      <details className="task-panel" data-control="task-decisions-details">
+        <summary>{text.decisions}</summary>
+        <div className="inline-form">
+          <input
+            disabled={task.state === "completed"} data-control="task-decision-text"
+            aria-label={text.decisionEntry}
+            value={decision}
+            onChange={(event) => setDecision(event.target.value)}
+          />
+          <button
+            type="button"
+            data-control="task-decision-add"
+            disabled={task.state === "completed" || !decision.trim()}
+            onClick={() =>
+              void update(() =>
+                taskClient
+                  .decision(task.id, revision, decision)
+                  .then((next) => {
+                    setDecision("");
+                    return next;
+                  }),
+              )
+            }
+          >
+            {text.add}
+          </button>
+        </div>
+        {task.decisions?.map((item) => (
+          <p key={item.id}>{item.body ?? item.kind}</p>
+        ))}
+      </details>
+          </aside>
+          <div className="task-work-main">
+      <section className="task-panel task-work-log">
         <h3>{text.worklog}</h3>
+        <div className="task-work-log-composer">
         <textarea
           disabled={task.state === "completed"} data-control="task-worklog-text"
           aria-label={text.worklogEntry}
@@ -839,13 +936,13 @@ export function TaskDetail({
             }
           }}
         />
+        <div className="task-work-log-composer-actions">
         <input
           disabled={task.state === "completed"} data-control="task-worklog-file"
           aria-label={text.attach}
           type="file"
           onChange={(event) => setAttachment(event.currentTarget.files?.[0])}
         />
-        {attachment && <p className="task-attachment-name">{text.attach}: {attachment.name}</p>}
         <button
           type="button"
           data-control="task-worklog-add"
@@ -854,7 +951,17 @@ export function TaskDetail({
         >
           {text.add}
         </button>
+        </div>
+        {attachment && <p className="task-attachment-name">{text.attach}: {attachment.name}</p>}
         {imageQueueError && <p role="alert">{text.imageSummaryFailed} {imageQueueError}</p>}
+        </div>
+        <div className="task-work-log-list" ref={workLogListRef} tabIndex={0} role="region" aria-label={text.workLogEntries}
+          onScroll={event => {
+            if (tab !== "work") return;
+            workLogScrollTop.current = event.currentTarget.scrollTop;
+            const current = detailSessions.get(taskId);
+            if (current) current.workLogScrollTop = workLogScrollTop.current;
+          }}>
         {displayedWorkLogs.map(({ log, timestamp }) => (
           <article className="log-entry" id={`work-log-${log.id}`} key={log.id} data-work-log-entry={log.id} tabIndex={-1}>
             {log.createdAt && <time dateTime={log.createdAt}>{timestamp}</time>}
@@ -883,11 +990,19 @@ export function TaskDetail({
               <small>{log.attachment.name ?? log.attachment.mediaType}</small>
             )}
             {log.attachment?.mediaType?.startsWith("image/") && log.attachment.data && (
-              <img
-                className="work-log-image"
-                src={`data:${log.attachment.mediaType};base64,${log.attachment.data}`}
-                alt={log.attachment.name || log.attachment.mediaType}
-              />
+              <button type="button" className="task-worklog-image-thumbnail" data-control="task-worklog-image-open"
+                aria-label={`${text.openFullImage}: ${log.attachment.name || log.attachment.mediaType}`}
+                onClick={event => setImagePreview({
+                  src: `data:${log.attachment!.mediaType};base64,${log.attachment!.data}`,
+                  name: log.attachment!.name || log.attachment!.mediaType!,
+                  opener: event.currentTarget,
+                })}>
+                <img
+                  className="work-log-image"
+                  src={`data:${log.attachment.mediaType};base64,${log.attachment.data}`}
+                  alt={log.attachment.name || log.attachment.mediaType}
+                />
+              </button>
             )}
             {(log.imageSummaryVersions?.[document.documentElement.lang.startsWith("ko") ? "ko" : "en"]?.image_summary || log.imageSummary) && (
               <section className="work-log-image-summary" aria-label={text.imageSummary}>
@@ -958,38 +1073,11 @@ export function TaskDetail({
           </article>
         ))}
         {!task.workLog?.length && <p className="region-empty">{text.noWorkLog}</p>}
-      </section>
-      <details className="task-panel" data-control="task-decisions-details">
-        <summary>{text.decisions}</summary>
-        <div className="inline-form">
-          <input
-            disabled={task.state === "completed"} data-control="task-decision-text"
-            aria-label={text.decisionEntry}
-            value={decision}
-            onChange={(event) => setDecision(event.target.value)}
-          />
-          <button
-            type="button"
-            data-control="task-decision-add"
-            disabled={task.state === "completed" || !decision.trim()}
-            onClick={() =>
-              void update(() =>
-                taskClient
-                  .decision(task.id, revision, decision)
-                  .then((next) => {
-                    setDecision("");
-                    return next;
-                  }),
-              )
-            }
-          >
-            {text.add}
-          </button>
         </div>
-        {task.decisions?.map((item) => (
-          <p key={item.id}>{item.body ?? item.kind}</p>
-        ))}
-      </details>
+      </section>
+
+          </div>
+        </div>
       </div>
       <div className="task-tab-panel" data-task-tab="details" hidden={tab !== "details"}>
       <section className="task-panel">
@@ -1205,6 +1293,8 @@ export function TaskDetail({
         {tab === "details" && lineageContent}
       </details>
       </div>
-    </aside>,
+    </aside>
+    {imagePreview && <WorkLogImagePopup image={imagePreview} close={() => setImagePreview(undefined)} closeLabel={text.closeFullImage} />}
+    </>,
   );
 }

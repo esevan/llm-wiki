@@ -1,4 +1,4 @@
-import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { TaskDetail, type DetailSession } from "./TaskDetail";
 import { formatSystemTime } from "../../services/systemTime";
@@ -34,6 +34,82 @@ const response = (body: unknown) => ({
 });
 
 describe("Task detail", () => {
+  it("reads the current task definition beside the checklist and Work Log without opening Refine", async () => {
+    let current = {
+      ...task,
+      detail: "Arrange the workshop lunch.",
+      outcome: "Feed thirty guests.",
+      scope: "Lunch only.",
+      nonGoals: "No dinner order.",
+      validationCriteria: "Confirm the dietary requirements.",
+      checklist: [{ id: "check", body: "Call the kitchen", checked: false }],
+      workLog: [{ id: "log", body: "Kitchen can serve two groups.", comments: [] }],
+    };
+    window.llmWikiApplication = { request: vi.fn(async () => response(current)) as never };
+    const props = { taskId: "task-1", onClose: vi.fn(), onChanged: vi.fn() };
+    const rendered = render(<TaskDetail {...props} />);
+    await screen.findByRole("heading", { name: "Independent work" });
+
+    const context = within(document.querySelector<HTMLElement>(".task-work-context")!);
+    const log = within(document.querySelector<HTMLElement>(".task-work-log")!);
+    expect(screen.getByRole("tab", { name: "Work" })).toHaveAttribute("aria-selected", "true");
+    for (const value of [current.detail, current.outcome, current.scope, current.nonGoals, current.validationCriteria]) {
+      expect(context.getByText(value)).toBeVisible();
+    }
+    expect(context.getByRole("checkbox", { name: "Call the kitchen" })).toBeEnabled();
+    expect(log.getByText("Kitchen can serve two groups.")).toBeVisible();
+    expect(log.getByLabelText("Work Log entry")).toBeEnabled();
+    expect(screen.queryByLabelText("Refinement fixture")).not.toBeInTheDocument();
+
+    current = { ...current, taskRevision: 3, scope: "Lunch and water." };
+    rendered.rerender(<TaskDetail {...props} refreshKey={1} />);
+    expect(await context.findByText("Lunch and water.")).toBeVisible();
+    expect(context.queryByText("Lunch only.")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Work" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("keeps the composer separate and restores both Work pane scroll positions across tabs and remount", async () => {
+    const current = { ...task, workLog: [{ id: "log", body: "Saved work", comments: [] }] };
+    window.llmWikiApplication = { request: vi.fn(async () => response(current)) as never };
+    const sessions = new Map<string, DetailSession>();
+    const props = { taskId: "task-1", sessions, onClose: vi.fn(), onChanged: vi.fn() };
+    const view = render(<TaskDetail {...props} />);
+    await screen.findByText("Saved work");
+    const list = screen.getByRole("region", { name: "Work Log entries" });
+    const context = document.querySelector<HTMLElement>(".task-work-context")!;
+    const composer = screen.getByLabelText("Work Log entry");
+    expect(list).toContainElement(screen.getByText("Saved work"));
+    expect(list).not.toContainElement(composer);
+    fireEvent.change(composer, { target: { value: "Unsent work" } });
+    list.scrollTop = 125;
+    context.scrollTop = 42;
+    fireEvent.scroll(list);
+    fireEvent.scroll(context);
+    fireEvent.click(screen.getByRole("tab", { name: "Refine" }));
+    // A hidden panel may reset scroll in a browser; the explicit saved value is restored.
+    list.scrollTop = 0;
+    context.scrollTop = 0;
+    fireEvent.click(screen.getByRole("tab", { name: "Work" }));
+    expect(list.scrollTop).toBe(125);
+    expect(context.scrollTop).toBe(42);
+    expect(composer).toHaveValue("Unsent work");
+    view.unmount();
+
+    render(<TaskDetail {...props} />);
+    expect(await screen.findByText("Saved work")).toBeVisible();
+    expect(screen.getByRole("region", { name: "Work Log entries" }).scrollTop).toBe(125);
+    expect(document.querySelector<HTMLElement>(".task-work-context")!.scrollTop).toBe(42);
+    expect(screen.getByLabelText("Work Log entry")).toHaveValue("Unsent work");
+  });
+
+  it("shows a simple empty definition state without disrupting work entry", async () => {
+    window.llmWikiApplication = { request: vi.fn(async () => response(task)) as never };
+    render(<TaskDetail taskId="task-1" onClose={vi.fn()} onChanged={vi.fn()} />);
+    expect(await screen.findByText("No additional Task details yet.")).toBeVisible();
+    expect(screen.getByLabelText("Work Log entry")).toBeEnabled();
+    expect(screen.getByLabelText("Checklist item")).toBeEnabled();
+  });
+
   it("renders completed checklist, work evidence and definition as read-only", async () => {
     const completed = { ...task, state:"completed", checklist:[{id:"check",body:"Saved criterion",checked:true}], workLog:[{id:"log",body:"Saved evidence",comments:[]}] };
     window.llmWikiApplication = {request:vi.fn(async () => response(completed)) as never};
@@ -233,6 +309,39 @@ describe("Task detail", () => {
     expect(screen.getAllByRole("img")).toHaveLength(2);
     expect(screen.getByText("evidence.txt")).toBeVisible();
     expect(screen.getByText("missing.png")).toBeVisible();
+  });
+
+  it("opens a screenshot thumbnail above the Task and dismisses on image click, Escape, and backdrop", async () => {
+    const attachment = { name: "screenshot.png", mediaType: "image/png", data: "aGVsbG8=" };
+    window.llmWikiApplication = { request: vi.fn(async () => response({ ...task, workLog: [{ id: "image-entry", body: "Screenshot evidence", attachment }] })) as never };
+    const onClose = vi.fn();
+    render(<TaskDetail taskId="task-1" onClose={onClose} onChanged={vi.fn()} />);
+    const opener = await screen.findByRole("button", { name: "Open full-size image: screenshot.png" });
+    const mainDialog = screen.getByRole("dialog", { name: "Independent work" });
+    const show = async () => {
+      opener.focus();
+      fireEvent.click(opener);
+      const popup = await screen.findByRole("dialog", { name: "screenshot.png" });
+      expect(mainDialog).toHaveAttribute("inert");
+      expect(within(popup).getByRole("img", { name: "screenshot.png" })).toHaveAttribute("src", "data:image/png;base64,aGVsbG8=");
+      expect(within(popup).getByRole("button", { name: "Close image" })).toHaveFocus();
+      return popup;
+    };
+    const verifyClose = async () => {
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "screenshot.png" })).toBeNull());
+      expect(mainDialog).not.toHaveAttribute("inert");
+      await waitFor(() => expect(opener).toHaveFocus());
+      expect(onClose).not.toHaveBeenCalled();
+    };
+    const popup = await show();
+    fireEvent.click(within(popup).getByRole("button", { name: "Close image: screenshot.png" }));
+    await verifyClose();
+    await show();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await verifyClose();
+    await show();
+    fireEvent.click(document.querySelector('[data-control="task-worklog-image-overlay"]')!);
+    await verifyClose();
   });
 
   it("queues an existing image and refreshes both summaries without losing unsaved input", async () => {

@@ -60,6 +60,16 @@ window.llmWikiApplication = { request: async ({path, method, body: requestBody})
     {id:'first-log', body:'Old retained raw request', createdAt:'2026-10-19T10:00:00Z', execution:{...savedExecution,runId:'first-run',instruction:'Review the first draft only.'},distillation:savedProjection},
     {id:'second-log', body:'Later retained raw request', createdAt:'2026-10-20T10:00:00Z', execution:savedExecution,distillation:savedProjection},
   ];
+  if (new URLSearchParams(location.search).has('workContext')) {
+    const screenshot = btoa('<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="720"><rect fill="#edf1f6" width="1080" height="720"/><rect fill="#304766" x="60" y="60" width="960" height="70"/><rect fill="#fff" x="60" y="160" width="960" height="500"/><rect fill="#b2bfce" x="100" y="225" width="420" height="28"/><rect fill="#b2bfce" x="100" y="278" width="760" height="28"/><rect fill="#b2bfce" x="100" y="330" width="540" height="28"/></svg>');
+    aggregate.checklist = [{id:'kitchen',body:'Confirm the kitchen capacity and dietary needs.',checked:false}];
+    aggregate.workLog = Array.from({length:24},(_,index) => ({
+      id: `context-log-${index}`, body: `Recorded work ${index + 1}: ${prose.slice(0,130)}`,
+      createdAt: new Date(Date.UTC(2026,10,20,10,24-index)).toISOString(),
+      attachment: index === 0 ? {name:'workshop-screenshot.svg',mediaType:'image/svg+xml',data:screenshot} : undefined,
+      comments: [{id:`comment-${index}`,body:'Retained comment / 저장된 댓글'}],
+    }));
+  }
   const body = path === '/workbench' ? snapshot : path.endsWith('/proposals') ? [] : path.endsWith('/reference-workspace') ? {references: [], mentions: []} : path.includes('execution') ? {runs: []} : path.includes('lineage') ? {} : path.includes('refinement') ? {id: 'layout-refinement', messages: [{id: 'question', role: 'user', body: prose}, {id: 'answer', role: 'assistant', body: prose}], proposals: []} : aggregate;
   return {ok: true, status: 200, json: async <T,>() => body as T, text: async () => '', body: null};
 } };

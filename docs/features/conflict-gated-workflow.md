@@ -39,11 +39,20 @@ Opening a Task opens a focused modal over the Workbench. The background is unava
 dialog is open; `Escape` or **Close Task detail** returns focus to the opener when it remains
 available. Escape applies only to the topmost dialog even if focus leaves it, including during
 loading or a load error. Unsaved-change confirmation and mutation-time close restrictions remain
-in effect. The detail has **Work**, **Details**, and **Review** tabs: Work groups checklist, Work
-Log, and decisions; Details reads the definition first and enters an explicit edit mode; Review
-groups readiness, conflict review, completion, and Knowledge. The dialog keeps its own scroll
+in effect. The detail includes **Work**, **Refine**, and **Review**: Work places the current Task
+definition, checklist, and decisions on the left and the Work Log on the right, stacking them
+in narrow windows. Refine reads the definition and enters an explicit edit mode; Review groups
+readiness, conflict review, completion, and Knowledge. The dialog keeps its own scroll
 surface and uses the available window height on narrow screens. Task-local drafts and the selected
-tab remain available while the Workbench is open.
+tab remain available while the Workbench is open. The definition is read-only here,
+can be collapsed, and shows the current detail, outcome, scope, non-goals, and validation criteria
+without reopening Refine. On a wide, tall desktop, Task context and the Work Log feed scroll
+independently in the available modal height. In narrower or shorter windows, the feed keeps a
+bounded scrolling area within the regular modal. The Work Log heading and entry composer remain
+outside the feed, above the newest-first records. Pane scroll positions and unsent drafts are
+restored when returning to Work or reopening the Task. Saved screenshots display as thumbnails;
+select one to enlarge it in a popup, then select the enlarged image, backdrop, close button,
+or Escape to dismiss it and return focus to the thumbnail.
 In-progress Tasks initially open Work, Tasks not yet started open Details, and completed Tasks open
 Review. Later openings restore the Task's selected tab. Work shows up to five unfinished checklist
 items initially; expand the list to see all items, including completed ones.

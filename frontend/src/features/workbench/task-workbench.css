@@ -1381,6 +1381,158 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
   .refinement-panel:is([role="dialog"], [role="region"]) .refinement-header { top: calc(-1 * var(--space-4)); }
 }
 
+/* Keep the current Task context beside the main Work Log instead of
+   requiring a trip through Refine. Stack at smaller modal widths. */
+.task-work-layout,
+.task-work-context,
+.task-work-main {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: var(--space-4);
+}
+.task-work-layout { grid-template-columns: minmax(0, 1fr); align-items: start; }
+.task-work-context > .task-panel,
+.task-work-main > .task-panel {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.task-work-definition > summary {
+  font-weight: 800;
+  cursor: pointer;
+  color: var(--color-text-primary);
+}
+.task-work-definition .task-definition-read {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  max-height: clamp(10rem, 33dvh, 25rem);
+  overflow: auto;
+  padding: var(--space-1);
+  scrollbar-gutter: stable;
+}
+.task-work-definition .task-definition-read dd {
+  max-width: none;
+  line-height: 1.5;
+}
+.task-work-checklist label { display: flex; align-items: baseline; gap: var(--space-2); }
+.task-work-checklist label input[type="checkbox"] { flex: 0 0 auto; margin: 0; }
+/* The composer and title remain outside the scrolling feed. Newest work
+   stays nearest the composer; comments and evidence scroll with their entry. */
+.task-work-log { display: flex; flex-direction: column; min-height: 0; }
+.task-work-log-composer { flex: 0 0 auto; display: grid; gap: var(--space-2); padding-bottom: var(--space-3); }
+.task-work-log-composer > textarea { min-height: 76px; max-height: clamp(76px, 22dvh, 160px); margin: 0; }
+.task-work-log-composer-actions { display: flex; align-items: center; gap: var(--space-2); }
+.task-work-log-composer-actions input[type="file"] { min-width: 0; max-width: 100%; margin: 0; }
+.task-work-log-composer-actions button { flex: 0 0 auto; }
+.task-work-log-composer > p { margin: 0; }
+.task-work-log-list {
+  min-width: 0;
+  min-height: 0;
+  max-height: clamp(12rem, 55dvh, 36rem);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  border-top: var(--border-default);
+  padding: var(--space-3) var(--space-1) var(--space-1);
+}
+.task-work-log-list > :first-child { margin-top: 0; }
+.task-work-log .task-worklog-image-thumbnail {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: var(--space-2);
+  padding: var(--space-1);
+  border: var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  cursor: zoom-in;
+}
+.task-worklog-image-thumbnail .work-log-image {
+  display: block;
+  max-width: min(100%, 240px);
+  max-height: 144px;
+  width: auto;
+  height: auto;
+  margin: 0;
+  object-fit: contain;
+}
+.task-worklog-image-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--layer-menu) + 20);
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: var(--color-overlay-ink);
+}
+.task-worklog-image-dialog {
+  position: relative;
+  display: grid;
+  place-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-panel);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-dialog);
+}
+.task-worklog-image-close {
+  justify-self: end;
+  width: 40px;
+  min-height: 40px;
+  border: var(--border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-lg);
+  cursor: pointer;
+}
+.task-worklog-image-full {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-out;
+}
+.task-worklog-image-full img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: min(100%, calc(100vw - 56px));
+  max-height: max(40px, calc(100dvh - 104px));
+  object-fit: contain;
+}
+@container (min-width: 780px) {
+  .task-work-layout { grid-template-columns: minmax(280px, clamp(280px, 32%, 540px)) minmax(0, 1fr); }
+}
+/* On sufficiently roomy desktops give both columns the remaining modal
+   height. The outer dialog still scrolls if exceptional header or draft
+   content consumes that space; short/narrow layouts use the bounded feed. */
+@media (min-width: 920px) and (min-height: 650px) {
+  .task-detail:has(#task-tab-work:not([hidden])) { display: flex; flex-direction: column; }
+  .task-detail:has(#task-tab-work:not([hidden])) > :not(#task-tab-work) { flex: 0 0 auto; }
+  .task-detail > #task-tab-work:not([hidden]) { flex: 1 1 0; min-height: 19rem; }
+  .task-work-layout { flex: 1 1 0; min-height: 0; align-items: stretch; grid-template-rows: minmax(0, 1fr); }
+  .task-work-context {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior-y: contain;
+    padding: 2px;
+  }
+  .task-work-context .task-definition-read { max-height: none; overflow: visible; scrollbar-gutter: auto; }
+  .task-work-main { min-height: 0; grid-template-rows: minmax(0, 1fr); align-content: stretch; }
+  .task-work-log-list { flex: 1 1 0; max-height: none; overscroll-behavior-y: contain; }
+}
+
+
 /* Give wide windows a workspace surface, and constrain prose inside it. */
 .task-detail-modal-layer .task-detail { container-type: inline-size; }
 .task-detail-header :is(h2, .task-goal) { max-width: 85ch; }

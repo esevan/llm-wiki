@@ -457,6 +457,73 @@ try {
       await page.close();
     }
   });
+  await test('Work keeps the current Task beside the log and stacks at narrow widths', async () => {
+    const page = await browser.newPage({viewport:{width:1440,height:900}});
+    try {
+      await page.goto(`${origin}layout-review?mode=board&integrated=1&alignment=1&workContext=1`);
+      await page.locator('article[data-entity-id="integration-active"] .canonical-card-title').click();
+      const modal = page.locator('.task-detail');
+      const context = modal.locator('.task-work-context');
+      const log = modal.locator('.task-work-log');
+      const summary = context.locator('[data-control="task-work-definition"]');
+      await summary.waitFor();
+      assert(await summary.locator('dd').count() >= 5, 'the complete current definition is present');
+      assert.equal(await summary.getAttribute('open'), '');
+      assert(await context.locator('[data-control="task-checklist-text"]').isEnabled());
+      const list = log.locator('.task-work-log-list');
+      const composer = log.locator('.task-work-log-composer');
+      for (const width of [1440, 1100, 640, 390]) {
+        await page.setViewportSize({width,height:900});
+        const left = await context.boundingBox(), right = await log.boundingBox();
+        assert(left && right, 'both work sections render');
+        if (width >= 1100) {
+          assert(Math.abs(left.y - right.y) <= 1, 'both columns start together');
+          assert(left.x + left.width <= right.x, 'the context sits left of Work Log');
+          assert(left.width < right.width, 'Work Log is the main column');
+        } else assert(left.y + left.height <= right.y, 'narrow windows stack the sections');
+        assert.equal(await modal.evaluate(el => el.scrollWidth > el.clientWidth + 1), false, 'no horizontal overflow');
+        assert.equal(await summary.locator('dl').evaluate(el => el.scrollWidth > el.clientWidth + 1), false, 'long definition wraps');
+        assert(await list.evaluate(el => el.scrollHeight > el.clientHeight + 100), 'the feed independently scrolls');
+        const composerBefore = await composer.boundingBox();
+        const contextBefore = await context.evaluate(el => el.scrollTop);
+        const modalBefore = await modal.evaluate(el => el.scrollTop);
+        await list.evaluate(el => el.scrollTop = 300);
+        assert(await list.evaluate(el => el.scrollTop > 0), 'the log moves without moving its composer');
+        assert.equal(await context.evaluate(el => el.scrollTop), contextBefore, 'log scroll does not move task context');
+        assert.equal(await modal.evaluate(el => el.scrollTop), modalBefore, 'log scroll does not move the outer modal');
+        const composerAfter = await composer.boundingBox();
+        assert(Math.abs(composerAfter.y - composerBefore.y) <= 1, 'composer stays put');
+        await list.evaluate(el => el.scrollTop = 0);
+        const thumbnail = log.locator('.task-worklog-image-thumbnail img');
+        const thumbRect = await thumbnail.boundingBox();
+        assert(thumbRect.height <= 144 && thumbRect.width <= 240, 'screenshots remain thumbnails');
+        await thumbnail.click();
+        const popup = page.locator('.task-worklog-image-dialog');
+        const full = popup.locator('img');
+        await popup.waitFor();
+        const fullRect = await full.boundingBox();
+        assert(fullRect.width > thumbRect.width && fullRect.height > thumbRect.height, 'click enlarges the available screenshot');
+        assert(fullRect.width <= width && fullRect.height <= 900, 'enlarged screenshot fits inside the window');
+        if (process.env.LLM_WIKI_LAYOUT_ARTIFACT_DIR) await page.screenshot({path:path.join(process.env.LLM_WIKI_LAYOUT_ARTIFACT_DIR, `work-image-${width}.png`)});
+        await full.click();
+        await popup.waitFor({state:'hidden'});
+        assert.equal(await log.locator('.task-worklog-image-thumbnail').evaluate(el=>el === document.activeElement),true,'closing restores thumbnail focus');
+        const lastField = summary.locator('dd').last();
+        await lastField.scrollIntoViewIfNeeded();
+        assert(await lastField.isVisible(), 'the last definition field can be read');
+        if (process.env.LLM_WIKI_LAYOUT_ARTIFACT_DIR) {
+          await summary.locator('dl').evaluate(el => el.scrollTop = 0);
+          await modal.evaluate(el => el.scrollTop = 0);
+          await page.screenshot({path:path.join(process.env.LLM_WIKI_LAYOUT_ARTIFACT_DIR, `work-context-${width}.png`)});
+        }
+      }
+      await summary.locator('summary').focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await summary.getAttribute('open'), null, 'keyboard collapses the context');
+      await page.keyboard.press('Enter');
+      assert.equal(await summary.getAttribute('open'), '', 'keyboard reopens the context');
+    } finally { await page.close(); }
+  });
   await test('short-window menus keep their focused action reachable', async () => {
     const page = await browser.newPage({viewport:{width:390,height:200}});
     await page.goto(`${origin}layout-review?mode=board&integrated=1`);
