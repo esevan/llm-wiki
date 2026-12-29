@@ -46,6 +46,52 @@ fn get(h: &Harness, id: &str) -> NativeResponse {
 }
 
 #[test]
+fn local_profile_settings_roundtrip_does_not_modify_work_records() {
+    let h = Harness::new();
+    let capture = h.call(
+        "workflow",
+        "capture.create",
+        json!({
+            "operationId":"profile-capture","text":"Evan asked Sam to check the report."
+        }),
+    );
+    ok(&capture);
+    let task = h.task("Sam checks the report");
+    ok(&task);
+    let before = get(&h, &id(&task)).body;
+    let empty = h.call("settings", "settings.profile.get", json!({}));
+    ok(&empty);
+    assert_eq!(empty.body, json!({"name":"","aliases":[]}));
+    let saved = h.call(
+        "settings",
+        "settings.profile.save",
+        json!({
+            "name":" Evan Park ","aliases":["Evan","Rain","Rain"]
+        }),
+    );
+    ok(&saved);
+    assert_eq!(
+        saved.body,
+        json!({"name":"Evan Park","aliases":["Evan","Rain"]})
+    );
+    let got = h.call("settings", "settings.profile.get", json!({}));
+    assert_eq!(got.body, saved.body);
+    assert_eq!(get(&h, &id(&task)).body, before);
+    let board = h.call("workflow", "workbench.get", json!({}));
+    assert!(board
+        .body
+        .to_string()
+        .contains("Evan asked Sam to check the report."));
+    let cleared = h.call(
+        "settings",
+        "settings.profile.save",
+        json!({"aliases":[],"name":""}),
+    );
+    ok(&cleared);
+    assert_eq!(cleared.body, empty.body);
+}
+
+#[test]
 fn capture_is_canonical_workbench_item() {
     let h = Harness::new();
     let saved = h.call(

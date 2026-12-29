@@ -80,6 +80,8 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   if (method === 'POST' && path === '/index') return { name: 'vault.index', input: {} };
   if (method === 'POST' && path === '/index/embeddings') return { name: 'vault.index', input: { semantic: true, forceEmbeddings: true } };
   if (method === 'GET' && path === '/settings/vault') return { name: 'settings.vault.get', input: {} };
+  if (method === 'GET' && path === '/settings/profile') return { name: 'settings.profile.get', input: {} };
+  if (method === 'PUT' && path === '/settings/profile') return { name: 'settings.profile.save', input: body };
   if (method === 'GET' && path === '/settings/codex-home') return { name: 'settings.codex_home.get', input: {} };
   if (method === 'PUT' && path === '/settings/codex-home') return { name: 'settings.codex_home.save', input: body };
   if (method === 'GET' && path === '/vault/browse') return { name: 'vault.browse', input: {} };

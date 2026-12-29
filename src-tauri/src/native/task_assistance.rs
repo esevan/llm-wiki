@@ -199,9 +199,12 @@ pub(crate) async fn provider_json_with_images_tracked(
     if model.trim().is_empty() {
         return Err("Configure a model in AI setup before using AI".into());
     }
-    let prompt = build_prompt(prompt_id, &json!({"context":context}))
-        .map_err(|error| error.to_string())?
-        .content;
+    let prompt = build_prompt(
+        prompt_id,
+        &settings::prompt_input(settings_path, prompt_id, context.clone())?,
+    )
+    .map_err(|error| error.to_string())?
+    .content;
     let request = settings::provider_client(settings_path)?
         .post(format!(
             "{}/chat/completions",

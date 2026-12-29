@@ -354,6 +354,10 @@ impl NativeApplication {
                 operation.name.starts_with("locale.")
                     || operation.name.starts_with("provider.")
                     || operation.name.starts_with("i18n.")
+                    || matches!(
+                        operation.name.as_str(),
+                        "settings.profile.get" | "settings.profile.save"
+                    )
                     || operation.name == "settings.vault.get"
                     || operation.name.starts_with("settings.codex_home.")
             }
@@ -842,6 +846,8 @@ impl NativeApplication {
             "provider.save" => settings::save_provider(&self.settings_path, input)?,
             "settings.vault.get" => self.vault_settings()?,
             "vault.settings.get" => self.vault_settings()?,
+            "settings.profile.get" => settings::user_profile(&self.settings_path)?,
+            "settings.profile.save" => settings::save_user_profile(&self.settings_path, input)?,
             "settings.codex_home.get" => settings::codex_home(&self.settings_path)?,
             "settings.codex_home.save" => settings::save_codex_home(&self.settings_path, input)?,
             "board.get" => workflow::board_for_locale(

@@ -1022,9 +1022,12 @@ async fn run_inner(
     };
     let prompt_id = PromptId::for_job(&task, &entity_type);
     let prompt = if let Some(prompt_id) = prompt_id {
-        build_prompt(prompt_id, &json!({"context":context.clone()}))
-            .map_err(|error| error.to_string())?
-            .content
+        build_prompt(
+            prompt_id,
+            &crate::native::settings::prompt_input(settings_path, prompt_id, context.clone())?,
+        )
+        .map_err(|error| error.to_string())?
+        .content
     } else {
         return Err(format!("No registered prompt for {task}"));
     };

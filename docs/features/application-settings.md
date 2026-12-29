@@ -17,6 +17,14 @@ key while other provider settings are updated.
 
 AI setup exposes a shared **AI request timeout (seconds)** for all provider HTTP requests, including streaming conversations and connection tests. It accepts whole seconds from 1 to 3600 and defaults to 180 when the field is absent. The JSON provider field is `requestTimeoutSeconds` (`request_timeout_seconds` in the configuration API). Saving changes the deadline for new requests without restarting; requests already running retain their deadline.
 
+In AI setup, the optional **Personal profile** stores a name and comma-separated aliases
+in the local settings document as `userProfile` (`name` and `aliases`). New AI-generated
+Capture and Task prose is written from the user's perspective even if the profile is blank.
+When present, the profile is sent to the configured AI provider only as identity context for
+relevant generation requests, including report drafting and verification. It is not evidence
+of authorship, action, or authorization. Saving or clearing the fields affects new requests
+without restart; raw sources, existing drafts and Vault data are not modified.
+
 AI setup also shows the active Vault path. Change Vault location opens the native folder picker and
 restarts the app with the selected folder. Regenerate embeddings scans the current Vault and rebuilds
 semantic embeddings for its Markdown documents using the bundled model; it does not delete Vault files

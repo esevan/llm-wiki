@@ -3,6 +3,29 @@ import { describe, expect, it, vi } from 'vitest';
 import { SettingsView } from './SettingsView';
 
 describe('Chat connection scopes',()=>{
+  it('loads, saves and clears the optional local user profile', async () => {
+    const request = vi.fn().mockImplementation(input => {
+      const profile = input.method === 'PUT' ? JSON.parse(input.body) : { name: 'Evan', aliases: ['Rain'] };
+      return Promise.resolve({ ok: true, status: 200, json: async () => input.path === '/settings/profile' ? profile : { connections: [] } });
+    });
+    document.documentElement.lang = 'en';
+    window.llmWikiApplication = { request };
+    render(<SettingsView active />);
+    const name = screen.getByLabelText('Name (optional)');
+    const aliases = screen.getByLabelText('Nicknames and aliases (optional)');
+    await waitFor(() => expect(name).toHaveValue('Evan'));
+    expect(aliases).toHaveValue('Rain');
+    fireEvent.change(name, { target: { value: ' Evan Park ' } });
+    fireEvent.change(aliases, { target: { value: 'Rain, 박은수, ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith({path:'/settings/profile',method:'PUT',body:JSON.stringify({name:'Evan Park',aliases:['Rain','박은수']})}));
+    expect(await screen.findByText('Profile saved. Applies to new AI requests.')).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: '' } });
+    fireEvent.change(aliases, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+    await waitFor(() => expect(request).toHaveBeenCalledWith({path:'/settings/profile',method:'PUT',body:JSON.stringify({name:'',aliases:[]})}));
+  });
+
   it('uses the selected locale for the API key privacy note', async () => {
     const request = vi.fn().mockResolvedValue({ok:true,status:200,text:async()=>'',json:async()=>({connections:[]})});
     window.llmWikiApplication = { request };
