@@ -403,7 +403,7 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 .task-attachment-name { font-size: var(--font-size-sm); overflow-wrap: anywhere; }
 .task-actions .primary { order: -1; }
 .task-definition-read { display: grid; gap: var(--space-3); margin: var(--space-3) 0 0; }
-.task-definition-read div { display: grid; gap: 2px; }
+.task-definition-read > div { display: grid; gap: 2px; }
 .task-definition-read dt { color: var(--color-text-secondary); font-size: var(--font-size-sm); font-weight: 700; }
 .task-definition-read dd { margin: 0; white-space: pre-wrap; }
 .task-detail-header > header > div {
@@ -1413,7 +1413,47 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 }
 .task-work-definition .task-definition-read dd {
   max-width: none;
+  min-width: 0;
   line-height: 1.5;
+  white-space: normal;
+}
+.task-work-definition .knowledge-markdown {
+  padding: 0;
+  max-width: 100%;
+  font: inherit;
+  line-height: 1.6;
+}
+.task-work-definition .knowledge-markdown > :last-child { margin-bottom: 0; }
+.task-work-definition .knowledge-markdown :is(h1,h2,h3,h4,h5,h6) {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  font-size: 1.05em;
+  font-weight: 800;
+  line-height: 1.35;
+  margin: .9em 0 .35em;
+}
+.task-work-definition .knowledge-markdown :is(h1,h2) { font-size: 1.15em; }
+.task-work-definition .knowledge-markdown > :first-child { margin-top: 0; }
+.task-work-definition .knowledge-markdown p { white-space: pre-line; margin: .45em 0; }
+.task-work-definition .knowledge-markdown :is(ul,ol) { padding-inline-start: var(--space-5); margin: .45em 0; }
+.task-work-definition .knowledge-markdown li + li { margin-top: .12em; }
+.task-work-definition .knowledge-markdown code { font-family: var(--font-family-mono); }
+.task-work-definition .knowledge-markdown :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: var(--radius-control);
+  background: var(--color-bg-neutral);
+}
+.task-work-definition .knowledge-markdown pre {
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-bg-muted);
+}
+.task-work-definition .knowledge-markdown blockquote {
+  margin: .5em 0;
+  padding-inline-start: var(--space-3);
+  border-inline-start: var(--border-default);
+  color: var(--color-text-secondary);
 }
 .task-work-checklist label { display: flex; align-items: baseline; gap: var(--space-2); }
 .task-work-checklist label input[type="checkbox"] { flex: 0 0 auto; margin: 0; }

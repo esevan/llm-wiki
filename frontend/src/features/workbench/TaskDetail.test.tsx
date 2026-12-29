@@ -68,6 +68,39 @@ describe("Task detail", () => {
     expect(screen.getByRole("tab", { name: "Work" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("renders saved task definition Markdown in Work without opening Refine, and blocks unsafe markup", async () => {
+    const current = {
+      ...task,
+      detail: "## Deployment plan\n\n**Review** the proposal and *keep evidence*.",
+      outcome: "> A verified result",
+      scope: "- API validation\n- Data check\n\n| Check | Status |\n| --- | --- |\n| Schema | Pending |",
+      nonGoals: "Do not run `deploy --force`.\n\n[Unsafe](javascript:alert%281%29)\n\n![Remote image](https://example.test/pixel)\n\n<img src=\"https://example.test/pixel\" onerror=\"alert(1)\">",
+      validationCriteria: "1. Confirm revision\n2. Verify logs\n\n```sh\ncheck --revision\n```",
+      checklist: [{ id: "check", body: "Actual checklist", checked: false }],
+      workLog: [{ id: "log", body: "Saved Work Log", comments: [] }],
+    };
+    window.llmWikiApplication = { request: vi.fn(async () => response(current)) as never };
+    render(<TaskDetail taskId="task-1" onClose={vi.fn()} onChanged={vi.fn()} />);
+    await screen.findByRole("heading", { name: "Independent work" });
+    const definition = document.querySelector<HTMLElement>(".task-work-definition")!;
+    const context = within(definition);
+    expect(context.getByRole("heading", { name: "Deployment plan", level: 2 })).toBeVisible();
+    expect(context.getByText("Review").tagName).toBe("STRONG");
+    expect(context.getByText("keep evidence").tagName).toBe("EM");
+    expect(context.getByText("API validation").closest("ul")).not.toBeNull();
+    expect(context.getByText("Confirm revision").closest("ol")).not.toBeNull();
+    expect(context.getByText("deploy --force").tagName).toBe("CODE");
+    expect(context.getByText("check --revision").closest("pre")).not.toBeNull();
+    expect(context.getByText("A verified result").closest("blockquote")).not.toBeNull();
+    expect(context.getByRole("table")).toHaveTextContent("Schema");
+    expect(context.queryByRole("link", { name: "Unsafe" })).not.toBeInTheDocument();
+    expect(definition.querySelector('img[src*="example.test"], script, [onerror]')).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "Actual checklist" })).toBeEnabled();
+    expect(screen.getByText("Saved Work Log")).toBeVisible();
+    expect(screen.getByLabelText("Work Log entry")).toBeEnabled();
+    expect(screen.getByRole("tab", { name: "Work" })).toHaveAttribute("aria-selected", "true");
+  });
+
   it("keeps the composer separate and restores both Work pane scroll positions across tabs and remount", async () => {
     const current = { ...task, workLog: [{ id: "log", body: "Saved work", comments: [] }] };
     window.llmWikiApplication = { request: vi.fn(async () => response(current)) as never };

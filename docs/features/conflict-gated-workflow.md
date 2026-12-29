@@ -60,6 +60,9 @@ On macOS, an unhandled Escape outside a dialog suppresses WebKit’s default can
 
 Task detail keeps six editable definition fields—title, detail, outcome, scope, non-goals, and
 validation criteria—beside Work Log entries, attachments, comments, checklists, and decisions.
+The read-only current definition in Work renders saved Markdown headings, emphasis, lists, code,
+quotations and tables with the same safe renderer as Knowledge. The saved source is not rewritten,
+and Work Log scrolling, image previews and checklist actions remain independent.
 **Original capture** preserves the text used to start a Task, including one created directly from
 the Workbench, so later refinement does not hide its starting point. The Details tab also shows a
 Task journey: an evidence-backed trace of the original idea, refinements, recorded work, decisions,

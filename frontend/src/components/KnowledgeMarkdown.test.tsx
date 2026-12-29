@@ -43,3 +43,12 @@ it('replaces a changed image and ignores a late result from the previous source'
  expect(screen.getByRole('img',{name:'Second'})).toBe(current);expect(screen.queryByRole('img',{name:'First'})).toBeNull();
  expect(vaultClient.image).toHaveBeenCalledTimes(2);
 });
+
+it("keeps Markdown fragment content visible instead of interpreting it as document frontmatter", () => {
+  const source = "---\nowner: Evan\n---\n\n**Read this**";
+  const view = render(<KnowledgeMarkdown>{source}</KnowledgeMarkdown>);
+  expect(screen.queryByText("owner: Evan")).not.toBeInTheDocument();
+  view.rerender(<KnowledgeMarkdown fragment>{source}</KnowledgeMarkdown>);
+  expect(screen.getByText("owner: Evan")).toBeVisible();
+  expect(screen.getByText("Read this").tagName).toBe("STRONG");
+});

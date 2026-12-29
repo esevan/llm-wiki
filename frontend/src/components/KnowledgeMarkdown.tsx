@@ -16,11 +16,13 @@ function KnowledgeImage({ src, alt }: ComponentProps<"img">) {
 
 const components: Components = { img: KnowledgeImage, a: SystemBrowserLink };
 const plugins = [remarkGfm, remarkFrontmatter];
+const fragmentPlugins = [remarkGfm];
 const transformUrl = (url: string, key: string) => key === "src" && /^llm-wiki-image:[a-f0-9]{64}$/.test(url) ? url : defaultUrlTransform(url);
 
-/** Metadata stays in the source document, outside the reading surface. */
-export const KnowledgeMarkdown = memo(function KnowledgeMarkdown({ children }: { children: string }) {
+/** Document metadata stays outside the reading surface. Inline task fields
+ * are Markdown fragments, so their separator lines are not frontmatter. */
+export const KnowledgeMarkdown = memo(function KnowledgeMarkdown({ children, fragment = false }: { children: string; fragment?: boolean }) {
   return <div className="knowledge-markdown" data-user-content>
-    <Markdown remarkPlugins={plugins} skipHtml urlTransform={transformUrl} components={components}>{children}</Markdown>
+    <Markdown remarkPlugins={fragment ? fragmentPlugins : plugins} skipHtml urlTransform={transformUrl} components={components}>{children}</Markdown>
   </div>;
 });

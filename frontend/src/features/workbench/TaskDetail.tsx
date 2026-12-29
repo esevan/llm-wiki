@@ -9,6 +9,7 @@ import { taskClient } from "../../services/taskClient";
 import { formatSystemTime, parseNativeTimestamp } from "../../services/systemTime";
 import type { LineageSnapshot, TaskAggregate, TaskExecutionWorkLogLink, TaskApplicationEvent, TaskCard, InputImage } from "../../types/taskWorkbench";
 import { ContentRevisionTransition } from "../../components/ContentRevisionTransition";
+import { KnowledgeMarkdown } from "../../components/KnowledgeMarkdown";
 import { KnowledgeReviewPanel, type KnowledgeArchiveOperation, type KnowledgeArchiveOrganizeRequest, type KnowledgeArchivePrepareRequest, type KnowledgeArchivePublishRequest, type KnowledgeArchiveRecoverRequest, type KnowledgeReviewPanelHandle } from "./KnowledgeReviewPanel";
 import { RefinementPanel, type RefinementPanelHandle } from "./RefinementPanel";
 import { TaskJourneyGraph } from "./TaskJourneyGraph";
@@ -819,7 +820,7 @@ export function TaskDetail({
               {definitions.some(({ field, value }) => field !== "title" && value.trim()) ? (
                 <dl className="task-definition-read" tabIndex={0} aria-label={text.currentTask}>
                   {definitions.filter(({ field, value }) => field !== "title" && value.trim()).map(({ field, label, value }) => (
-                    <div key={field}><dt>{label}</dt><dd>{value}</dd></div>
+                    <div key={field}><dt>{label}</dt><dd><KnowledgeMarkdown fragment>{value}</KnowledgeMarkdown></dd></div>
                   ))}
                 </dl>
               ) : <p className="region-empty">{text.noTaskDefinition}</p>}
