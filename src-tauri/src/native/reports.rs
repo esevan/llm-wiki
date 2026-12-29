@@ -424,7 +424,7 @@ fn omission(block_id: &str, title: &str, code: &str) -> report::ReviewNote {
     }
 }
 
-async fn write_and_verify_task(
+async fn execute_report_task(
     settings_path: &Path,
     request: &Request,
     sources: &[Source],
@@ -441,19 +441,29 @@ async fn write_and_verify_task(
         .collect::<Vec<_>>();
     let routes = crate::agents::profiles::resolve(settings_path)?;
     let workflow =
-        routes.native_workflow("report_task", &["screen_draft"], &["eligible_claims"])?;
+        routes.native_workflow(
+            "report_task", &["screen_draft", "finalize_reviewed_claims"], &["eligible_claims"]
+        )?;
     let mut flags = HashMap::new();
     let mut drafted: Option<DraftEnvelope> = None;
     let mut screening: Option<Candidate> = None;
     let mut result: Option<(ModelOutput, Vec<report::ReviewNote>)> = None;
     let mut eligible: HashSet<String> = HashSet::new();
-    let mut verification_done = false;
+    // The workflow selects the semantic reviewer. Native applies its
+    // typed contract result in a separate explicit finalization stage.
+    let mut review_result: Option<(Verification, HashSet<String>, bool)> = None;
+    let mut finalization_done = false;
     for step in workflow.steps() {
         if !step.enabled(&flags)? {
             continue;
         }
-        match step.id.as_str() {
-            "draft" => {
+        let handler = if step.native.is_some() {
+            step.native_id()?
+        } else {
+            step.operation_id()?
+        };
+        match handler {
+            "report_writer" => {
                 if drafted.is_some() || result.is_some() {
                     return Err("invalid_report_workflow_order".into());
                 }
@@ -471,8 +481,8 @@ async fn write_and_verify_task(
                 .await?;
                 drafted = Some(draft);
             }
-            "screen" => {
-                if step.native_id()? != "screen_draft" || result.is_some() {
+            "screen_draft" => {
+                if result.is_some() {
                     return Err("invalid_report_workflow_order".into());
                 }
                 let (mut output, mut notes) = screen_draft(
@@ -521,14 +531,14 @@ async fn write_and_verify_task(
                 screening = Some(screened);
                 result = Some((output, notes));
             }
-            "verify" => {
-                if verification_done || eligible.is_empty() {
+            "report_verifier" => {
+                if review_result.is_some() || finalization_done || eligible.is_empty() {
                     return Err("invalid_report_workflow_order".into());
                 }
                 let screening = screening
                     .as_ref()
                     .ok_or("report_workflow_missing_screening")?;
-                let (output, notes) = result.as_mut().ok_or("report_workflow_missing_screening")?;
+                let (output, _) = result.as_ref().ok_or("report_workflow_missing_screening")?;
                 let claims = output
                     .sections
                     .iter()
@@ -562,18 +572,21 @@ async fn write_and_verify_task(
                     "headings":headings.iter().map(|(id, task, source, heading)|
                         json!({"blockId":id,"taskId":task,"sourceTitle":source,"heading":heading})).collect::<Vec<_>>()
                 }), token).await?;
-                // A verifier can retain only a supplied and locally eligible heading, never
-                // add one. Unknown IDs (including extra-section IDs) have no effect.
-                let approved_headings = headings
-                    .iter()
-                    .filter_map(|(id, ..)| {
-                        verified
-                            .confirmed_heading_block_ids
-                            .iter()
-                            .any(|approved| approved == id)
-                            .then_some((*id).to_owned())
-                    })
-                    .collect::<std::collections::HashSet<_>>();
+                let heading_ids = headings.iter().map(|(id, ..)| (*id).to_owned()).collect::<HashSet<_>>();
+                review_result = Some((verified, heading_ids, step.disabled_output("report_verifier")?.is_some()));
+            }
+            "finalize_reviewed_claims" => {
+                if finalization_done || eligible.is_empty() {
+                    return Err("invalid_report_workflow_order".into());
+                }
+                let (output, notes) = result.as_mut().ok_or("report_workflow_missing_screening")?;
+                let (verified, heading_ids, verifier_disabled) =
+                    review_result.take().ok_or("report_workflow_missing_review_result")?;
+                // A reviewer can retain only the supplied, locally eligible
+                // IDs. The native projection cannot add or rewrite claims.
+                let approved_headings = verified.confirmed_heading_block_ids.into_iter()
+                    .filter(|id| heading_ids.contains(id))
+                    .collect::<HashSet<_>>();
                 let approved = verified
                     .confirmed_claim_ids
                     .into_iter()
@@ -590,7 +603,7 @@ async fn write_and_verify_task(
                                 .first()
                                 .map(|source| source.title.as_str())
                                 .unwrap_or_default(),
-                            if step.disabled_output("report_verifier")?.is_some() {
+                            if verifier_disabled {
                                 "verifier_disabled"
                             } else {
                                 "verifier_no_claims"
@@ -608,13 +621,13 @@ async fn write_and_verify_task(
                         }
                     }
                 }
-                verification_done = true;
+                finalization_done = true;
             }
             _ => return Err("unknown_report_workflow_step".into()),
         }
     }
-    if !eligible.is_empty() && !verification_done {
-        return Err("report_workflow_missing_verification".into());
+    if !eligible.is_empty() && !finalization_done {
+        return Err("report_workflow_missing_finalization".into());
     }
     result.ok_or_else(|| "report_workflow_missing_screening".into())
 }
@@ -809,7 +822,7 @@ impl ReportRun<'_> {
                             blocks: vec![block.clone()],
                             ..request.clone()
                         };
-                        match write_and_verify_task(self.settings, &scoped, &selected, self.token)
+                        match execute_report_task(self.settings, &scoped, &selected, self.token)
                             .await
                         {
                             Ok((part, warnings)) => {
@@ -2843,7 +2856,7 @@ mod tests {
             &json!({"base_url":base_url,"model":"fixture","api_key":"fixture"}),
         )
         .unwrap();
-        let (_, notes) = write_and_verify_task(
+        let (_, notes) = execute_report_task(
             &app.settings_path,
             &request,
             &[source],

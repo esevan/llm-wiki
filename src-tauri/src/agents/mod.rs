@@ -715,6 +715,7 @@ mod tests {
                         "screen_approved",
                         "assemble_candidate",
                         "screen_draft",
+                        "finalize_reviewed_claims",
                     ],
                     &[
                         "has_references",

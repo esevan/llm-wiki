@@ -177,3 +177,10 @@ Matching a declared contract is necessary but not sufficient for arbitrary
 agent swaps: typed native operations retain their exact persisted PromptId,
 and compound native operations only accept their explicitly supported graphs.
 No arbitrary native graph replacement or unregistered runtime code is enabled.
+
+
+The Default report task DAG explicitly declares writer, source screening,
+semantic review Agent and native application of that review's typed IDs.
+The native stage checks permitted source IDs and preserves existing claim
+and heading filtering; it is not itself a semantic verifier. The Default
+and existing Lean report strategies, prompts and model-call order are unchanged.
