@@ -3,15 +3,15 @@
 품질과 속도의 기본 평가 단위는 개별 모델 Agent의 수나 내부 단계가 아니라
 사용자가 실행하는 기능의 입력과 최종 확인 가능한 결과다.
 [기능 평가셋 v1](../../tests/evals/feature-complex-v1.json)은 실제 기능 계약
-14개와 합성 입력, 기대 사실, 중요 제약, 최종 결과를 정의한다. 평가 입력은
+13개와 합성 입력, 기대 사실, 중요 제약, 최종 결과를 정의한다. 평가 입력은
 모델 학습이나 평가 결과에 맞춘 조정에 사용하지 않는다.
 
 5개는 실행 가능한 [네이티브 워크플로 평가](native-workflow-benchmark.ko.md)
 사례를 참조한다. 다듬기 초안, 다듬기 대화 후 초안, 명시적 참고자료 조사,
-Knowledge 초안, 최종 보고서 생성이다. 추가 9개는 독립적인 입력과 평가
-기준을 정의하지만 `planned_native_fixture`는 실제 네이티브 실행이 아직
-확립되지 않았음을 의미한다. 통과하거나 측정된 사례로 간주하지 않는다.
-이미지 사례는 고정 합성 이미지 명세이며, 검증된 PNG나 측정 결과는 아니다.
+Knowledge 초안, 최종 보고서 생성이다. 추가 8개는 고정된 독립 입력과 최종 결과를 통해 실제 네이티브 경로를
+실행하는 사례다. 실행 코드가 있다는 것만으로 측정 통과를 의미하지는
+않으며, 실제 모델 실행 결과를 확인해야 한다.
+이미지 사례는 고정 합성 PNG이며, 이미지 존재 자체는 모델 측정 결과가 아니다.
 
 각 `featureId`에는 버전이 있는 `caseId`, 원본 평가셋 및 사례 ID, 실제
 네이티브 진입점, 프로필, 기대 사실, 중요 제약, 최종 결과가 연결된다.
@@ -23,8 +23,8 @@ Agent 경로와 내부 Agent는 기존 구현의 진단 정보이지 기능 식�
 
 예를 들어 보고서 검증·다듬기 생략 전후 비교는 동일한 요청과 근거
 스냅샷의 최종 보고서를 채점하고, 네이티브 안전 검증을 유지하면서 전체
-소요 시간 및 모델 호출 횟수를 비교해야 한다. 내부 보고서 작성·검증은
-기능 단위 대표 지표가 아니며 개별 Agent 평가 사례는 포함하지 않는다.
+소요 시간 및 모델 호출 횟수를 비교해야 한다. 내부 보고서 작성·검증 같은 Agent 단계는 기능 단위 대표 평가 지표에
+포함되지 않는다.
 
 기존 100점 평가 기준(근거 30, 완전성 20, 제약 20, 기능 적합성 15,
 명료성 10, 형식 5)을 유지한다. 실패, 차단, 근거 없는 실행·승인 주장,
@@ -32,8 +32,26 @@ Agent 경로와 내부 Agent는 기존 구현의 진단 정보이지 기능 식�
 소요 시간과 호출 횟수를 기록하고 미측정·실패·성공을 구분한다. Agent
 단독 속도를 전체 기능 속도로 대신하지 않는다.
 
-평가셋 정합성 검사:
+실제 실행 방법은 [네이티브 워크플로 평가](native-workflow-benchmark.ko.md)를 참고한다.
+
+추가 6개 기능은 동일한 로컬 제공자 브리지와 선택 실행 가능한
+네이티브 테스트 실행 파일을 사용한다.
 
 ```sh
-python3 tests/evals/test_feature_corpus.py
+cargo test --manifest-path src-tauri/Cargo.toml --lib live_complex_additional_feature_benchmark --no-run
+python3 scripts/benchmark_native_workflows.py \
+  --binary /path/to/copied-test-binary \
+  --provider http://127.0.0.1:11435/v1 --model gemma4:latest \
+  --test-name live_complex_additional_feature_benchmark \
+  --profiles default \
+  --cases capture_intake,task_conflict_review,work_log_localization,image_summary,knowledge_revision,task_history_distillation \
+  --output .tmp/additional-features.log
 ```
+
+실제 앱의 네이티브 기능 진입점, 저장, 결과 조회를 실행한다. 작업 이력
+평가는 가상의 종료된 Run을 저장한 다음 실제 복구 기능을 사용한다.
+외부 코딩 실행 자체가 아니라 결과를 정제하는 과정을 평가한다. 이미지
+요약은 고정 합성 PNG를 사용하며, 현재 측정 시간에는 다음 사례로
+넘어가기 전 자동 번역 작업 완료를 기다리는 시간이 포함될 수 있다.
+보고서 정리 및 메모장 평가는 별도의 네이티브 실행기를 사용한다.
+제공자 호출 로그에서 백그라운드 비용을 구분한다.

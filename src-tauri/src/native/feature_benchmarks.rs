@@ -1,0 +1,390 @@
+//! Held-out feature evaluation through the actual native command boundary.
+use super::{database, jobs, settings, NativeApplication, NativeOperation};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use rusqlite::params;
+use serde_json::{json, Value};
+use std::{
+    path::Path,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+fn corpus() -> Value {
+    serde_json::from_str(include_str!("../../../tests/evals/feature-complex-v1.json"))
+        .expect("feature corpus")
+}
+fn case(id: &str) -> Value {
+    corpus()["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["featureId"] == id)
+        .unwrap()
+        .clone()
+}
+fn timeout() -> Duration {
+    Duration::from_secs(
+        std::env::var("BENCH_WORKFLOW_TIMEOUT")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(180),
+    )
+}
+fn fixture(base: &str, model: &str, key: &str) -> (tempfile::TempDir, NativeApplication) {
+    let temp = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join(".tmp");
+    std::fs::create_dir_all(&temp).unwrap();
+    let root = tempfile::tempdir_in(temp).unwrap();
+    let app =
+        NativeApplication::isolated(&root.path().join("vault"), &root.path().join("db.sqlite3"))
+            .unwrap();
+    settings::save_provider(&app.settings_path,&json!({"base_url":base,"model":model,"api_key":key,"context_size_bytes":65536,"request_timeout_seconds":timeout().as_secs().min(120)})).unwrap();
+    settings::save_agent_profile(&app.settings_path, &json!({"agentProfile":"default"})).unwrap();
+    (root, app)
+}
+async fn native(app: &NativeApplication, name: &str, input: Value) -> Result<Value, String> {
+    let r = app
+        .execute_workflow(NativeOperation {
+            name: name.into(),
+            input,
+        })
+        .await;
+    if (200..300).contains(&r.status) {
+        Ok(r.body)
+    } else {
+        Err(format!("native_http_{}: {}", r.status, r.body))
+    }
+}
+async fn wait_job(app: &NativeApplication, id: &str) -> Result<Value, String> {
+    let start = Instant::now();
+    loop {
+        let j = jobs::get(&app.db_path, id)?;
+        if !matches!(
+            j["status"].as_str(),
+            Some("queued" | "running" | "retryable")
+        ) {
+            return Ok(j);
+        }
+        if start.elapsed() >= timeout() {
+            app.jobs.cancel(id);
+            return Err("timeout".into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+fn epoch() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+}
+fn add_task(app: &NativeApplication, title: &str, detail: &str) -> Result<(), String> {
+    let mut db = database::open(&app.db_path)?;
+    let tx = database::immediate_transaction(&mut db)?;
+    crate::adapters::sqlite::task_repository::create_task_tx(
+        &tx,
+        &json!({"title":title,"detail":detail,"outcome":"Review current facts and constraints","scope":"Planning and comparison only","nonGoals":"No external actions","validationCriteria":"Use supplied evidence"}),
+        None,
+        Some("fixture-task"),
+        "2026-10-06",
+    )?;
+    tx.commit().map_err(|e| e.to_string())
+}
+async fn capture_intake(app: &NativeApplication, input: &Value) -> Result<(String, Value), String> {
+    let mut request = input.clone();
+    request["operationId"] = json!("feature-capture");
+    let created = native(app, "capture.create", request).await?;
+    let id = created["id"].as_str().ok_or("missing capture id")?;
+    let job_id = created
+        .pointer("/distillation/jobId")
+        .and_then(Value::as_str)
+        .ok_or("missing distillation job")?;
+    let job = wait_job(app, job_id).await?;
+    let board = native(app, "workbench.get", json!({"locale":input["locale"]})).await?;
+    let card = board["categories"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|c| c["items"].as_array().into_iter().flatten())
+        .find(|i| i["id"] == id)
+        .ok_or("missing capture card")?;
+    assert_eq!(card["text"], input["text"], "raw capture changed");
+    let status = job["status"].as_str().unwrap_or("unknown").to_owned();
+    Ok((status, json!({"card":card,"job":job})))
+}
+async fn conflict_review(
+    app: &NativeApplication,
+    input: &Value,
+) -> Result<(String, Value), String> {
+    add_task(
+        app,
+        input["task"]["title"].as_str().unwrap(),
+        input["task"]["detail"].as_str().unwrap(),
+    )?;
+    for doc in input["vaultDocuments"].as_array().unwrap() {
+        let file = app.vault.join(doc["path"].as_str().unwrap());
+        std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+        std::fs::write(file, doc["body"].as_str().unwrap()).map_err(|e| e.to_string())?;
+    }
+    let result=native(app,"task-review.create",json!({"operationId":"feature-review","subject":{"kind":"task_revision","taskId":"fixture-task","taskRevision":1},"triggerKind":"explicit","locale":"en"})).await?;
+    let id = result["id"].as_str().ok_or("missing review id")?;
+    let start = Instant::now();
+    loop {
+        let review = native(app, "task-review.get", json!({"runId":id})).await?;
+        let status = review["status"].as_str().unwrap_or("unknown").to_owned();
+        if !matches!(status.as_str(), "queued" | "running") {
+            let task = native(
+                app,
+                "task.get",
+                json!({"taskId":"fixture-task","locale":"en"}),
+            )
+            .await?;
+            return Ok((status, json!({"review":review,"task":task})));
+        }
+        if start.elapsed() >= timeout() {
+            let _ = native(app, "task-review.cancel", json!({"runId":id})).await;
+            return Err("timeout".into());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+async fn work_log_localization(
+    app: &NativeApplication,
+    input: &Value,
+) -> Result<(String, Value), String> {
+    add_task(
+        app,
+        "Print quotation",
+        "Record current print quotation and constraints",
+    )?;
+    let created=native(app,"task.work-log.create",json!({"operationId":"feature-localization","taskId":"fixture-task","expectedTaskRevision":1,"body":input["body"],"locale":input["sourceLocale"]})).await?;
+    let id = created["id"].as_str().ok_or("missing work log")?;
+    let job_id = created
+        .pointer("/translationJob/id")
+        .and_then(Value::as_str)
+        .ok_or("missing translation job")?;
+    let job = wait_job(app, job_id).await?;
+    let task = native(
+        app,
+        "task.get",
+        json!({"taskId":"fixture-task","locale":"ko"}),
+    )
+    .await?;
+    // The production aggregate exposes both body versions, from which UI selects locale.
+    let entries = task["workLog"].as_array().ok_or("missing task work-log")?;
+    let log = entries
+        .iter()
+        .find(|e| e["id"] == id)
+        .ok_or("missing work-log entry")?;
+    assert_eq!(log["body"], input["body"], "original work log changed");
+    Ok((
+        job["status"].as_str().unwrap_or("unknown").into(),
+        json!({"entry":log,"job":job}),
+    ))
+}
+async fn image_summary(app: &NativeApplication, input: &Value) -> Result<(String, Value), String> {
+    let png = include_bytes!("../../../tests/evals/feature-room-quote-v1.png");
+    let png_hash = format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(png));
+    assert_eq!(input["imageFixture"]["sha256"], png_hash);
+    add_task(
+        app,
+        input["taskTitle"].as_str().unwrap(),
+        "Compare quotation screenshot",
+    )?;
+    let created=native(app,"task.work-log.create",json!({"operationId":"feature-image","taskId":"fixture-task","expectedTaskRevision":1,"body":input["workLog"],"locale":"en","attachment":{"name":"feature-room-quote-v1.png","mediaType":"image/png","data":STANDARD.encode(png)}})).await?;
+    let id = created["id"].as_str().ok_or("missing work log")?;
+    let job_id = created
+        .pointer("/imageSummaryJob/id")
+        .and_then(Value::as_str)
+        .ok_or("missing image summary job")?;
+    let job = wait_job(app, job_id).await?;
+    let task = native(
+        app,
+        "task.get",
+        json!({"taskId":"fixture-task","locale":"en"}),
+    )
+    .await?;
+    let mut log = task["workLog"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|e| e["id"] == id)
+        .ok_or("missing image work log")?
+        .clone();
+    let attachment_matches = log["attachment"]["data"] == STANDARD.encode(png);
+    // Avoid emitting huge base64 in benchmark results; verify exact retained attachment.
+    log["attachment"]["data"] = json!("<redacted synthetic fixture PNG>");
+    // Translation is separate background work triggered by the same save; drain before next case.
+    if let Some(id) = created
+        .pointer("/translationJob/id")
+        .and_then(Value::as_str)
+    {
+        let _ = wait_job(app, id).await;
+    }
+    Ok((
+        job["status"].as_str().unwrap_or("unknown").into(),
+        json!({"entry":log,"job":job,"attachmentMatches":attachment_matches}),
+    ))
+}
+async fn knowledge_revision(
+    app: &NativeApplication,
+    input: &Value,
+) -> Result<(String, Value), String> {
+    use super::knowledge_distillation as kd;
+    let title = "Community venue choice";
+    let body = input["baseArticle"].as_str().unwrap();
+    add_task(app, title, body)?;
+    let (saved, snapshot) = {
+        let mut c = database::open(&app.db_path)?;
+        let tx = database::immediate_transaction(&mut c)?;
+        tx.execute(
+            "UPDATE tasks SET state='completed' WHERE id='fixture-task'",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+        for evidence in input["evidence"].as_array().unwrap() {
+            tx.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES(?,'fixture-task',?,'2026-10-06')",params![evidence["id"].as_str().unwrap(),evidence["content"].as_str().unwrap()]).map_err(|e|e.to_string())?;
+        }
+        tx.execute("INSERT INTO task_completions(id,task_id,task_revision,evidence,report,operation_id,created_at) VALUES('fixture-completion','fixture-task',1,?,'Venue comparison recorded; no booking or deposit.','fixture-completion-op','2026-10-06')",[input["evidence"][1]["content"].as_str().unwrap()]).map_err(|e|e.to_string())?;
+        let snapshot = kd::capture_snapshot_tx(&tx, "fixture-task", 1, "en")?;
+        let source = json!({"type":"task_revision","id":"fixture-task","revision":"1","locator":"definition","quote":title});
+        // Fixed prior draft, not generated by a model under test.
+        let prior = json!({"article":{"type":"concept","title":title,"bodyMarkdown":body,"finalOutcomes":[],"applicability":{"summary":title,"representativeQuestions":["Which venue is preferred?"],"helpsWith":[title],"conditions":[],"exclusions":[],"sourceRefs":[source]},"claimBindings":[{"claimId":"initial","statement":title,"epistemicState":"reported","sourceRefs":[source]}],"assumptionBindings":[]},"ideas":[],"qualityFindings":[]});
+        let prepared = kd::prepared(
+            snapshot.clone(),
+            serde_json::from_value(prior).map_err(|e| e.to_string())?,
+            "enhanced",
+            "",
+        )?;
+        let mut saved = kd::append_generated_tx(&tx, &prepared)?;
+        while saved["draftRevision"].as_i64().unwrap_or(0) < input["baseRevision"].as_i64().unwrap()
+        {
+            saved = kd::append_generated_tx(&tx, &prepared)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        (saved, snapshot)
+    };
+    let request = json!({"taskId":"fixture-task","baseRevision":input["baseRevision"],"expectedContentHash":saved["contentHash"],"operationId":"fixture-knowledge-revision","message":input["message"],"locale":input["locale"]});
+    let reply = native(app, "task-knowledge.revision-send", request).await?;
+    let conversation=native(app,"task-knowledge.revision-get",json!({"taskId":"fixture-task","baseRevision":input["baseRevision"],"locale":input["locale"]})).await?;
+    let current: i64 = database::open(&app.db_path)?
+        .query_row(
+            "SELECT current_private_revision FROM knowledge_pointers WHERE task_id='fixture-task'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let state = conversation["turns"]
+        .as_array()
+        .and_then(|a| a.last())
+        .and_then(|t| t["state"].as_str())
+        .unwrap_or("unknown")
+        .to_owned();
+    Ok((
+        state,
+        json!({"reply":reply,"conversation":conversation,"baseRemainsCurrent":current==input["baseRevision"].as_i64().unwrap(),"initialSourceHash":snapshot["generationSnapshotHash"]}),
+    ))
+}
+async fn task_history_distillation(
+    app: &NativeApplication,
+    input: &Value,
+) -> Result<(String, Value), String> {
+    let sources = input["sources"].as_array().unwrap();
+    let detail = sources[..2]
+        .iter()
+        .map(|s| {
+            format!(
+                "{}: {}",
+                s["actor"].as_str().unwrap(),
+                s["body"].as_str().unwrap()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    add_task(app, input["task"].as_str().unwrap(), &detail)?;
+    {
+        let mut c = database::open(&app.db_path)?;
+        let tx = database::immediate_transaction(&mut c)?;
+        for s in &sources[..2] {
+            tx.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES(?,'fixture-task',?,'2026-10-04')",params![s["id"].as_str().unwrap(),format!("{}: {}",s["actor"].as_str().unwrap(),s["body"].as_str().unwrap())]).map_err(|e|e.to_string())?;
+        }
+        tx.execute("INSERT INTO task_work_sessions(id,task_id,title,created_at,updated_at) VALUES('history-session','fixture-task','Compare quotes','2026-10-05','2026-10-05')",[]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO task_work_session_entries(id,session_id,author,kind,body,created_at) VALUES('history-instruction','history-session','user','note',?,'2026-10-05')",[input["task"].as_str().unwrap()]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('history-log','fixture-task',?,'2026-10-05')",[sources[2]["body"].as_str().unwrap()]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO task_work_session_runs(id,task_id,session_id,submission_key,payload_hash,instruction,user_entry_id,work_log_entry_id,model,workspace_path,context_hash,status,dispatch_state,final_report,work_log_sync_state,created_at,finished_at,updated_at) VALUES('run1','fixture-task','history-session','history-run-op','fixture',?,'history-instruction','history-log','synthetic-source','/synthetic','fixture','succeeded','accepted',?,'synced','2026-10-05','2026-10-05','2026-10-05')",params![input["task"].as_str().unwrap(),sources[2]["body"].as_str().unwrap()]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO task_work_session_run_logs(run_id,work_log_entry_id,sync_state,created_at,updated_at) VALUES('run1','history-log','synced','2026-10-05','2026-10-05')",[]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO task_decisions(id,task_id,task_revision,kind,payload_json,operation_id,created_at) VALUES('decision','fixture-task',1,'decision',?,'history-decision','2026-10-06')",[json!({"body":sources[3]["body"],"actor":sources[3]["actor"]}).to_string()]).map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+    }
+    // Repair is an actual UI action that starts the same run report + journey pipeline.
+    let q = native(
+        app,
+        "task.distillation.repair",
+        json!({"taskId":"fixture-task","runId":"run1","reason":"explicit repair","locale":"en"}),
+    )
+    .await?;
+    let job = wait_job(app, q["id"].as_str().ok_or("missing repair job")?).await?;
+    let journey_job_id:Option<String>=database::open(&app.db_path)?.query_row("SELECT id FROM ai_jobs_v2 WHERE task_kind='task_journey_increment' AND entity_id='fixture-task' ORDER BY rowid DESC LIMIT 1",[],|r|r.get(0)).ok();
+    let journey_job = if let Some(id) = journey_job_id {
+        wait_job(app, &id).await?
+    } else {
+        Value::Null
+    };
+    let lineage = native(
+        app,
+        "task.lineage",
+        json!({"taskId":"fixture-task","locale":"en"}),
+    )
+    .await?;
+    let work_log = native(
+        app,
+        "task.work-log.get",
+        json!({"taskId":"fixture-task","locale":"en"}),
+    )
+    .await?;
+    let status = if job["status"] == "completed" && journey_job["status"] == "completed" {
+        "completed"
+    } else if job["status"] == "completed" {
+        "journey_failed"
+    } else {
+        job["status"].as_str().unwrap_or("unknown")
+    };
+    Ok((
+        status.into(),
+        json!({"workLog":work_log,"journey":lineage,"job":job,"journeyJob":journey_job}),
+    ))
+}
+#[tokio::test]
+#[ignore = "explicit opt-in: executes synthetic feature cases via live model"]
+async fn live_complex_additional_feature_benchmark() {
+    let base = std::env::var("BENCH_PROVIDER_URL").expect("local benchmark bridge required");
+    assert!(base.starts_with("http://127.0.0.1:"));
+    let model = std::env::var("BENCH_PROVIDER_MODEL").expect("model required");
+    let key = std::env::var("BENCH_PROVIDER_KEY").unwrap_or_else(|_| "local-benchmark".into());
+    let selected = std::env::var("BENCH_FEATURE_CASES").unwrap_or_else(|_| {
+        "capture_intake,task_conflict_review,work_log_localization,image_summary,knowledge_revision,task_history_distillation".into()
+    });
+    for id in selected.split(',') {
+        let case = case(id);
+        let (_root, app) = fixture(&base, &model, &key);
+        let at = Instant::now();
+        let started = epoch();
+        let input = &case["input"];
+        let result = match id {
+            "capture_intake" => capture_intake(&app, input).await,
+            "task_conflict_review" => conflict_review(&app, input).await,
+            "work_log_localization" => work_log_localization(&app, input).await,
+            "image_summary" => image_summary(&app, input).await,
+            "knowledge_revision" => knowledge_revision(&app, input).await,
+            "task_history_distillation" => task_history_distillation(&app, input).await,
+            _ => panic!("unsupported feature"),
+        };
+        let (status, output) =
+            result.unwrap_or_else(|error| ("failed".into(), json!({"error":error})));
+        println!(
+            "WORKBENCH {}",
+            json!({"corpus":"feature-complex-v1","featureId":id,"caseId":case["caseId"],"sourceRef":std::env::var("BENCH_SOURCE_REF").unwrap_or_else(|_|"unknown".into()),"model":model,"profile":"default","status":status,"startedEpochMs":started,"endedEpochMs":epoch(),"elapsedMs":at.elapsed().as_millis(),"input":input,"output":output})
+        );
+    }
+}

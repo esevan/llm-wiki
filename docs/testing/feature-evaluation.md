@@ -3,19 +3,17 @@
 The primary quality and latency unit is a user-facing feature contract:
 one action and its final observable result, not the number of model agents
 or their internal stages. The held-out
-[feature corpus v1](../../tests/evals/feature-complex-v1.json) defines 14
+[feature corpus v1](../../tests/evals/feature-complex-v1.json) defines 13
 contracts, precise input scenarios, expected facts, critical constraints, and
 observable output boundaries. Every case uses synthetic data. It does not train
 or tune a model.
 
 Five cases refer to executable [native workflow fixtures](native-workflow-benchmark.md):
 refinement draft, refinement turn, reference investigation, Knowledge draft,
-and final report generation. Nine additional cases define independent
-functional inputs and acceptance criteria; `planned_native_fixture` means a
-native fixture/run is not yet established, **not** a measured pass. Check
-individual run evidence before assigning a quality or latency figure. The
-image fixture is a fixed synthetic rendering specification, not a supplied
-PNG or a measured multimodal result.
+and final report generation. Eight additional cases run independent synthetic inputs through actual native
+features. Runner availability is not a measured pass. Check individual run
+evidence before assigning a quality or latency figure. The
+image fixture is a fixed synthetic PNG; its presence alone is not a measured multimodal result.
 
 Each stable `featureId` maps to a versioned `caseId`, exact source corpus and
 case ID, public native entrypoint, profile list, independent expected facts,
@@ -30,8 +28,8 @@ until native execution actually validates that route.
 For example, compare a full report generated with and without eligible
 verification/polish only when both runs use the same report request and
 evidence snapshot. Score the final saved candidate, preserve non-LLM safety
-checks and measure end-to-end latency and provider calls. Nested task writer/verifier measurements are not feature quality metrics;
-internal atomic-agent benchmark cases are not included in this evaluation set.
+checks and measure end-to-end latency and provider calls. Nested task writer/verifier stages are not headline feature quality
+measurements.
 
 Use the 100-point rubric already pinned in the native workflow corpus:
 groundedness 30, completeness 20, constraints 20, operation fit 15, clarity 10,
@@ -40,8 +38,26 @@ timeouts remain visible. Record source revision, model, profile, case ID,
 elapsed time and calls; distinguish unmeasured, failed and successful runs.
 Never silently substitute atomic timings for feature timings.
 
-Validate manifest integrity:
+See [native workflow benchmark](native-workflow-benchmark.md) for executing the corpus.
+
+The additional features use an opt-in native test executable and the same local
+provider bridge:
 
 ```sh
-python3 tests/evals/test_feature_corpus.py
+cargo test --manifest-path src-tauri/Cargo.toml --lib live_complex_additional_feature_benchmark --no-run
+python3 scripts/benchmark_native_workflows.py \
+  --binary /path/to/copied-test-binary \
+  --provider http://127.0.0.1:11435/v1 --model gemma4:latest \
+  --test-name live_complex_additional_feature_benchmark \
+  --profiles default \
+  --cases capture_intake,task_conflict_review,work_log_localization,image_summary,knowledge_revision,task_history_distillation \
+  --output .tmp/additional-features.log
 ```
+
+The six cases call the same native action, persistence and result projection
+used by the app. History starts from a synthetic persisted terminal Run and
+uses its actual repair action; it measures distillation, not executing the
+external coding session itself. Image summary uses the pinned synthetic PNG;
+elapsed currently includes draining the automatically queued translation
+before the next case. Report cleanup and Notepad use their separate native
+runner. Provider-call logs distinguish background costs.

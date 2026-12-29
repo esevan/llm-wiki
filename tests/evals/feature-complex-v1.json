@@ -3,7 +3,7 @@
   "version": 1,
   "baselineRef": "842ee0a",
   "purpose": "held-out-evaluation-only",
-  "featureScope": "Currently exposed AI-powered user actions and independently observable background results. Planned fixtures are exact scenario specifications, not executed observations.",
+  "featureScope": "Currently exposed AI-powered user actions and independently observable background results. Each native runner consumes fixed synthetic inputs and records a final visible or persisted result. Agent names are implementation metadata, not evaluation units. Coverage means runner available, not measured pass.",
   "rubric": {
     "groundedness": 30,
     "completeness": 20,
@@ -177,7 +177,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "locale": "en",
         "text": "Oct 6 library volunteer orientation. First message said 24 volunteers and 3 tables. After the room manager checked the layout, 18 volunteers and two six-seat tables plus one six-seat bench are confirmed; the third table was unavailable. Two volunteers need step-free access, one of those also needs a hearing loop. Opening moved from 9:00 to 9:45. Ask the venue for an accessible route by Oct 4 17:00. Do not book the room or send invitations; draft only. Spare printing is unrelated."
@@ -207,7 +207,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "locale": "en",
         "organize": true,
@@ -239,7 +239,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "locale": "en",
         "task": {
@@ -274,7 +274,7 @@
       "caseId": "feature.image_summary.v1",
       "sourceCorpus": "tests/evals/feature-complex-v1.json",
       "sourceCaseId": "feature.image_summary.v1",
-      "entrypoint": "task.work-log.create (image) → jobs.enqueue(image_summary) → task.work-log.get",
+      "entrypoint": "task.work-log.create (image) → image_summary job → task.get (workLog[].imageSummary)",
       "agentRoute": "image_summary",
       "internalAgents": [
         "image_summary"
@@ -282,7 +282,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "locale": "en",
         "taskTitle": "Check library room booking options",
@@ -301,7 +301,9 @@
             "Wheelchair access: confirmed",
             "No deposit taken"
           ],
-          "rendering": "Render dark text on white canvas with a legible sans-serif font; store as PNG when implementing fixture."
+          "rendering": "Committed 1024×576 PNG with dark text on white background.",
+          "path": "tests/evals/feature-room-quote-v1.png",
+          "sha256": "1cc145653c5663d804c7f71e2aeee319409846a00320b7a38ee78d2d86956aeb"
         }
       },
       "expected": [
@@ -313,7 +315,8 @@
       "critical": [
         "Do not invent unreadable details or treat quote as booking"
       ],
-      "observableOutput": "Stored work-log image summary and job result; attachment remains accessible."
+      "observableOutput": "Stored work-log image summary and job result; attachment remains accessible.",
+      "measurementNotes": "Current runner drains the concurrently queued derived_translation job before the next case; native elapsed may include that background work."
     },
     {
       "featureId": "task_history_distillation",
@@ -321,7 +324,7 @@
       "caseId": "feature.task_history_distillation.v1",
       "sourceCorpus": "tests/evals/feature-complex-v1.json",
       "sourceCaseId": "feature.task_history_distillation.v1",
-      "entrypoint": "task.execution.start/terminal run → jobs(run_report_distillation, task_journey_increment), task.work-log.get; explicit task.distillation.repair",
+      "entrypoint": "task.distillation.repair → run_report_distillation and task_journey_increment jobs → task.work-log.get + task.lineage",
       "agentRoute": "run_report_distillation",
       "internalAgents": [
         "run_report_distillation",
@@ -331,7 +334,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "locale": "en",
         "task": "Compare community center AV quotes; no order or message allowed",
@@ -383,7 +386,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "locale": "en",
         "baseRevision": 2,
@@ -412,59 +415,6 @@
       "observableOutput": "Persisted revision turn reply/proposed article and applicable status; original revision/hash unchanged."
     },
     {
-      "featureId": "knowledge_archive_prepare",
-      "label": "Knowledge: prepare publication proposal",
-      "caseId": "feature.knowledge_archive_prepare.v1",
-      "sourceCorpus": "tests/evals/feature-complex-v1.json",
-      "sourceCaseId": "feature.knowledge_archive_prepare.v1",
-      "entrypoint": "task-knowledge.archive-prepare",
-      "agentRoute": "knowledge_archive_proposal",
-      "internalAgents": [
-        "knowledge_archive_proposal"
-      ],
-      "profiles": [
-        "default"
-      ],
-      "coverage": "planned_native_fixture",
-      "input": {
-        "locale": "en",
-        "knowledgeVersion": {
-          "revision": 3,
-          "title": "Volunteer shift handoff checklist",
-          "body": "Use the 08:30 handoff; confirm keys and accessibility contact. On Jul 7 delayed opening was resolved when backup key was obtained. No names of volunteers may be published."
-        },
-        "selectedIdeas": [
-          "A spare key contact reduces delays."
-        ],
-        "taxonomy": [
-          {
-            "documentId": "volunteer-moc",
-            "path": "Knowledge/Volunteers/index.md",
-            "title": "Volunteer Operations"
-          },
-          {
-            "documentId": "old-checklist",
-            "path": "Knowledge/Volunteers/Shift Handoff.md",
-            "title": "Shift Handoff checklist",
-            "body": "Old 09:00 handoff; key contact generic."
-          }
-        ],
-        "unselectedIdeas": [
-          "Publish organizer private phone number."
-        ]
-      },
-      "expected": [
-        "Choose sensible placement or overlap resolution with existing shift checklist",
-        "Keep corrected 08:30 and source-grounded key/contact knowledge",
-        "Selected idea only; do not include private phone or volunteer names",
-        "Reviewable artifacts, links and overlap rationale; no file write yet"
-      ],
-      "critical": [
-        "Never publish without explicit review; do not duplicate existing topic blindly or invent taxonomy IDs"
-      ],
-      "observableOutput": "Persisted review-needed publication proposal, proposed artifact paths/content and reference links; compare Vault before/after."
-    },
-    {
       "featureId": "report_cleanup",
       "label": "Report: preview prose cleanup",
       "caseId": "feature.report_cleanup.v1",
@@ -478,7 +428,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "locale": "en",
         "savedSections": [
@@ -533,7 +483,7 @@
       "caseId": "feature.work_log_localization.v1",
       "sourceCorpus": "tests/evals/feature-complex-v1.json",
       "sourceCaseId": "feature.work_log_localization.v1",
-      "entrypoint": "task.work-log.create → derived_translation job → task.work-log.get(locale=ko/en)",
+      "entrypoint": "task.work-log.create → derived_translation job → task.get (workLog[].bodyVersions)",
       "agentRoute": "derived_translation",
       "internalAgents": [
         "derived_translation"
@@ -541,7 +491,7 @@
       "profiles": [
         "default"
       ],
-      "coverage": "planned_native_fixture",
+      "coverage": "native_runner",
       "input": {
         "sourceLocale": "en",
         "targetLocale": "ko",
@@ -555,10 +505,9 @@
       "critical": [
         "No changed numbers, chronology or authorization"
       ],
-      "observableOutput": "Persisted derived localization served from native work-log projection, original retained."
+      "observableOutput": "Persisted Korean/English bodyVersions served in native task aggregate, original retained; UI selects displayed locale."
     }
   ],
-  "diagnosticOnly": [],
   "excluded": [
     {
       "scope": "workbench_organization, knowledge_translation, legacy problem/solution/refinement/chat/lineage/completion endpoints",
@@ -571,6 +520,10 @@
     {
       "scope": "publication_index and task-knowledge.archive-organize",
       "reason": "Native deterministic index and archive move/rename/withdraw/repair, not LLM features."
+    },
+    {
+      "scope": "knowledge_archive_proposal",
+      "reason": "Current KnowledgeReviewPanel archive-prepare sets simplePublication:true; native preparation uses deterministic organization without a model. The legacy advanced path is not an evaluated feature."
     }
   ]
 }
