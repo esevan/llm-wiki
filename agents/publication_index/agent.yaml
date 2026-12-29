@@ -1,0 +1,9 @@
+id: publication_index
+version: 1
+operation_kind: publication_index
+response: json_schema
+model_task: publication_index
+required_input: [context]
+required_output: [entries]
+schema: publication_index
+wire_policy: wire_generic

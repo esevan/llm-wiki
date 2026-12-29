@@ -161,6 +161,20 @@ fn provider_variant(
                 bytes.extend_from_slice(&b[..n]);
             }
             let request: Value = serde_json::from_slice(&bytes[end..end + length]).unwrap();
+            // Verify the actual HTTP stages selected by the workflow declaration.
+            let expected_agent = if i == turns * 3 {
+                "work_preview_investigation"
+            } else {
+                match i % 3 {
+                    0 => "work_preview_reply",
+                    1 => "work_preview_planner",
+                    _ => "work_preview_finalizer",
+                }
+            };
+            assert_eq!(
+                request["response_format"]["json_schema"]["name"],
+                expected_agent
+            );
             let prompt = request["messages"][0]["content"].as_str().unwrap();
             let context: Value = serde_json::from_str(
                 prompt
@@ -257,7 +271,12 @@ async fn command_job_provider_retrieves_before_preview_and_explicit_apply_is_ato
             |r| r.get::<_, i64>(0)
         )
         .unwrap(),
-        i64::from(crate::workflow_foundation::prompt_definition(crate::workflow_foundation::PromptId::WorkPreviewFinalizer).version)
+        i64::from(
+            crate::workflow_foundation::prompt_definition(
+                crate::workflow_foundation::PromptId::WorkPreviewFinalizer
+            )
+            .version
+        )
     );
     assert_eq!(c.query_row("SELECT prompt_version FROM work_preview_versions WHERE derivation_kind='generated' LIMIT 1", [], |r| r.get::<_,i64>(0)).unwrap(),i64::from(crate::workflow_foundation::prompt_definition(crate::workflow_foundation::PromptId::WorkPreviewFinalizer).version));
     assert_eq!(

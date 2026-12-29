@@ -1,0 +1,8 @@
+id: conflict_review
+version: 1
+operation_kind: user_generation
+response: json_schema
+model_task: conflict_review
+required_input: [context]
+required_output: [status, citations, findings]
+schema: conflict_review

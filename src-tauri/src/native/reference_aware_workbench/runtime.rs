@@ -1,7 +1,9 @@
 use super::super::{database, semantic::SemanticEngine, task_assistance as assistance, vault};
 use super::*;
+use crate::agents::{provider_json_with_images, workflow::Workflow};
 use crate::workflow_foundation::PromptId;
 use rusqlite::{Connection, Transaction};
+use std::collections::HashMap;
 
 // Local, bounded normalization never invents a source or adds a provider request.
 pub(crate) fn normalize_response(id: PromptId, value: &mut Value, context: &Value) {
@@ -480,58 +482,117 @@ pub(crate) async fn prepare(
     semantic: &SemanticEngine,
     input: &Value,
 ) -> Result<Value, String> {
-    let started = std::time::Instant::now();
     let context = json!({"locale":input["locale"],"session":input["promptContext"]});
     let images = input["images"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let task = string(input, "modelTask")?;
-    let planner = assistance::provider_json_with_images(
-        settings,
-        task,
-        PromptId::WorkPreviewPlanner,
-        context.clone(),
-        images,
-        None,
-    )
-    .await?;
-    let planner_ms = started.elapsed().as_millis();
-    let intent = validate_planner(&planner)?;
-    let (mut outcome, mut refs) = retrieve(db, vault_root, semantic, &intent)?;
-    if planner["generationStatus"] == "partial" {
-        outcome = "unverified".into();
-    }
-    for reference in input["promptContext"]["documentMentions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-    {
-        if refs.iter().any(|r| {
-            r["documentId"] == reference["documentId"]
-                && r["documentVersion"] == reference["documentVersion"]
-                && r["section"] == reference["section"]
-        }) {
+    let flow = Workflow::parse_for(
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../workflows/reference_aware_preview.yaml"
+        )),
+        &["retrieve_exact_references"],
+        &[],
+    )?;
+    let mut planner: Option<Value> = None;
+    let mut retrieved: Option<(String, Vec<Value>)> = None;
+    let mut output: Option<Value> = None;
+    let mut planner_ms = 0;
+    let mut retrieval_ms = 0;
+    let mut finalizer_ms = 0;
+    let flags = HashMap::new();
+    for step in flow.steps() {
+        if !step.enabled(&flags)? {
             continue;
         }
-        let exact = vault::read(vault_root, string(reference, "path")?, "en")?;
-        if exact["source_hash"] != reference["documentVersion"] {
-            return Err("reference_version_unavailable".into());
+        let started = std::time::Instant::now();
+        if step.native.is_some() {
+            match step.native_id()? {
+                "retrieve_exact_references" => {
+                    let plan = planner.as_ref().ok_or("workflow_plan_required")?;
+                    if retrieved.is_some() {
+                        return Err("workflow_duplicate_retrieval".into());
+                    }
+                    let intent = validate_planner(plan)?;
+                    let (mut outcome, mut refs) = retrieve(db, vault_root, semantic, &intent)?;
+                    if plan["generationStatus"] == "partial" {
+                        outcome = "unverified".into();
+                    }
+                    for reference in input["promptContext"]["documentMentions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                    {
+                        if refs.iter().any(|r| {
+                            r["documentId"] == reference["documentId"]
+                                && r["documentVersion"] == reference["documentVersion"]
+                                && r["section"] == reference["section"]
+                        }) {
+                            continue;
+                        }
+                        let exact = vault::read(vault_root, string(reference, "path")?, "en")?;
+                        if exact["source_hash"] != reference["documentVersion"] {
+                            return Err("reference_version_unavailable".into());
+                        }
+                        refs.push(reference.clone());
+                    }
+                    crate::workflow_foundation::preview_references::assign(&mut refs)?;
+                    if !refs.is_empty() {
+                        outcome = "results".into();
+                    }
+                    retrieved = Some((outcome, refs));
+                    retrieval_ms = started.elapsed().as_millis();
+                }
+                _ => return Err("unknown_preview_native_step".into()),
+            }
+            continue;
         }
-        refs.push(reference.clone());
+        let agent = step
+            .agent_id()?
+            .parse::<PromptId>()
+            .map_err(|e| e.to_string())?;
+        match step.id.as_str() {
+            "plan" => {
+                if agent != PromptId::WorkPreviewPlanner {
+                    return Err("workflow_plan_contract_mismatch".into());
+                }
+                if planner.is_some() {
+                    return Err("workflow_duplicate_plan".into());
+                }
+                planner = Some(
+                    provider_json_with_images(
+                        settings,
+                        task,
+                        agent,
+                        context.clone(),
+                        images,
+                        None,
+                    )
+                    .await?,
+                );
+                planner_ms = started.elapsed().as_millis();
+            }
+            "finalize" => {
+                // The saved preview revision is bound to this typed schema/version.
+                if agent != PromptId::WorkPreviewFinalizer {
+                    return Err("workflow_finalizer_contract_mismatch".into());
+                }
+                let plan = planner.as_ref().ok_or("workflow_plan_required")?;
+                let (outcome, refs) = retrieved.as_ref().ok_or("workflow_retrieval_required")?;
+                if output.is_some() {
+                    return Err("workflow_duplicate_finalization".into());
+                }
+                output = Some(provider_json_with_images(
+                    settings, task, agent,
+                    json!({"context":context,"planner":{"retrieval":plan["retrieval"],"generationStatus":plan["generationStatus"]},"retrievalOutcome":outcome,"references":refs}),
+                    images, None,
+                ).await?);
+                finalizer_ms = started.elapsed().as_millis();
+            }
+            _ => return Err(format!("unknown_preview_agent_step: {}", step.id)),
+        }
     }
-    crate::workflow_foundation::preview_references::assign(&mut refs)?;
-    if !refs.is_empty() {
-        outcome = "results".into();
-    }
-    let retrieval_ms = started.elapsed().as_millis() - planner_ms;
-    let mut output = assistance::provider_json_with_images(
-        settings,
-        task,
-        PromptId::WorkPreviewFinalizer,
-        json!({"context":context,"planner":{"retrieval":planner["retrieval"],"generationStatus":planner["generationStatus"]},"retrievalOutcome":outcome,"references":refs}),
-        images,
-        None,
-    )
-    .await?;
-    let finalizer_ms = started.elapsed().as_millis() - planner_ms - retrieval_ms;
+    let (outcome, refs) = retrieved.ok_or("workflow_retrieval_required")?;
+    let mut output = output.ok_or("workflow_finalization_required")?;
     retain_recorded_assumptions(&mut output);
     let fields = finalize(&output, &refs)
         .map_err(|error| format!("preview_reference_membership: {error}"))?;
@@ -558,12 +619,23 @@ fn retain_recorded_assumptions(output: &mut Value) {
         assumptions.retain(|a| {
             let keep = matches!(a["basis"].as_str(), Some("user_context" | "source"));
             let ids = if keep { &mut retained } else { &mut removed };
-            ids.extend(a["sourceClaimIds"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned));
+            ids.extend(
+                a["sourceClaimIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned),
+            );
             keep
         });
     }
     if let Some(claims) = output["claimSources"].as_array_mut() {
-        claims.retain(|c| c["claimId"].as_str().is_none_or(|id| !id.starts_with("assumptions:") || !removed.contains(id) || retained.contains(id)));
+        claims.retain(|c| {
+            c["claimId"].as_str().is_none_or(|id| {
+                !id.starts_with("assumptions:") || !removed.contains(id) || retained.contains(id)
+            })
+        });
     }
 }
 pub(super) fn preserve_omitted_task_fields(patch: &mut Value, omitted: &Value) {
@@ -809,29 +881,80 @@ async fn investigate(
     {
         return Ok(());
     }
-    let (outcome, refs) = retrieve(db, vault_root, semantic, intent)?;
+    let flow = Workflow::parse_for(
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../workflows/reference_aware_investigation.yaml"
+        )),
+        &["retrieve_exact_references"],
+        &["has_references"],
+    )?;
+    let mut retrieved: Option<(String, Vec<Value>)> = None;
+    let mut findings = None;
+    let mut flags = HashMap::new();
+    for step in flow.steps() {
+        if !step.enabled(&flags)? {
+            continue;
+        }
+        if step.native.is_some() {
+            match step.native_id()? {
+                "retrieve_exact_references" => {
+                    if retrieved.is_some() {
+                        return Err("workflow_duplicate_retrieval".into());
+                    }
+                    let (outcome, refs) = retrieve(db, vault_root, semantic, intent)?;
+                    flags.insert("has_references".to_owned(), !refs.is_empty());
+                    retrieved = Some((outcome, refs));
+                }
+                _ => return Err("unknown_investigation_native_step".into()),
+            }
+            continue;
+        }
+        match step.id.as_str() {
+            "investigate" => {
+                let (_, refs) = retrieved.as_ref().ok_or("workflow_retrieval_required")?;
+                if findings.is_some() || refs.is_empty() {
+                    return Err("invalid_investigation_step".into());
+                }
+                let agent = step
+                    .agent_id()?
+                    .parse::<PromptId>()
+                    .map_err(|e| e.to_string())?;
+                if agent != PromptId::WorkPreviewInvestigation {
+                    return Err("workflow_investigation_contract_mismatch".into());
+                }
+                let result = provider_json_with_images(
+                    settings, string(input,"modelTask")?, agent,
+                    json!({"locale":input["locale"],"session":input["promptContext"],"preview":p["structuredPreview"],"references":refs}),
+                    &[], None,
+                ).await?;
+                let result = list(&result["findings"])?.clone();
+                if result.len() > 16 {
+                    return Err("invalid findings".into());
+                }
+                for f in &result {
+                    if !matches!(
+                        f["priority"].as_str(),
+                        Some("critical" | "supporting" | "ancillary")
+                    ) || string(f, "summary")?.len() > 2000
+                        || list(&f["referenceIds"])?.is_empty()
+                        || list(&f["referenceIds"])?
+                            .iter()
+                            .any(|id| !refs.iter().any(|r| r["referenceId"] == *id))
+                    {
+                        return Err("invalid_reference_binding".into());
+                    }
+                }
+                findings = Some(result);
+            }
+            _ => return Err(format!("unknown_investigation_agent_step: {}", step.id)),
+        }
+    }
+    let (outcome, refs) = retrieved.ok_or("workflow_retrieval_required")?;
     let findings = if refs.is_empty() {
         vec![]
     } else {
-        let result=assistance::provider_json_with_images(settings,string(input,"modelTask")?,PromptId::WorkPreviewInvestigation,json!({"locale":input["locale"],"session":input["promptContext"],"preview":p["structuredPreview"],"references":refs}),&[],None).await?;
-        let findings = list(&result["findings"])?.clone();
-        if findings.len() > 16 {
-            return Err("invalid findings".into());
-        }
-        for f in &findings {
-            if !matches!(
-                f["priority"].as_str(),
-                Some("critical" | "supporting" | "ancillary")
-            ) || string(f, "summary")?.len() > 2000
-                || list(&f["referenceIds"])?.is_empty()
-                || list(&f["referenceIds"])?
-                    .iter()
-                    .any(|id| !refs.iter().any(|r| r["referenceId"] == *id))
-            {
-                return Err("invalid_reference_binding".into());
-            }
-        }
-        findings
+        findings.ok_or("workflow_investigation_required")?
     };
     let mut c = database::open(db)?;
     let tx = database::immediate_transaction(&mut c)?;
@@ -1312,7 +1435,16 @@ mod exact_error_tests {
     fn absent_optional_investigation_requires_no_database_or_provider() {
         let nonexistent = Path::new("/nonexistent-preview-investigation");
         let proposal = json!({"optionalInvestigation":{"needed":false,"reason":"No action","queries":[],"aspects":[],"filters":{},"requery":null}});
-        schedule_investigation(nonexistent, nonexistent, nonexistent, &SemanticEngine::new(None), &json!({}), &proposal, 0).unwrap();
+        schedule_investigation(
+            nonexistent,
+            nonexistent,
+            nonexistent,
+            &SemanticEngine::new(None),
+            &json!({}),
+            &proposal,
+            0,
+        )
+        .unwrap();
     }
     #[test]
     fn new_preview_omits_inferred_assumptions_and_keeps_recorded_ones() {

@@ -65,15 +65,16 @@ pub fn build(
     if mode == "completed" && entity_type != "features" {
         return Err("Completed chat requires a Solution".into());
     }
-    let (system, model_task) = match (mode, entity_type) {
-        ("completed", "features") => ("Explain this immutable completed Solution using its preserved record and evidence only. Clearly identify missing evidence and recommend a follow-up Problem for new work.", "completed_solution_chat"),
-        ("next", "captures") => ("Help define the next Problem. Ask exactly one useful open-ended question and do not invent facts.", "problem_drafting"),
-        ("next", "problems") => ("Help define the next Solution. Ask exactly one useful open-ended question and do not invent implementation details.", "solution_drafting"),
-        (_, "captures") => ("Help clarify this Capture without advancing its workflow state. Ask one focused question at a time.", "capture_assistance"),
-        (_, "problems") => ("Help refine this Problem using known evidence and boundaries. Ask one focused question at a time.", "problem_assistance"),
-        (_, "features") => ("Help refine this Solution without changing its approved state. Preserve constraints and observable validation criteria.", "solution_assistance"),
+    let model_task = match (mode, entity_type) {
+        ("completed", "features") => "completed_solution_chat",
+        ("next", "captures") => "problem_drafting",
+        ("next", "problems") => "solution_drafting",
+        (_, "captures") => "capture_assistance",
+        (_, "problems") => "problem_assistance",
+        (_, "features") => "solution_assistance",
         _ => unreachable!(),
     };
+    let system = crate::agents::instructions(model_task)?;
     if mode == "completed" && state != "completed" {
         let verified: bool = connection
             .query_row(
@@ -159,4 +160,75 @@ pub fn build(
         context_scope: format!("{mode}:{entity_type}:{entity_id}"),
         retrieval_snapshot_hash: format!("{:x}", Sha256::digest(messages.to_string().as_bytes())),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::AgentController;
+
+    #[tokio::test]
+    async fn conversation_modes_use_declarations_without_changing_wire_messages_or_provenance() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("state.db");
+        database::initialize(&path).unwrap();
+        database::open(&path)
+            .unwrap()
+            .execute_batch(
+                "INSERT INTO captures(id,text) VALUES('c','Recorded capture');
+                 INSERT INTO problems(id,capture_id,statement,detail,state)
+                   VALUES('p','c','Recorded problem','Known detail','draft');
+                 INSERT INTO features(id,problem_id,title,outcome,state)
+                   VALUES('f','p','Recorded solution','Known outcome','completed');",
+            )
+            .unwrap();
+        for (entity_type, entity_id, mode, expected_agent) in [
+            ("captures", "c", "next", "problem_drafting"),
+            ("problems", "p", "next", "solution_drafting"),
+            ("captures", "c", "chat", "capture_assistance"),
+            ("problems", "p", "chat", "problem_assistance"),
+            ("features", "f", "chat", "solution_assistance"),
+            ("features", "f", "completed", "completed_solution_chat"),
+        ] {
+            let request = build(
+                &path,
+                entity_type,
+                entity_id,
+                mode,
+                "ko",
+                "Fixture request",
+                &[],
+            )
+            .unwrap();
+            assert_eq!(request.model_task, expected_agent);
+            assert_eq!(
+                request.messages[0]["content"],
+                crate::agents::instructions(expected_agent).unwrap()
+            );
+            assert_eq!(
+                request.messages[1]["content"],
+                "Respond in Korean unless the user explicitly requests another language."
+            );
+            assert_eq!(request.messages[3]["content"], "Fixture request");
+            assert_eq!(
+                request.retrieval_snapshot_hash,
+                format!(
+                    "{:x}",
+                    Sha256::digest(request.messages.to_string().as_bytes())
+                )
+            );
+            let controller = AgentController::new(
+                reqwest::Client::new(),
+                "http://127.0.0.1:1".into(),
+                "fixture".into(),
+                "fixture-key".into(),
+            );
+            let body = controller
+                .stream_body(request.model_task, request.messages.clone())
+                .unwrap();
+            assert_eq!(body["messages"], request.messages);
+            assert_eq!(body["stream"], true);
+            assert_eq!(body["model"], "fixture");
+        }
+    }
 }

@@ -1,0 +1,10 @@
+id: workflow_refinement
+version: 1
+operation_kind: user_generation
+response: json_schema
+model_task: capture_assistance
+required_input: [context]
+required_output: []
+schema: workflow_refinement
+policies: [first_person]
+user_profile: true

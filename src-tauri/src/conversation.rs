@@ -1,7 +1,6 @@
-use crate::{native, NativeApplication, NativeResponse};
+use crate::{agents::AgentController, native, NativeApplication, NativeResponse};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tauri::ipc::Channel;
@@ -91,14 +90,13 @@ pub(crate) async fn conversation_stream(
         &message,
         &evidence_refs,
     )?;
-    let (base_url, model, api_key) = native::settings::provider_credentials_for(
-        &application.settings_path(),
-        request.model_task,
-    )?;
-    if model.trim().is_empty() {
+    let controller =
+        AgentController::from_settings(&application.settings_path(), request.model_task)?;
+    if controller.model().trim().is_empty() {
         return Err("Provider model is required".into());
     }
-    let client = native::settings::provider_client(&application.settings_path())?;
+    let model = controller.model().to_owned();
+    let body = controller.stream_body(request.model_task, request.messages)?;
     let token = registry.register(&request_id).await?;
     let source_revision = request.source_revision.clone();
     let context_scope = request.context_scope.clone();
@@ -107,20 +105,14 @@ pub(crate) async fn conversation_stream(
     let db_path = application.db_path();
     tauri::async_runtime::spawn(async move {
         let task = async {
-            let response = client
-                .post(format!(
-                    "{}/chat/completions",
-                    base_url.trim_end_matches('/')
-                ))
-                .bearer_auth(api_key)
-                .json(&json!({
-                    "model": model,
-                    "messages": request.messages,
-                    "stream": true,
-                }))
-                .send()
-                .await
-                .map_err(|error| error.to_string())?;
+            let response = match controller.send(body, Some(&token)).await {
+                Ok(response) => response,
+                Err(_) if token.is_cancelled() => {
+                    let _ = on_event.send(StreamEvent::Cancelled);
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            };
             if !response.status().is_success() {
                 return Err(format!("Provider request failed ({})", response.status()));
             }

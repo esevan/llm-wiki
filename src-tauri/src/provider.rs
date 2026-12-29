@@ -1,5 +1,5 @@
-use crate::workflow_foundation::{build_prompt, validate_prompt_output, PromptId};
-use crate::{native, NativeApplication, NativeOperation, NativeResponse};
+use crate::workflow_foundation::PromptId;
+use crate::{agents::AgentController, native, NativeApplication, NativeOperation, NativeResponse};
 use serde_json::{json, Value};
 
 #[tauri::command]
@@ -80,42 +80,15 @@ async fn enrich(
         .collect::<Vec<_>>()
         .join(", ");
     let context = json!({"statement":statement,"citations":citations});
-    let prompt = build_prompt(PromptId::ProblemEnrichment, &json!({"context":context}))
-        .map_err(|error| error.to_string())?;
-    let response = client
-        .post(format!(
-            "{}/chat/completions",
-            base_url.trim_end_matches('/')
-        ))
-        .bearer_auth(api_key)
-        .json(
-            &crate::workflow_foundation::structured_output::request_body(
-                PromptId::ProblemEnrichment,
-                &context,
-                model,
-                json!(prompt.content),
-            )?,
-        )
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    if !response.status().is_success() {
-        return Err(crate::workflow_foundation::structured_output::http_error(
-            response.status(),
-        ));
-    }
-    let payload = response
-        .json::<Value>()
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut result = crate::workflow_foundation::structured_output::parse_completion(
-        PromptId::ProblemEnrichment,
-        &context,
-        &payload,
-    )?;
-    validate_prompt_output(PromptId::ProblemEnrichment, &result)
-        .map_err(|error| error.to_string())?;
-    result["_prompt"] = json!({"id":prompt.id.as_str(),"version":prompt.version});
+    let controller = AgentController::new(
+        client.clone(),
+        base_url.to_owned(),
+        model.to_owned(),
+        api_key.to_owned(),
+    );
+    let id = PromptId::ProblemEnrichment.as_str();
+    let mut result = controller.run_json(id, context, None).await?;
+    result["_prompt"] = json!({"id":id,"version":crate::agents::definition(id)?.version});
     Ok(result)
 }
 

@@ -1,0 +1,8 @@
+id: lineage_inference
+version: 1
+operation_kind: user_generation
+response: json_schema
+model_task: lineage_inference
+required_input: [context]
+required_output: [claims]
+schema: lineage_inference

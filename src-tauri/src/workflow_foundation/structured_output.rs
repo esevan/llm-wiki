@@ -559,12 +559,7 @@ pub(crate) fn request_body(
     model: &str,
     mut content: Value,
 ) -> Result<Value, String> {
-    let note=match id {
-        PromptId::CompletionReview|PromptId::PublicationIndex|PromptId::SpeculativeSearch|PromptId::UserGeneration=>"\nStrict schema wire format: arbitrary JSON objects inside generic fields must be encoded as {\"_entries\":[{\"key\":\"original key\",\"value\":value}]}, recursively. Arrays/scalars keep their JSON types. This transport encoding is decoded losslessly before application validation. Do not invent extra content.",
-        PromptId::WorkLogDistillation|PromptId::RunReportDistillation|PromptId::TaskJourneyIncrement=>"\nFor expectedTargetRevisions, the schema lists known target IDs. Return the exact revision for selected targetIds and null for every unused target. Null placeholders are removed before canonical validation.",
-        PromptId::RefinementPreview=>"\nIn a sparse task_patch, use null for unchanged patch fields and unused optional IDs. They are omitted during transport decoding, preserving existing Task fields. Never use arrays for text fields.",
-        _=>""
-    };
+    let note = crate::agents::wire_policy(id)?;
     if !note.is_empty() {
         if let Some(text) = content.as_str() {
             content = json!(format!("{text}{note}"));

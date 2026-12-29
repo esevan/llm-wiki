@@ -1,0 +1,8 @@
+id: image_summary
+version: 1
+operation_kind: user_generation
+response: json_schema
+model_task: image_summary
+required_input: [context]
+required_output: [ko.summary, en.summary]
+schema: image_summary

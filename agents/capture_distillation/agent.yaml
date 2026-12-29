@@ -1,0 +1,10 @@
+id: capture_distillation
+version: 1
+operation_kind: capture_distillation
+response: json_schema
+model_task: capture_distillation
+required_input: [context]
+required_output: [schemaVersion, title, content, context, explicitRequests, grounding]
+schema: capture_distillation
+policies: [first_person]
+user_profile: true

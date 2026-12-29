@@ -1,0 +1,9 @@
+id: completion_report
+version: 2
+operation_kind: user_generation
+response: json_schema
+model_task: completion_report
+required_input: [context]
+required_output: [executive_summary_markdown, report_body_markdown]
+schema: completion_report
+user_profile: true

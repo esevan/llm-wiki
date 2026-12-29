@@ -1,0 +1,10 @@
+id: run_report_distillation
+version: 8
+operation_kind: run_report_distillation
+response: json_schema
+model_task: run_report_distillation
+required_input: [context]
+required_output: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+schema: run_report_distillation
+prompt_policy: distillation_contract
+wire_policy: wire_revisions

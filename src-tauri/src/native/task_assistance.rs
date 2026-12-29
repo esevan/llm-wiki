@@ -4,7 +4,9 @@ use crate::adapters::sqlite::task_repository::{
     SqliteTaskRepository,
 };
 use crate::native::{database, semantic::SemanticEngine, settings, vault};
-use crate::workflow_foundation::{build_prompt, validate_prompt_output, PromptId};
+use crate::workflow_foundation::PromptId;
+#[cfg(test)]
+use crate::workflow_foundation::build_prompt;
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Value};
@@ -97,24 +99,9 @@ fn safe_async_error(error: &str) -> &'static str {
     }
 }
 
-pub(crate) async fn provider_json(
-    settings_path: &Path,
-    task_kind: &str,
-    prompt_id: PromptId,
-    context: Value,
-    token: Option<&CancellationToken>,
-) -> Result<Value, String> {
-    provider_json_with_images(settings_path, task_kind, prompt_id, context, &[], token).await
-}
-
-fn provider_content(prompt: String, images: &[Value]) -> Value {
-    if images.is_empty() {
-        return json!(prompt);
-    }
-    let mut content = vec![json!({"type":"text","text":prompt})];
-    content.extend_from_slice(images);
-    json!(content)
-}
+pub(crate) use crate::agents::{provider_json, provider_json_with_images, provider_json_with_images_tracked};
+#[cfg(test)]
+use crate::agents::provider_content;
 
 // Keep binary data out of textual prompts while identifying each image's source.
 pub(crate) fn image_context(value: &Value) -> (Value, Vec<Value>) {
@@ -162,112 +149,6 @@ pub(crate) fn image_context(value: &Value) -> (Value, Vec<Value>) {
     let mut images = Vec::new();
     visit(&mut context, "session", &mut images);
     (context, images)
-}
-
-pub(crate) async fn provider_json_with_images(
-    settings_path: &Path,
-    task_kind: &str,
-    prompt_id: PromptId,
-    context: Value,
-    images: &[Value],
-    token: Option<&CancellationToken>,
-) -> Result<Value, String> {
-    provider_json_with_images_tracked(
-        settings_path,
-        task_kind,
-        prompt_id,
-        context,
-        images,
-        token,
-        None,
-    )
-    .await
-}
-pub(crate) async fn provider_json_with_images_tracked(
-    settings_path: &Path,
-    task_kind: &str,
-    prompt_id: PromptId,
-    context: Value,
-    images: &[Value],
-    token: Option<&CancellationToken>,
-    tracking: Option<&super::foreground_jobs::Tracking>,
-) -> Result<Value, String> {
-    let (base_url, model, api_key) = settings::provider_credentials_for(settings_path, task_kind)?;
-    if let Some(tracking) = tracking {
-        tracking.set_model(&model)?;
-    }
-    if model.trim().is_empty() {
-        return Err("Configure a model in AI setup before using AI".into());
-    }
-    let prompt = build_prompt(
-        prompt_id,
-        &settings::prompt_input(settings_path, prompt_id, context.clone())?,
-    )
-    .map_err(|error| error.to_string())?
-    .content;
-    let request = settings::provider_client(settings_path)?
-        .post(format!(
-            "{}/chat/completions",
-            base_url.trim_end_matches('/')
-        ))
-        .bearer_auth(api_key)
-        .json(
-            &crate::workflow_foundation::structured_output::request_body(
-                prompt_id,
-                &context,
-                &model,
-                provider_content(prompt, images),
-            )?,
-        );
-    if let Some(tracking) = tracking {
-        tracking.call_started()?;
-    }
-    let response = if let Some(token) = token {
-        tokio::select! {
-            _ = token.cancelled() => return Err("cancelled".into()),
-            response = request.send() => response,
-        }
-    } else {
-        request.send().await
-    }
-    .map_err(|error| error.to_string())?;
-    if let Some(tracking) = tracking {
-        tracking.call_completed()?;
-    }
-    if !response.status().is_success() {
-        return Err(if images.is_empty() {
-            crate::workflow_foundation::structured_output::http_error(response.status())
-        } else {
-            format!("image_input_rejected: attached images were sent, but the provider rejected the request ({}); check model image support and provider settings", response.status())
-        });
-    }
-    let payload = response
-        .json::<Value>()
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut result = crate::workflow_foundation::structured_output::parse_completion(
-        prompt_id, &context, &payload,
-    )?;
-    if matches!(
-        prompt_id,
-        PromptId::WorkPreviewPlanner | PromptId::WorkPreviewFinalizer
-    ) {
-        crate::native::reference_aware_workbench::normalize_response(
-            prompt_id,
-            &mut result,
-            &context,
-        );
-    } else {
-        crate::workflow_foundation::normalize_prompt_output(prompt_id, &mut result);
-    }
-    validate_prompt_output(prompt_id, &result).map_err(|error| {
-        if prompt_id == PromptId::WorkPreviewFinalizer {
-            format!("preview_claim_validation: {error}")
-        } else {
-            error.to_string()
-        }
-    })?;
-    Ok(result)
 }
 
 #[cfg(test)]
@@ -1193,57 +1074,90 @@ async fn run_refinement_response(
     } else {
         "capture_assistance"
     };
-    let response = provider_json_with_images(
-        settings_path,
-        task_kind,
-        PromptId::WorkPreviewReply,
-        json!({"locale":locale,"session":context.clone()}),
-        &images,
-        None,
-    )
-    .await?;
-    let assistant = required(&response, "message")?;
-    let preview_id = id();
-    {
-        let mut connection = database::open(db_path)?;
-        let tx = database::immediate_transaction(&mut connection)?;
-        ensure_refinement_mutable(&tx, session_id)?;
-        let running: bool = tx
-            .query_row(
-                "SELECT status='running' FROM task_assistance_jobs WHERE id=?",
-                [job_id],
-                |row| row.get(0),
-            )
-            .map_err(|error| error.to_string())?;
-        if !running {
-            return Ok(());
-        }
-        let message_id = id();
-        super::reference_aware_workbench::deliver_findings_tx(
-            &tx,
-            session_id,
-            &context["referenceFindings"],
-            &response["usedFindingIds"],
-            &message_id,
-        )?;
-        tx.execute("INSERT INTO refinement_messages(id,session_id,role,content,created_at) VALUES(?,?,'assistant',?,?)", params![message_id,session_id,assistant,now()]).map_err(|error| error.to_string())?;
-        let preview_context = refinement_context(&tx, session_id)?;
-        let task_binding = preview_context["taskSnapshot"].clone();
-        let family_hash = digest(&preview_context["hierarchyContext"].to_string());
-        let preview_input = json!({"referenceAware":true,"expectedPreviewVersion":super::reference_aware_workbench::head(&tx,session_id)?,"images":image_context(&preview_context).1,"promptContext":image_context(&preview_context).0,"taskBinding":task_binding,"hierarchyContextHash":family_hash,"sessionId":session_id,"responseJobId":job_id,"autoReview":auto_review,"locale":locale,"modelTask":task_kind});
-        tx.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,execution_mode,idempotency_key,result_interface,progress_total,available_at,created_at,prompt_id,prompt_version,execution_outcome,application_disposition) VALUES(?,'refinement_preview','refinement_sessions',?,'queued',?,'native',?,'inline_preview',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,?,'pending','pending')", params![preview_id,session_id,preview_input.to_string(),format!("refinement-preview:{job_id}"),PromptId::WorkPreviewFinalizer.as_str(),crate::workflow_foundation::prompt_definition(PromptId::WorkPreviewFinalizer).version]).map_err(|error| error.to_string())?;
-        tx.execute("UPDATE task_assistance_jobs SET status='completed',result_json=?,finished_at=? WHERE id=?", params![json!({"message":assistant,"previewJobId":preview_id}).to_string(),now(),job_id]).map_err(|error| error.to_string())?;
-        tx.commit().map_err(|error| error.to_string())?;
-    }
-    crate::native::jobs::start_stored(
-        db_path,
-        settings_path,
-        vault_root,
-        &registry,
-        &semantic,
-        &preview_id,
+    let workflow = crate::agents::workflow::Workflow::parse_for(
+        include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../workflows/refinement_turn.yaml")),
+        &["save_reply_and_enqueue_preview"],
+        &[],
     )?;
-    Ok(())
+    let mut response = None;
+    let flags = HashMap::new();
+    for (position, step) in workflow.steps().iter().enumerate() {
+        if !step.enabled(&flags)? {
+            continue;
+        }
+        if step.native.is_some() {
+            match step.native_id()? {
+                "save_reply_and_enqueue_preview" => {
+                    if position + 1 != workflow.steps().len() {
+                        return Err("workflow_invalid_refinement_queue_boundary".into());
+                    }
+                    let response = response.as_ref().ok_or("workflow_refinement_reply_required")?;
+                    let assistant = required(response, "message")?;
+                    let preview_id = id();
+                    {
+                        let mut connection = database::open(db_path)?;
+                        let tx = database::immediate_transaction(&mut connection)?;
+                        ensure_refinement_mutable(&tx, session_id)?;
+                        let running: bool = tx
+                            .query_row(
+                                "SELECT status='running' FROM task_assistance_jobs WHERE id=?",
+                                [job_id],
+                                |row| row.get(0),
+                            )
+                            .map_err(|error| error.to_string())?;
+                        if !running {
+                            return Ok(());
+                        }
+                        let message_id = id();
+                        super::reference_aware_workbench::deliver_findings_tx(
+                            &tx,
+                            session_id,
+                            &context["referenceFindings"],
+                            &response["usedFindingIds"],
+                            &message_id,
+                        )?;
+                        tx.execute("INSERT INTO refinement_messages(id,session_id,role,content,created_at) VALUES(?,?,'assistant',?,?)", params![message_id,session_id,assistant,now()]).map_err(|error| error.to_string())?;
+                        let preview_context = refinement_context(&tx, session_id)?;
+                        let task_binding = preview_context["taskSnapshot"].clone();
+                        let family_hash = digest(&preview_context["hierarchyContext"].to_string());
+                        let preview_input = json!({"referenceAware":true,"expectedPreviewVersion":super::reference_aware_workbench::head(&tx,session_id)?,"images":image_context(&preview_context).1,"promptContext":image_context(&preview_context).0,"taskBinding":task_binding,"hierarchyContextHash":family_hash,"sessionId":session_id,"responseJobId":job_id,"autoReview":auto_review,"locale":locale,"modelTask":task_kind});
+                        tx.execute("INSERT INTO ai_jobs_v2(id,task_kind,entity_type,entity_id,status,input_json,execution_mode,idempotency_key,result_interface,progress_total,available_at,created_at,prompt_id,prompt_version,execution_outcome,application_disposition) VALUES(?,'refinement_preview','refinement_sessions',?,'queued',?,'native',?,'inline_preview',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,?,'pending','pending')", params![preview_id,session_id,preview_input.to_string(),format!("refinement-preview:{job_id}"),PromptId::WorkPreviewFinalizer.as_str(),crate::workflow_foundation::prompt_definition(PromptId::WorkPreviewFinalizer).version]).map_err(|error| error.to_string())?;
+                        tx.execute("UPDATE task_assistance_jobs SET status='completed',result_json=?,finished_at=? WHERE id=?", params![json!({"message":assistant,"previewJobId":preview_id}).to_string(),now(),job_id]).map_err(|error| error.to_string())?;
+                        tx.commit().map_err(|error| error.to_string())?;
+                    }
+                    crate::native::jobs::start_stored(
+                        db_path,
+                        settings_path,
+                        vault_root,
+                        &registry,
+                        &semantic,
+                        &preview_id,
+                    )?;
+                    return Ok(());
+                }
+                _ => return Err("unknown_refinement_native_step".into()),
+            }
+        } else {
+            match step.id.as_str() {
+                "reply" => {
+                    let agent = step.agent_id()?.parse::<PromptId>().map_err(|e| e.to_string())?;
+                    if agent != PromptId::WorkPreviewReply || response.is_some() {
+                        return Err("workflow_refinement_reply_contract_mismatch".into());
+                    }
+                    response = Some(provider_json_with_images(
+                        settings_path,
+                        task_kind,
+                        agent,
+                        json!({"locale":locale,"session":context.clone()}),
+                        &images,
+                        None,
+                    ).await?);
+                }
+                _ => return Err(format!("unknown_refinement_agent_step: {}", step.id)),
+            }
+        }
+    }
+    Err("workflow_refinement_queue_required".into())
 }
 
 pub(crate) async fn prepare_refinement_preview(
@@ -2994,6 +2908,20 @@ pub(crate) async fn prepare_knowledge_draft(
     settings_path: &Path,
     input: &Value,
 ) -> Result<Value, String> {
+    prepare_knowledge_draft_with_agent(
+        db_path, settings_path, input, PromptId::KnowledgeDraft,
+    ).await
+}
+
+pub(crate) async fn prepare_knowledge_draft_with_agent(
+    db_path: &Path,
+    settings_path: &Path,
+    input: &Value,
+    agent: PromptId,
+) -> Result<Value, String> {
+    if agent != PromptId::KnowledgeDraft {
+        return Err("workflow_knowledge_draft_contract_mismatch".into());
+    }
     let task_id = required(input, "taskId")?;
     let expected = input
         .get("expectedTaskRevision")
@@ -3011,7 +2939,7 @@ pub(crate) async fn prepare_knowledge_draft(
         tx.commit().map_err(|error| error.to_string())?;
         snapshot
     };
-    generate_knowledge_candidate(settings_path, snapshot).await
+    generate_knowledge_candidate(settings_path, snapshot, agent).await
 }
 
 // Retry a rejected model candidate once against the SAME immutable evidence.
@@ -3019,6 +2947,7 @@ pub(crate) async fn prepare_knowledge_draft(
 async fn generate_knowledge_candidate(
     settings_path: &Path,
     snapshot: Value,
+    agent: PromptId,
 ) -> Result<Value, String> {
     let mut context = crate::native::knowledge_distillation::generation_context(&snapshot);
     let mut rejected: Option<Value> = None;
@@ -3027,7 +2956,7 @@ async fn generate_knowledge_candidate(
         let response = match provider_json_with_images(
             settings_path,
             "completion_report",
-            PromptId::KnowledgeDraft,
+            agent,
             text_context,
             &images,
             None,
@@ -4019,7 +3948,7 @@ mod tests {
                 }
                 requests
             });
-            let candidate = generate_knowledge_candidate(&settings_path, snapshot)
+            let candidate = generate_knowledge_candidate(&settings_path, snapshot, PromptId::KnowledgeDraft)
                 .await
                 .unwrap();
             let requests = tokio::time::timeout(std::time::Duration::from_secs(5), server)

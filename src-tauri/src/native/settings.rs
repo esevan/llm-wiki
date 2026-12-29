@@ -67,21 +67,8 @@ pub(crate) fn prompt_input(
     id: crate::workflow_foundation::PromptId,
     context: Value,
 ) -> Result<Value, String> {
-    use crate::workflow_foundation::PromptId::*;
     let mut input = json!({"context": context});
-    if matches!(
-        id,
-        CaptureDistillation
-            | WorkflowDraftCapture
-            | WorkflowDraftProblem
-            | WorkflowRefinement
-            | RefinementPreview
-            | WorkPreviewPlanner
-            | WorkPreviewFinalizer
-            | KnowledgeDraft
-            | KnowledgeRevisionChat
-            | CompletionReport
-    ) {
+    if crate::agents::definition(id.as_str())?.user_profile {
         let profile = read(settings_path)?.user_profile;
         if !profile.name.is_empty() || !profile.aliases.is_empty() {
             input["userProfile"] = json!(profile);

@@ -1,0 +1,7 @@
+id: report_compression
+version: 1
+response: json_object
+model_task: report_writing
+required_input: [context]
+required_output: [passages]
+schema: json_object

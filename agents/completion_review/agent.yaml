@@ -1,0 +1,9 @@
+id: completion_review
+version: 2
+operation_kind: user_generation
+response: json_schema
+model_task: completion_review
+required_input: [context]
+required_output: [problem_recommendation]
+schema: completion_review
+wire_policy: wire_generic

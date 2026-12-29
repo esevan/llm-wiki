@@ -1,0 +1,10 @@
+id: knowledge_revision_chat
+version: 7
+operation_kind: user_generation
+response: json_schema
+model_task: completion_report
+required_input: [context]
+required_output: [message, missingEvidence]
+schema: knowledge_revision_chat
+policies: [knowledge_writing]
+user_profile: true

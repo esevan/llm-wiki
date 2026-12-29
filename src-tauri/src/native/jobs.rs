@@ -869,31 +869,68 @@ async fn run_inner(
         return Ok(());
     }
     if task == "knowledge_draft" {
-        super::knowledge_preparation::Preparation {
-            db: db_path,
-            settings: settings_path,
-            vault,
-            registry,
-            semantic,
+        let workflow = crate::agents::workflow::Workflow::parse_for(
+            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../workflows/knowledge_draft.yaml")),
+            &["prepare_knowledge_evidence", "save_private_draft"],
+            &[],
+        )?;
+        let mut evidence_ready = false;
+        let mut prepared = None;
+        let flags = HashMap::new();
+        for (position, step) in workflow.steps().iter().enumerate() {
+            if token.is_cancelled() {
+                return Ok(());
+            }
+            if !step.enabled(&flags)? {
+                continue;
+            }
+            if step.native.is_some() {
+                match step.native_id()? {
+                    "prepare_knowledge_evidence" => {
+                        if evidence_ready {
+                            return Err("workflow_duplicate_knowledge_preparation".into());
+                        }
+                        super::knowledge_preparation::Preparation {
+                            db: db_path,
+                            settings: settings_path,
+                            vault,
+                            registry,
+                            semantic,
+                        }
+                        .ensure(token, generation, job_id, &input)
+                        .await?;
+                        evidence_ready = true;
+                    }
+                    "save_private_draft" => {
+                        if !evidence_ready || position + 1 != workflow.steps().len() {
+                            return Err("workflow_invalid_knowledge_finalization".into());
+                        }
+                        let candidate = prepared.as_ref().ok_or("workflow_knowledge_draft_required")?;
+                        return finalize_knowledge_draft_for_worker(
+                            db_path, job_id, &input, candidate, Some(generation),
+                        );
+                    }
+                    _ => return Err("unknown_knowledge_native_step".into()),
+                }
+                continue;
+            }
+            match step.id.as_str() {
+                "generate" => {
+                    if !evidence_ready || prepared.is_some() {
+                        return Err("workflow_knowledge_preparation_required".into());
+                    }
+                    let agent = step.agent_id()?.parse::<PromptId>().map_err(|e| e.to_string())?;
+                    database::open(db_path)?.execute("UPDATE ai_jobs_v2 SET input_json=json_set(input_json,'$.knowledgeStage','generating'),progress_completed=1,progress_total=2 WHERE id=? AND status='running' AND worker_id=?",params![job_id,generation]).map_err(|e|e.to_string())?;
+                    prepared = Some(tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return Ok(()),
+                        prepared = crate::native::task_assistance::prepare_knowledge_draft_with_agent(db_path, settings_path, &input, agent) => prepared?,
+                    });
+                }
+                _ => return Err(format!("unknown_knowledge_agent_step: {}", step.id)),
+            }
         }
-        .ensure(token, generation, job_id, &input)
-        .await?;
-        database::open(db_path)?.execute("UPDATE ai_jobs_v2 SET input_json=json_set(input_json,'$.knowledgeStage','generating'),progress_completed=1,progress_total=2 WHERE id=? AND status='running' AND worker_id=?",params![job_id,generation]).map_err(|e|e.to_string())?;
-        let prepared = tokio::select! {
-            biased;
-            _ = token.cancelled() => return Ok(()),
-            prepared = crate::native::task_assistance::prepare_knowledge_draft(db_path, settings_path, &input) => prepared?,
-        };
-        if token.is_cancelled() {
-            return Ok(());
-        }
-        return finalize_knowledge_draft_for_worker(
-            db_path,
-            job_id,
-            &input,
-            &prepared,
-            Some(generation),
-        );
+        return Err("workflow_knowledge_finalization_required".into());
     }
     if task == "lineage_inference" && entity_type == "tasks" {
         return run_task_journey(
@@ -915,8 +952,8 @@ async fn run_inner(
         ("workflow_refinement", "features") => "solution_assistance",
         (other, _) => other,
     };
-    let (base_url, model, api_key) =
-        crate::native::settings::provider_credentials_for(settings_path, model_task)?;
+    let controller = crate::agents::AgentController::from_settings(settings_path, model_task)?;
+    let model = controller.model();
     let image = if task == "image_summary" {
         Some(image_source(
             &database::open(db_path)?,
@@ -1050,25 +1087,15 @@ async fn run_inner(
     } else {
         Value::String(prompt)
     };
-    let request = crate::native::settings::provider_client(settings_path)?
-        .post(format!(
-            "{}/chat/completions",
-            base_url.trim_end_matches('/')
-        ))
-        .bearer_auth(api_key)
-        .json(
-            &crate::workflow_foundation::structured_output::request_body(
-                prompt_id.ok_or("No registered structured prompt")?,
-                &context,
-                &model,
-                message_content,
-            )?,
-        )
-        .send();
-    let response = tokio::select! {
-        _ = token.cancelled() => return Ok(()),
-        response = request => response,
-    };
+    let body = controller.structured_body(
+        prompt_id.ok_or("No registered structured prompt")?,
+        &context,
+        message_content,
+    )?;
+    let response = controller.send(body, Some(token)).await;
+    if token.is_cancelled() {
+        return Ok(());
+    }
     let mut capture_response = crate::native::capture_distillation::ResponseDiagnostics::default();
     let mut capture_failure_stage = "response";
     let outcome = match response {
@@ -1118,7 +1145,7 @@ async fn run_inner(
                 entity_id: &entity_id,
             },
             &input,
-            &model,
+            model,
             &source_hash,
             outcome,
         );
@@ -1139,7 +1166,7 @@ async fn run_inner(
                 entity_id: &entity_id,
                 input: &input,
                 vault,
-                model: &model,
+                model,
                 source_hash: &source_hash,
             },
             result,
@@ -1502,32 +1529,17 @@ async fn prepare_task_journey(
     let mut model_error = String::new();
     let mut model_status = "fallback";
     let mut suggested: Option<Value> = None;
-    match crate::native::settings::provider_credentials_for(settings_path, "lineage_inference") {
-        Ok((base_url, model, api_key)) => {
+    match crate::agents::AgentController::for_agent(settings_path, PromptId::TaskJourney.as_str()) {
+        Ok(controller) => {
             let context = json!({"locale":locale,"events":recorded});
             let prompt = build_prompt(PromptId::TaskJourney, &json!({"context":context.clone()}))
                 .map_err(|error| error.to_string())?
                 .content;
-            let request = crate::native::settings::provider_client(settings_path)?
-                .post(format!(
-                    "{}/chat/completions",
-                    base_url.trim_end_matches('/')
-                ))
-                .bearer_auth(api_key)
-                .json(
-                    &crate::workflow_foundation::structured_output::request_body(
-                        PromptId::TaskJourney,
-                        &context,
-                        &model,
-                        json!(prompt),
-                    )?,
-                )
-                .send();
-            let response = if let Some(token) = token {
-                tokio::select! { _ = token.cancelled() => return Ok(None), response = request => response }
-            } else {
-                request.await
-            };
+            let body = controller.structured_body(PromptId::TaskJourney, &context, json!(prompt))?;
+            let response = controller.send(body, token).await;
+            if token.is_some_and(CancellationToken::is_cancelled) {
+                return Ok(None);
+            }
             match response {
                 Ok(response) if response.status().is_success() => {
                     let body = if let Some(token) = token {

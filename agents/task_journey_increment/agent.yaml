@@ -1,0 +1,9 @@
+id: task_journey_increment
+version: 4
+operation_kind: task_journey_increment
+response: json_schema
+model_task: task_journey_increment
+required_input: [context]
+required_output: [claims, nodeChanges, relationshipChanges, topicStates, completionSnapshots, workLogView, warnings, dependencies]
+schema: task_journey_increment
+wire_policy: wire_revisions

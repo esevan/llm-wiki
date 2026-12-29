@@ -1,0 +1,10 @@
+id: work_preview_finalizer
+version: 6
+operation_kind: user_generation
+response: json_schema
+model_task: capture_assistance
+required_input: [context]
+required_output: [preview, claimSources, optionalInvestigation]
+schema: work_preview_finalizer
+policies: [first_person]
+user_profile: true

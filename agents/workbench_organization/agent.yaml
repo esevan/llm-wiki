@@ -1,0 +1,8 @@
+id: workbench_organization
+version: 1
+operation_kind: user_generation
+response: json_schema
+model_task: workbench_organization
+required_input: [context]
+required_output: [entries]
+schema: workbench_organization

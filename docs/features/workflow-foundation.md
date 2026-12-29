@@ -2,7 +2,7 @@
 
 **English** | [한국어](workflow-foundation.ko.md)
 
-LLM Wiki records which versioned prompt produced each structured AI result and validates that result before it can be stored or applied. Prompt contracts live in one registry with feature-owned definition modules, so Capture, Task, journey, retrieval, and Knowledge work can evolve independently while sharing stable identities and validation rules.
+LLM Wiki records which versioned prompt produced each structured AI result and validates that result before it can be stored or applied. Agent instructions and versioned metadata live in the [agent catalog](../../agents/README.md) as Markdown and YAML, with one directory per agent. A common controller executes declared structured, JSON-object and streaming agents; it embeds the catalog into the application at build time, so installed users need no source checkout. Multi-agent operations select steps through declarative YAML workflows (reference-aware refinement, investigation, Knowledge drafts, and report generation). Native domain handlers still own source retrieval, evidence checks, review boundaries and persistence. A new ordinary JSON agent can be added without a new Rust enum variant. Runtime installation of arbitrary user-provided agents is not yet supported.
 
 AI execution and application are separate. A Queue job can finish successfully while its proposal still needs review, has been superseded by newer source material, or is not meant to change content. The Queue exposes the prompt identity and version, exact source revision, execution outcome, and application disposition alongside its existing status and result.
 
@@ -16,7 +16,7 @@ See the [feature specification](../../specs/015-workflow-foundation/spec.md) and
 
 ## Provider JSON Schema contracts
 
-All 28 registered structured prompt contracts have a common request-schema and response type-check path. Typed Knowledge, archive organization, and Distillation schemas derive from the same Rust structures used for parsing. Schema checks supplement the existing provenance, exact-quote, revision, and approval validators. They do not confer authority.
+All 30 registered structured prompt contracts have a common request-schema and response type-check path. Typed Knowledge, archive organization, and Distillation schemas derive from the same Rust structures used for parsing. Schema checks supplement the existing provenance, exact-quote, revision, and approval validators. They do not confer authority.
 
 The wire schema is strict: objects are closed and all declared fields are required, with empty values or explicit nullable values where the contract permits them. Existing omitted-field recovery remains for compatible legacy responses; supplied wrong types are rejected. Work preview `scope` stays a string and arrays are never coerced into text.
 

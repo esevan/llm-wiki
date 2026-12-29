@@ -1,0 +1,10 @@
+# Save the assistant reply and enqueue the reference-aware preview worker
+# atomically. Its independent workflow resumes from the saved job after restart.
+id: refinement_turn
+version: 1
+steps:
+  - id: reply
+    agent: work_preview_reply
+  - id: enqueue_preview
+    native: save_reply_and_enqueue_preview
+    depends_on: [reply]

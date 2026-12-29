@@ -1,0 +1,9 @@
+id: speculative_search
+version: 1
+operation_kind: speculative_search
+response: json_schema
+model_task: speculative_search
+required_input: [context]
+required_output: [results]
+schema: speculative_search
+wire_policy: wire_generic
