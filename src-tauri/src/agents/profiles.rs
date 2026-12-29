@@ -618,7 +618,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "reference_alias", "revision_patch", "revision_patch_compact"]
+            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "optimized", "reference_alias", "revision_patch", "revision_patch_compact"]
         );
         let legacy = r#"
 version: 1
@@ -638,7 +638,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "reference_alias", "revision_patch", "revision_patch_compact", "simple"]
+            ["default", "fast", "fused_turn", "latency", "latency_batch", "latency_blocks", "latency_compact_report", "lean_report", "mid", "office", "optimized", "reference_alias", "revision_patch", "revision_patch_compact", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
@@ -701,6 +701,27 @@ profiles:
         assert_eq!(compact.workflow("report_task_fallback").unwrap(), "report_task_batch_grounded_workflow");
         assert_eq!(compact.atomic_agent("report_writer_compact").unwrap(), "report_writer_compact");
         assert_eq!(compact.atomic_agent("report_writer").unwrap(), "report_writer_batch_grounded");
+        let optimized = &profiles["optimized"];
+        // The public profile changes exactly six compatible feature routes.
+        // All thirteen are declared explicitly; no internal agent keys leak.
+        let mut optimized_expected = default.features.clone();
+        for feature in ["task_refinement_preview", "task_refinement_turn", "task_reference_investigation", "knowledge_draft", "report_generation", "knowledge_revision"] {
+            let source = match feature {
+                "task_refinement_preview" | "task_refinement_turn" => &profiles["fused_turn"],
+                "task_reference_investigation" => &profiles["reference_alias"],
+                "knowledge_draft" => &profiles["latency"],
+                "report_generation" => &profiles["latency_compact_report"],
+                "knowledge_revision" => &profiles["revision_patch_compact"],
+                _ => unreachable!(),
+            };
+            optimized_expected.insert(feature.into(), source.features[feature].clone());
+        }
+        assert_eq!(optimized.features.len(), 13);
+        assert_eq!(optimized.features, optimized_expected);
+        assert_eq!(optimized.atomic_agent("report_writer_compact").unwrap(), "report_writer_compact");
+        assert_eq!(optimized.workflow("report_task_fallback").unwrap(), "report_task_batch_grounded_workflow");
+        assert_eq!(optimized.workflow("reference_aware_preview").unwrap(), "reference_aware_preview_fast_workflow");
+        assert!(optimized.fast_preview_enabled().unwrap());
         let blocks = &profiles["latency_blocks"];
         assert_eq!(blocks.workflow("knowledge_draft").unwrap(), "knowledge_draft_blocks_workflow");
         assert_eq!(blocks.workflow("report_generation").unwrap(), latency.workflow("report_generation").unwrap());
