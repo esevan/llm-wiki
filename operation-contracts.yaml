@@ -2167,6 +2167,61 @@ operations:
         required:
           - sections
         additionalProperties: false
+  report_writer_compact:
+    version: 1
+    input:
+      format: context
+      schema:
+        type: object
+        properties:
+          context:
+            type: object
+            properties:
+              locale: *ref_1
+              audience: *ref_1
+              tone: *ref_1
+              startDate: *ref_1
+              endDate: *ref_1
+              blocks: *ref_4
+              sources: *ref_4
+              quotationCatalog: *ref_4
+              taskAddress: *ref_5
+            required: [locale, audience, tone, startDate, endDate, blocks, sources, quotationCatalog, taskAddress]
+            additionalProperties: true
+        required: [context]
+        additionalProperties: true
+    output:
+      format: json_object
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          sections:
+            type: array
+            items:
+              type: object
+              properties:
+                blockId: *ref_0
+                heading:
+                  type: [string, 'null']
+                claims:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      q: *ref_0
+                      k: {type: string, enum: [fact, plan, background, decision_request]}
+                      t: *ref_0
+                      s: *ref_0
+                    required: [q, k, t]
+                    additionalProperties: false
+                claimIds:
+                  type: array
+                  items: *ref_0
+              required: [blockId, claims, claimIds]
+              additionalProperties: false
+        required: [sections]
+        additionalProperties: false
   run_report_distillation:
     version: 1
     operation_kind: run_report_distillation

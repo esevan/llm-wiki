@@ -1,4 +1,5 @@
 mod compression;
+mod compact_quotes;
 mod evidence;
 
 use super::{database, jobs, settings, NativeApplication, NativeResponse};
@@ -437,6 +438,16 @@ async fn execute_report_task(
     sources: &[Source],
     token: &CancellationToken,
 ) -> Result<(ModelOutput, Vec<report::ReviewNote>), String> {
+    execute_report_task_slot(settings_path,request,sources,token,"report_task").await
+}
+
+async fn execute_report_task_slot(
+    settings_path: &Path,
+    request: &Request,
+    sources: &[Source],
+    token: &CancellationToken,
+    slot: &str,
+) -> Result<(ModelOutput, Vec<report::ReviewNote>), String> {
     let generation_blocks = request
         .blocks
         .iter()
@@ -448,7 +459,7 @@ async fn execute_report_task(
         .collect::<Vec<_>>();
     let routes = crate::agents::profiles::resolve(settings_path)?;
     let workflow =
-        routes.native_workflow("report_task", &["screen_draft", "finalize_reviewed_claims", "finalize_writer_grounded"], &["eligible_claims"])?;
+        routes.native_workflow(slot, &["screen_draft", "finalize_reviewed_claims", "finalize_writer_grounded"], &["eligible_claims"])?;
     let mut flags = HashMap::new();
     let mut drafted: Option<DraftEnvelope> = None;
     let mut screening: Option<Candidate> = None;
@@ -485,6 +496,20 @@ async fn execute_report_task(
                 )
                 .await?;
                 drafted = Some(draft);
+            }
+            "report_writer_compact" => {
+                if drafted.is_some() || result.is_some() {
+                    return Err("invalid_report_workflow_order".into());
+                }
+                let catalog=compact_quotes::Catalog::new(request,sources)?;
+                let wire=catalog.wire();
+                let compact:Value=model_json(settings_path,step.operation_id()?,ResponseStage::Draft,json!({
+                    "locale":request.locale,"audience":request.audience,"tone":request.tone,
+                    "startDate":request.start_date,"endDate":request.end_date,"blocks":generation_blocks,
+                    "sources":model_sources,"quotationCatalog":wire["quotationCatalog"],"taskAddress":wire["taskAddress"]
+                }),token).await?;
+                let canonical=catalog.restore(request,sources,compact)?;
+                drafted=Some(serde_json::from_value(canonical).map_err(err)?);
             }
             "screen_draft" => {
                 if result.is_some() {
@@ -804,7 +829,7 @@ impl ReportRun<'_> {
         let mut verified = Vec::new();
         let routes = crate::agents::profiles::resolve(self.settings)?;
         let writer_grounded = matches!(routes.workflow("report_task")?,
-            "report_task_grounded_workflow" | "report_task_batch_grounded_workflow");
+            "report_task_grounded_workflow" | "report_task_batch_grounded_workflow" | "report_task_compact_workflow");
         let workflow = routes.native_workflow(
             "report_generation",
             &["batch_task_workflow", "task_workflows", "screen_approved", "assemble_candidate"],
@@ -841,7 +866,7 @@ impl ReportRun<'_> {
                 "batch" => {
                     if step.native_id()? != "batch_task_workflow" || tasks_done || extras_done
                         || sources.iter().any(|source| source.compression_budget.is_some())
-                        || routes.workflow("report_task")? != "report_task_batch_grounded_workflow"
+                        || !matches!(routes.workflow("report_task")?,"report_task_batch_grounded_workflow" | "report_task_compact_workflow")
                     {
                         return Err("invalid_report_workflow_order".into());
                     }
@@ -854,6 +879,9 @@ impl ReportRun<'_> {
                             output = part;
                             notes.extend(warnings);
                             notes.push(omission("", "", "batch_report"));
+                            if routes.workflow("report_task")? == "report_task_compact_workflow" {
+                                notes.push(omission("", "", "compact_quote_report"));
+                            }
                             completed = total.saturating_sub(1);
                             tasks_done = true;
                             extras_done = true;
@@ -902,7 +930,10 @@ impl ReportRun<'_> {
                             blocks: vec![block.clone()],
                             ..request.clone()
                         };
-                        match execute_report_task(self.settings, &scoped, &selected, self.token)
+                        let slot=if routes.workflow("report_task")?=="report_task_compact_workflow" {
+                            "report_task_fallback"
+                        } else { "report_task" };
+                        match execute_report_task_slot(self.settings, &scoped, &selected, self.token,slot)
                             .await
                         {
                             Ok((part, warnings)) => {
@@ -3154,6 +3185,67 @@ mod tests {
         assert!(!notes.iter().any(|x|x["code"]=="batch_report"));
         let requests=tokio::time::timeout(std::time::Duration::from_secs(3),server).await.expect("fallback request not received").unwrap();
         assert_eq!(requests.len(),2);
+    }
+
+    #[tokio::test]
+    async fn compact_batch_restores_canonical_quote_and_proposals_in_one_call() {
+        let (_root, app)=fixture(); let conn=database::open(&app.db_path).unwrap();
+        task_fixture(&conn,"venue","in_progress");
+        let quote="Do not order or pay until written approval.";
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('venue-log','venue',?1,'2025-10-01')",[quote]).unwrap();
+        let mut input=projected_request("venue"); input["locale"]=json!("en");
+        input["blocks"].as_array_mut().unwrap().push(json!({"type":"extra","id":"summary","title":"Decisions","instruction":"Include blockers","taskIds":["venue"]}));
+        let request:Request=serde_json::from_value(input.clone()).unwrap();
+        let sources=WikiEvidenceCollector.collect(&conn,&request,65_536).unwrap();
+        let catalog=compact_quotes::Catalog::new(&request,&sources).unwrap().wire();
+        let source=sources.iter().find(|x|x.kind==SourceKind::WorkLog).unwrap();
+        let alias=catalog["quotationCatalog"].as_array().unwrap().iter().find(|x|x["sourceId"]==source.id && x["quote"]==quote).unwrap()["q"].clone();
+        settings::save_agent_profile(&app.settings_path,&json!({"agentProfile":"latency_compact_report"})).unwrap();
+        let (url, observed)=crate::workflow_foundation::structured_output::test_server::serve(json!({"sections":[
+            {"blockId":"task","claims":[{"q":alias,"k":"fact","t":quote}],"claimIds":[]},
+            {"blockId":"summary","claims":[],"claimIds":["t1-c0"]}]}),200).await;
+        settings::save_provider(&app.settings_path,&json!({"base_url":url,"model":"fixture","api_key":"fixture"})).unwrap();
+        let id=input["operationId"].as_str().unwrap().to_owned();
+        let response=app.execute_workflow(super::super::NativeOperation{name:"report.generate".into(),input}).await;
+        assert_eq!(response.status,200,"{}",response.body);
+        let report=wait_for(&app,&id,"saved").await;
+        assert_eq!(report["evidence"].as_array().unwrap().len(),1);
+        assert_eq!(report["evidence"][0]["quote"],quote);
+        assert_eq!(report["evidence"][0]["locator"],source.locator);
+        assert_eq!(report["evidence"][0]["verificationMode"],"writer_grounded");
+        assert_eq!(report["markdown"].as_str().unwrap().matches(quote).count(),2);
+        assert!(report["reviewNotes"].as_array().unwrap().iter().any(|x|x["code"]=="compact_quote_report"));
+        let sent=observed.await.unwrap();
+        let context:Value=serde_json::from_str(sent["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(context["taskAddress"]["task"],"t1-c");
+        assert!(context["quotationCatalog"].as_array().unwrap().iter().any(|x|x["q"]==alias));
+    }
+
+    #[tokio::test]
+    async fn compact_batch_unknown_quote_falls_back_to_canonical_writer_once() {
+        let (_root,app)=fixture(); let conn=database::open(&app.db_path).unwrap();
+        task_fixture(&conn,"venue","in_progress");
+        let quote="Recorded written approval requirement.";
+        conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('venue-log','venue',?1,'2025-10-01')",[quote]).unwrap();
+        let mut input=projected_request("venue"); input["locale"]=json!("en");
+        let request:Request=serde_json::from_value(input.clone()).unwrap();
+        let sources=WikiEvidenceCollector.collect(&conn,&request,65_536).unwrap();
+        let source=sources.iter().find(|s|s.kind==SourceKind::WorkLog).unwrap();
+        settings::save_agent_profile(&app.settings_path,&json!({"agentProfile":"latency_compact_report"})).unwrap();
+        let server=batch_sequence_provider(&app.settings_path,vec![
+            json!({"sections":[{"blockId":"task","claims":[{"q":"Q999999","k":"fact","t":quote}],"claimIds":[]}]}),
+            json!({"sections":[{"blockId":"task","claims":[{"id":"gate","status":"confirmed","kind":"fact","text":quote,"quote":quote,"sourceId":source.id}],"claimIds":[]}]})]).await;
+        let id=input["operationId"].as_str().unwrap().to_owned();
+        let response=app.execute_workflow(super::super::NativeOperation{name:"report.generate".into(),input}).await;
+        assert_eq!(response.status,200,"{}",response.body);
+        let report=wait_for(&app,&id,"saved").await;
+        assert!(report["markdown"].as_str().unwrap().contains(quote));
+        assert!(report["reviewNotes"].as_array().unwrap().iter().any(|x|x["code"]=="batch_report_fallback"));
+        let requests=tokio::time::timeout(std::time::Duration::from_secs(3),server).await.expect("fallback request not received").unwrap();
+        assert_eq!(requests.len(),2);
+        let first:Value=serde_json::from_str(requests[0]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        let second:Value=serde_json::from_str(requests[1]["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert!(first["quotationCatalog"].is_array()); assert!(second.get("quotationCatalog").is_none());
     }
 
     #[tokio::test]

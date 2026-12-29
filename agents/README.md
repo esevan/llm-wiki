@@ -228,3 +228,18 @@ literal/script guard, and no independent semantic verification is claimed.
 Report instructions preserve explicit prospective order/payment prohibitions
 and conditions, not merely historical non-execution. The profile is opt-in and
 must be compared on the same frozen V1/V2 fixtures before adoption.
+
+### Compact quotation report experiment
+
+`latency_compact_report` inherits `latency_batch`. Its declared report writer
+uses request-local quotation IDs and compact claim metadata; the full collected
+source text and meaningful claim text remain available. Each alias is bound to
+one exact source ID, task, locator and quotation. An optional override must be
+a continuous exact substring of that same source. The native controller
+reconstructs canonical quote/source fields and deterministic task-claim IDs
+before the unchanged structural, source, numeral, scope and date checks. Extra
+sections only select those canonical IDs within their requested task scope.
+Unknown or cross-source IDs, invalid quote strings, malformed blocks and missing
+scope trigger the already-declared per-task canonical writer fallback once.
+The report records which path was used and never claims independent review.
+This is an encoding experiment, not a reduction in meaningful report content.

@@ -324,7 +324,7 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                 ),
                 "report_generation" => matches!(
                     candidate.as_str(),
-                    "report_generation_workflow" | "report_generation_lean_workflow" | "report_generation_grounded_workflow" | "report_generation_batch_grounded_workflow"
+                    "report_generation_workflow" | "report_generation_lean_workflow" | "report_generation_grounded_workflow" | "report_generation_batch_grounded_workflow" | "report_generation_compact_workflow"
                 ),
                 "knowledge_draft" => matches!(candidate.as_str(), "knowledge_draft_workflow" | "knowledge_draft_compact_workflow"),
                 _ => *candidate == baseline,
@@ -340,16 +340,39 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
                     .subworkflows
                     .get("report_task")
                     .ok_or("report generation requires a report task workflow")?;
-                if graph.subworkflows.len() != 1
-                    || !matches!(
-                        nested.as_str(),
-                        "report_task_workflow" | "report_task_lean_workflow" | "report_task_grounded_workflow" | "report_task_batch_grounded_workflow"
-                    )
+                let compact = candidate == "report_generation_compact_workflow";
+                let expected_subworkflows = if compact { 2 } else { 1 };
+                if graph.subworkflows.len() != expected_subworkflows
+                    || !matches!(nested.as_str(),
+                        "report_task_workflow" | "report_task_lean_workflow" | "report_task_grounded_workflow" | "report_task_batch_grounded_workflow" | "report_task_compact_workflow")
                     || agent_contract(nested)? != ("report_task", 1, AgentKind::Workflow)
                 {
                     return Err("invalid report task subworkflow".into());
                 }
-                if matches!(nested.as_str(), "report_task_grounded_workflow" | "report_task_batch_grounded_workflow") {
+                if compact {
+                    let fallback = graph.subworkflows.get("report_task_fallback").ok_or("compact report fallback missing")?;
+                    if nested != "report_task_compact_workflow" || fallback != "report_task_batch_grounded_workflow"
+                        || agent_contract(fallback)? != ("report_task", 1, AgentKind::Workflow) {
+                        return Err("invalid compact report subworkflow binding".into());
+                    }
+                    let primary_graph = Workflow::manifest(workflow_declaration(nested)?)?;
+                    let fallback_graph = Workflow::manifest(workflow_declaration(fallback)?)?;
+                    for (flow, step_id, operation, expected) in [
+                        (&primary_graph, "draft", "report_writer_compact", "report_writer_compact"),
+                        (&fallback_graph, "draft", "report_writer", "report_writer_batch_grounded"),
+                        (&graph, "extras", "report_extra_selector", "report_extra_selector_grounded"),
+                    ] {
+                        let step=flow.steps().iter().find(|s|s.id==step_id).ok_or("missing compact report agent step")?;
+                        let selected=step.agent_id()?;
+                        if selected!=expected || agent_contract(selected)?!=(operation,1,AgentKind::Atomic) {
+                            return Err("invalid compact report agent binding".into());
+                        }
+                        agents.insert(operation.into(),selected.into());
+                    }
+                    agents.insert("report_task_fallback".into(),fallback.clone());
+                } else if nested == "report_task_compact_workflow" {
+                    return Err("compact report requires declared fallback".into());
+                } else if matches!(nested.as_str(), "report_task_grounded_workflow" | "report_task_batch_grounded_workflow") {
                     let (expected_workflow, expected_writer) = if nested == "report_task_batch_grounded_workflow" {
                         ("report_generation_batch_grounded_workflow", "report_writer_batch_grounded")
                     } else {
@@ -562,7 +585,7 @@ mod tests {
         let settings = temp.path().join("settings.json");
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "lean_report"]
+            ["default", "fast", "latency", "latency_batch", "latency_compact_report", "lean_report"]
         );
         let legacy = r#"
 version: 1
@@ -582,7 +605,7 @@ profiles:
         std::fs::write(&path, legacy).unwrap();
         assert_eq!(
             available_profiles(&settings).unwrap(),
-            ["default", "fast", "latency", "latency_batch", "lean_report", "mid", "office", "simple"]
+            ["default", "fast", "latency", "latency_batch", "latency_compact_report", "lean_report", "mid", "office", "simple"]
         );
         let office = load_resolved(&settings, "office").unwrap();
         assert_eq!(
@@ -640,6 +663,11 @@ profiles:
         assert_eq!(batch.atomic_agent("report_writer").unwrap(), "report_writer_batch_grounded");
         assert_eq!(batch.workflow("report_task").unwrap(), "report_task_batch_grounded_workflow");
         assert_eq!(batch.workflow("knowledge_draft").unwrap(), "knowledge_draft_compact_workflow");
+        let compact = &profiles["latency_compact_report"];
+        assert_eq!(compact.workflow("report_task").unwrap(), "report_task_compact_workflow");
+        assert_eq!(compact.workflow("report_task_fallback").unwrap(), "report_task_batch_grounded_workflow");
+        assert_eq!(compact.atomic_agent("report_writer_compact").unwrap(), "report_writer_compact");
+        assert_eq!(compact.atomic_agent("report_writer").unwrap(), "report_writer_batch_grounded");
         let lean = &profiles["lean_report"];
         assert_eq!(
             lean.workflow("report_generation").unwrap(),
