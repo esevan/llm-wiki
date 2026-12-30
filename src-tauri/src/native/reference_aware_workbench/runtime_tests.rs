@@ -1930,3 +1930,112 @@ async fn compact_facts_preview_keeps_exact_native_claim_and_one_call() {
     let canonical=&workspace["preview"]["current"]["references"][0];
     for field in ["documentId","documentVersion","section"] {assert_eq!(canonical[field],contexts[0]["context"]["references"][0][field]);}
 }
+
+#[tokio::test]
+async fn reapplies_edited_preview_preserving_checklist_and_rejecting_unrelated_revision() {
+    use crate::application::task_service::TaskApplicationService;
+    let f = Fixture::new().await;
+    let service = TaskApplicationService::new(&f.db);
+    let check = service.execute("task.checklist.create", &json!({"operationId":"diag-check","taskId":f.task,"expectedTaskRevision":1,"body":"Inspect policy"})).unwrap();
+    let (_, _, _, server) = provider(&f, 1, false, false);
+    f.message("diag-message").await;
+    f.wait_jobs(1).await;
+    let first = f.op("task-refinement.reference-version", json!({"version":1})).unwrap();
+    service.execute("task.checklist.update", &json!({"operationId":"diag-toggle","taskId":f.task,"itemId":check["id"],"expectedTaskRevision":1,"checked":true})).unwrap();
+    assert_eq!(service.execute("task.get", &json!({"taskId":f.task})).unwrap()["taskRevision"], 1);
+    let mut edited = first["fields"].clone();
+    edited["title"] = json!("First manual edit");
+    let v2 = f.op("task-refinement.reference-edit", json!({"operationId":"diag-edit1","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":first["contentHash"],"fields":edited})).unwrap();
+    let applied = f.op("task-refinement.reference-apply", json!({"operationId":"diag-apply1","version":2,"expectedCurrentPreviewVersion":2,"expectedContentHash":v2["contentHash"],"expectedTaskRevision":1})).unwrap();
+    let revision = applied["task"]["taskRevision"].as_i64().unwrap();
+    assert_eq!(revision, 2);
+    let saved = service.execute("task.get", &json!({"taskId":f.task})).unwrap();
+    assert!(saved["checklist"].as_array().unwrap().iter().any(|i| i["id"] == check["id"] && i["checked"] == true));
+    println!("first edit plus checked item: apply succeeded, task revision {}", revision);
+    task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.open",&json!({"operationId":"diag-reopen","taskId":f.task})).await.unwrap();
+    service.execute("task.checklist.update", &json!({"operationId":"diag-toggle2","taskId":f.task,"itemId":check["id"],"expectedTaskRevision":revision,"checked":false})).unwrap();
+    let prior = f.op("task-refinement.reference-version", json!({"version":2})).unwrap();
+    let mut edited2 = prior["fields"].clone();
+    edited2["title"] = json!("Second manual edit");
+    let v3 = f.op("task-refinement.reference-edit", json!({"operationId":"diag-edit2","version":2,"expectedCurrentPreviewVersion":2,"expectedContentHash":prior["contentHash"],"fields":edited2})).unwrap();
+    let current = f.op("task-refinement.reference-version", json!({"version":3})).unwrap();
+    let request = json!({"operationId":"diag-apply2","version":3,"expectedCurrentPreviewVersion":3,"expectedContentHash":v3["contentHash"],"expectedTaskRevision":current["taskRevision"]});
+    let second = f.op("task-refinement.reference-apply", request.clone()).unwrap();
+    assert_eq!(second["task"]["taskRevision"], 3);
+    assert_eq!(second["task"]["title"], "Second manual edit");
+    assert_eq!(f.op("task-refinement.reference-apply", request.clone()).unwrap(), second);
+    let mut duplicate = request;
+    duplicate["operationId"] = json!("diag-duplicate");
+    assert_eq!(f.op("task-refinement.reference-apply", duplicate).unwrap(), second);
+    let saved = service.execute("task.get", &json!({"taskId":f.task})).unwrap();
+    assert_eq!(saved["taskRevision"], 3);
+    assert!(saved["checklist"].as_array().unwrap().iter().any(|i| i["id"] == check["id"] && i["checked"] == false));
+    assert_eq!(current["taskRevision"], 1); // provenance remains immutable
+    let mut edited3 = current["fields"].clone();
+    edited3["title"] = json!("Third manual edit");
+    let v4 = f.op("task-refinement.reference-edit", json!({"operationId":"diag-edit3","version":3,"expectedCurrentPreviewVersion":3,"expectedContentHash":current["contentHash"],"fields":edited3})).unwrap();
+    let third = f.op("task-refinement.reference-apply", json!({"operationId":"diag-apply3","version":4,"expectedCurrentPreviewVersion":4,"expectedContentHash":v4["contentHash"],"expectedTaskRevision":1})).unwrap();
+    assert_eq!(third["task"]["taskRevision"], 4);
+    assert_eq!(third["task"]["title"], "Third manual edit");
+    let after = f.op("task-refinement.reference-version", json!({"version":4})).unwrap();
+    let mut stale_fields = after["fields"].clone();
+    stale_fields["title"] = json!("Must not overwrite independent edit");
+    let stale = f.op("task-refinement.reference-edit", json!({"operationId":"diag-edit4","version":4,"expectedCurrentPreviewVersion":4,"expectedContentHash":after["contentHash"],"fields":stale_fields})).unwrap();
+    service.execute("task.revision", &json!({"operationId":"diag-independent","taskId":f.task,"expectedTaskRevision":4,"patch":{"title":"Independent user change"}})).unwrap();
+    let err = f.op("task-refinement.reference-apply", json!({"operationId":"diag-stale","version":5,"expectedCurrentPreviewVersion":5,"expectedContentHash":stale["contentHash"],"expectedTaskRevision":1})).unwrap_err();
+    assert!(err.contains("head_conflict"), "{err}");
+    let saved = service.execute("task.get", &json!({"taskId":f.task})).unwrap();
+    assert_eq!(saved["title"], "Independent user change");
+    assert_eq!(saved["taskRevision"], 5);
+    let c = database::open(&f.db).unwrap();
+    assert_eq!(c.query_row("SELECT count(*) FROM refinement_proposal_decisions WHERE session_id=? AND decision='apply'", [&f.session], |r| r.get::<_, i64>(0)).unwrap(), 3);
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn reapplies_edited_capture_preview_to_its_promoted_task() {
+    use crate::application::task_service::TaskApplicationService;
+    let f = Fixture::new().await;
+    let c = database::open(&f.db).unwrap();
+    c.execute("INSERT INTO captures(id,text) VALUES('repeat-capture','Review approval')", []).unwrap();
+    c.execute("UPDATE refinement_sessions SET task_id=NULL,capture_id='repeat-capture' WHERE id=?", [&f.session]).unwrap();
+    drop(c);
+    let (_, _, _, server) = provider(&f, 1, false, false);
+    f.message("capture-repeat-message").await;
+    f.wait_jobs(1).await;
+    let current = f.op("task-refinement.reference-version", json!({"version":1})).unwrap();
+    assert!(current["taskRevision"].is_null());
+    let first = f.op("task-refinement.reference-apply", json!({"operationId":"capture-repeat-apply1","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":current["contentHash"]})).unwrap();
+    let task_id = first["task"]["id"].as_str().unwrap();
+    assert_eq!(task_id, "repeat-capture");
+    let task_revision = first["task"]["taskRevision"].as_i64().unwrap();
+    let service = TaskApplicationService::new(&f.db);
+    let before = service.execute("task.get", &json!({"taskId":task_id})).unwrap();
+    let item = &before["checklist"][0]["id"];
+    service.execute("task.checklist.update", &json!({"operationId":"capture-repeat-check","taskId":task_id,"itemId":item,"expectedTaskRevision":task_revision,"checked":true})).unwrap();
+    let mut fields = current["fields"].clone();
+    fields["title"] = json!("Edit after capture promotion");
+    let edited = f.op("task-refinement.reference-edit", json!({"operationId":"capture-repeat-edit","version":1,"expectedCurrentPreviewVersion":1,"expectedContentHash":current["contentHash"],"fields":fields})).unwrap();
+    let second = f.op("task-refinement.reference-apply", json!({"operationId":"capture-repeat-apply2","version":2,"expectedCurrentPreviewVersion":2,"expectedContentHash":edited["contentHash"]})).unwrap();
+    assert_eq!(second["task"]["id"], task_id);
+    assert_eq!(second["task"]["taskRevision"], task_revision + 1);
+    let saved = service.execute("task.get", &json!({"taskId":task_id})).unwrap();
+    assert_eq!(saved["title"], "Edit after capture promotion");
+    assert!(saved["checklist"].as_array().unwrap().iter().any(|i| i["id"] == *item && i["checked"] == true));
+    // Even without a Task revision advance, adding a relationship after Capture
+    // promotion must not be treated as the original empty hierarchy.
+    let mut c = database::open(&f.db).unwrap();
+    let tx = database::immediate_transaction(&mut c).unwrap();
+    let child = crate::adapters::sqlite::task_repository::create_task_tx(
+        &tx, &json!({"title":"Independent child","detail":"Child work"}), None, None, "2026-09-27",
+    ).unwrap();
+    tx.execute("INSERT INTO task_subtasks(child_task_id,parent_task_id,boundary_reason,created_at) VALUES(?,?,?,?)", params![child["id"].as_str().unwrap(),task_id,"New hierarchy","2026-09-27"]).unwrap();
+    tx.commit().unwrap();
+    let v2 = f.op("task-refinement.reference-version", json!({"version":2})).unwrap();
+    let mut fields = v2["fields"].clone();
+    fields["title"] = json!("Do not ignore hierarchy change");
+    let v3 = f.op("task-refinement.reference-edit", json!({"operationId":"capture-repeat-edit3","version":2,"expectedCurrentPreviewVersion":2,"expectedContentHash":v2["contentHash"],"fields":fields})).unwrap();
+    let error = f.op("task-refinement.reference-apply", json!({"operationId":"capture-repeat-apply3","version":3,"expectedCurrentPreviewVersion":3,"expectedContentHash":v3["contentHash"]})).unwrap_err();
+    assert_eq!(error, "context_revision_conflict");
+    server.join().unwrap();
+}

@@ -1262,6 +1262,47 @@ fn copy_bindings(
     tx.execute("INSERT INTO work_preview_references(id,preview_id,version,retrieval_request_hash,source_bundle_hash,document_id,document_version,section,chunk_index,metadata_json,role,claim_ids_json) SELECT lower(hex(randomblob(16))),preview_id,?,retrieval_request_hash,source_bundle_hash,document_id,document_version,section,chunk_index,metadata_json,role,claim_ids_json FROM work_preview_references WHERE preview_id=? AND version=?",params![next,preview,source]).map_err(|e|e.to_string())?;
     Ok(())
 }
+// Historical preview versions keep their original Task binding. A newer manual
+// edit may advance that binding only through a persisted successful Apply of
+// an ancestor in this exact preview/context, and only if no independent Task
+// revision has intervened. The operation receipt identifies the exact version,
+// including applications recorded before version-specific decision IDs existed.
+fn applied_ancestor_receipt(
+    tx: &Transaction<'_>,
+    session: &str,
+    preview: &str,
+    selected: i64,
+    context: i64,
+    task: &str,
+    current_revision: i64,
+) -> Result<Option<(i64, Value)>, String> {
+    let receipt: Option<(i64, String)> = tx.query_row(
+        "WITH RECURSIVE lineage(version) AS (
+            SELECT ?1
+            UNION ALL
+            SELECT v.derived_from_version FROM work_preview_versions v
+            JOIN lineage l ON l.version=v.version
+            WHERE v.preview_id=?2 AND v.derived_from_version<v.version
+        )
+        SELECT json_extract(o.result_json,'$.version'), o.result_json
+        FROM refinement_proposal_decisions d
+        JOIN task_assistance_operations o ON o.operation_id=d.operation_id
+        WHERE d.session_id=?3 AND d.draft_revision=?4 AND d.decision='apply'
+          AND (d.proposal_id='work-preview' OR d.proposal_id LIKE 'work-preview:%')
+          AND json_extract(d.result_json,'$.id')=?5
+          AND json_extract(d.result_json,'$.taskRevision')=?6
+          AND json_extract(o.result_json,'$.task.id')=?5
+          AND json_extract(o.result_json,'$.task.taskRevision')=?6
+          AND json_extract(o.result_json,'$.version') IN (SELECT version FROM lineage)
+        ORDER BY d.rowid DESC LIMIT 1",
+        params![selected, preview, session, context, task, current_revision],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional().map_err(|e| e.to_string())?;
+    receipt.map(|(version, result)| {
+        serde_json::from_str(&result).map(|result| (version, result)).map_err(|e| e.to_string())
+    }).transpose()
+}
+
 pub(crate) fn execute(
     db: &Path,
     vault_root: &Path,
@@ -1473,9 +1514,8 @@ pub(crate) fn execute(
                 .as_str()
                 .map(str::to_owned)
                 .or(task);
-            let expected = input["expectedTaskRevision"].as_i64();
-            if task.is_some() && (expected.is_none() || expected != stored["taskRevision"].as_i64())
-            {
+            let mut expected = input["expectedTaskRevision"].as_i64();
+            if task.is_some() && expected != stored["taskRevision"].as_i64() {
                 return Err("task_revision_conflict".into());
             }
             let latest:Option<String>=tx.query_row("SELECT id FROM task_assistance_jobs WHERE kind='refinement_response' AND subject_id=? ORDER BY rowid DESC LIMIT 1",[session],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
@@ -1489,13 +1529,20 @@ pub(crate) fn execute(
             }
             if let Some(task_id) = task.as_deref() {
                 let expected_hierarchy:Option<String>=tx.query_row("SELECT json_extract(j.input_json,'$.hierarchyContextHash') FROM work_preview_versions v JOIN ai_jobs_v2 j ON j.id=v.generation_job_id WHERE v.preview_id=? AND v.version=?",params![preview,actual],|r|r.get(0)).optional().map_err(|e|e.to_string())?.flatten();
-                if expected_hierarchy.is_some_and(|h| {
-                    super::super::task_hierarchy::context_hash(&tx, task_id)
-                        .ok()
-                        .as_ref()
-                        != Some(&h)
-                }) {
-                    return Err("context_revision_conflict".into());
+                if let Some(expected_hierarchy) = expected_hierarchy {
+                    let hierarchy = super::super::task_hierarchy::context(&tx, task_id)?;
+                    let current_hash = assistance::digest(&hierarchy.to_string());
+                    // A Capture has no hierarchy before its first Apply. Its
+                    // newly promoted Task has an empty hierarchy, which is the
+                    // same context, not an independent relationship change.
+                    // The applied-ancestor receipt below still proves promotion.
+                    let promoted_empty_hierarchy = stored["taskRevision"].is_null()
+                        && capture.is_some()
+                        && expected_hierarchy == assistance::digest("null")
+                        && hierarchy == json!({"parent":null,"siblings":[],"children":[]});
+                    if expected_hierarchy != current_hash && !promoted_empty_hierarchy {
+                        return Err("context_revision_conflict".into());
+                    }
                 }
             }
             for reference in list(&stored["references"])? {
@@ -1505,6 +1552,29 @@ pub(crate) fn execute(
                         .is_none_or(|v| v["source_hash"] != reference["documentVersion"])
                 {
                     return Err("reference_version_unavailable".into());
+                }
+            }
+            // Reapplying an edited draft is safe when the only revision advance was
+            // an earlier Apply from its own lineage. Checklist/log changes do not
+            // advance the Task definition revision and must stay intact.
+            if let Some(task_id) = task.as_deref() {
+                let current_revision: i64 = tx.query_row(
+                    "SELECT current_revision FROM tasks WHERE id=?", [task_id], |r| r.get(0),
+                ).map_err(|e| e.to_string())?;
+                if expected != Some(current_revision) {
+                    let Some((applied_version, receipt)) = applied_ancestor_receipt(
+                        &tx, session, &preview, actual, context, task_id, current_revision,
+                    )? else {
+                        return Err(format!("head_conflict: currentRevision={current_revision}"));
+                    };
+                    if applied_version == actual {
+                        // An already-adopted exact preview is a no-op, even when
+                        // the UI sends a new operation ID after reopening.
+                        assistance::record_operation(&tx, &operation, &receipt)?;
+                        tx.commit().map_err(|e| e.to_string())?;
+                        return Ok(receipt);
+                    }
+                    expected = Some(current_revision);
                 }
             }
             // Legacy versions keep their exact stored bytes/hash. Require an explicit
@@ -1539,7 +1609,14 @@ pub(crate) fn execute(
             tx.execute("UPDATE refinement_sessions SET state='completed',updated_at=CURRENT_TIMESTAMP WHERE id=?", [session]).map_err(|e|e.to_string())?;
             // Capture sessions retain their source identity; the existing decision record
             // resolves their promoted Task on subsequent refinement turns.
-            tx.execute("INSERT INTO refinement_proposal_decisions(id,session_id,draft_revision,proposal_id,decision,result_json,operation_id) VALUES(?,?,?,'work-preview','apply',?,?)",params![id(),session,context,result.to_string(),string(input,"operationId")?]).map_err(|e|e.to_string())?;
+            // Keep the original proposal ID for the first decision (legacy proposal
+            // filtering), then preserve a distinct decision for every edited version.
+            let first_decided: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM refinement_proposal_decisions WHERE session_id=? AND draft_revision=? AND proposal_id='work-preview')",
+                params![session, context], |r| r.get(0),
+            ).map_err(|e| e.to_string())?;
+            let proposal_id = if first_decided { format!("work-preview:{actual}") } else { "work-preview".to_owned() };
+            tx.execute("INSERT INTO refinement_proposal_decisions(id,session_id,draft_revision,proposal_id,decision,result_json,operation_id) VALUES(?,?,?,?,'apply',?,?)",params![id(),session,context,proposal_id,result.to_string(),string(input,"operationId")?]).map_err(|e|e.to_string())?;
             super::super::task_hierarchy::mark_refined(
                 &tx,
                 string(&result, "id")?,
