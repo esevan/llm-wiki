@@ -16,7 +16,7 @@ it('keeps chat, cited graph, reader and explicit new-document approval in the re
    else if(input.path==='/vault/browse')body={notes:[note,{...note,path:'quote.md',title:'Quote'}],folders:[]};
    else if(input.path.startsWith('/knowledge?'))body={path:note.path,markdown:'# Finance policy\n\nWritten approval required.',source_hash:'r1',canonical_locale:'original',served_locale:'original',translated:false};
    else if(input.path==='/wiki/turn'){const v=JSON.parse(input.body!);const t=chat(v.turnId,v.message,v.mode==='add');sent.push(t);body=t;}
-   else if(input.path==='/wiki/save'){const v=JSON.parse(input.body!);const t=sent.find(x=>x.id===v.turnId)!;body={path:'Knowledge/Wiki Chat/new.md',result:t.result,indexed:true};}
+   else if(input.path==='/wiki/save'){const v=JSON.parse(input.body!);const t=sent.find(x=>x.id===v.turnId)!;body={path:'Knowledge/Add-ons/Finance policy/Wait for approval.md',result:t.result,indexed:true};}
    return {ok:true,status:200,json:async()=>body};
  });
  window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
@@ -33,7 +33,7 @@ it('keeps chat, cited graph, reader and explicit new-document approval in the re
  await screen.findAllByText('New knowledge · preview');
  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/save'}));
  fireEvent.click(screen.getByRole('button',{name:'Add to Wiki'}));
- await screen.findAllByText('Knowledge/Wiki Chat/new.md');
+ await screen.findAllByText('Knowledge/Add-ons/Finance policy/Wait for approval.md');
  expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/save',body:expect.stringContaining('Wait for approval')}));
  fireEvent.click(screen.getByRole('tab',{name:'Search'}));
  expect(screen.getByRole('tab',{name:'Search'})).toHaveAttribute('aria-selected','true');
@@ -146,4 +146,24 @@ it('preserves a Korean draft across tabs and failed sends without resending duri
  await waitFor(()=>expect(input).toHaveValue(''));
  expect(requests[2].turnId).not.toBe(requests[1].turnId);
  expect(requests[2].message).toBe('수정한 질문');
+});
+
+it('copies exactly the chosen answer Markdown and handles clipboard errors',async()=>{
+ const first=chat('first','First question');
+ first.result.answer='**First answer** [S1]\n\n```mermaid\nflowchart LR\n A --> B\n```';
+ const second=chat('second','Second question');
+ const request=vi.fn(async(input:{path:string})=>({ok:true,status:200,json:async()=>input.path==='/wiki/chats'?{sessions:[{id:'session',title:'First question',updatedAt:'2026-12-30'}]}:input.path.startsWith('/wiki/chats?')?{turns:[first,second]}:input.path==='/vault/browse'?{notes:[],folders:[]}:{} }));
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ const clipboard=vi.fn(async(value:string)=>{void value;});clipboard.mockRejectedValueOnce(new Error('Unavailable'));
+ const original=Object.getOwnPropertyDescriptor(navigator,'clipboard');
+ Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:clipboard}});
+ try{
+   render(<WikiView active/>);await screen.findByText('First question',{selector:'.wiki-user'});
+   const buttons=screen.getAllByRole('button',{name:'Copy answer'});
+   expect(buttons).toHaveLength(2);
+   fireEvent.click(buttons[0]);await screen.findByText('Copy failed');
+   fireEvent.click(buttons[0]);await screen.findByText('Copied');
+   expect(clipboard).toHaveBeenLastCalledWith(first.result.answer);
+   fireEvent.click(buttons[1]);await waitFor(()=>expect(clipboard).toHaveBeenLastCalledWith(second.result.answer));
+ }finally{if(original)Object.defineProperty(navigator,'clipboard',original);else Reflect.deleteProperty(navigator,'clipboard');}
 });

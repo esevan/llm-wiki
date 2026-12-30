@@ -38,7 +38,9 @@ The agent receives the device's local date and timestamp with UTC offset, the co
 
 ![New knowledge proposal with dotted candidate links](images/wiki-chat-add.en.png)
 
-Add a fact or decision in chat or select Add knowledge. Review or edit the proposed note. **Add to Wiki** creates a new Markdown file under `Knowledge/Wiki Chat/`, preserves the original user input and links to existing notes, and refreshes the search index. Existing original files are not modified.
+Add a fact or decision in chat or select Add knowledge. Review or edit the proposed note. **Add to Wiki** creates a new Markdown file under `Knowledge/Add-ons/<topic>/<title>.md`, preserves the original user input and links to existing notes, and refreshes the search index. Existing original files are not modified.
+
+The topic comes from the first linked source’s existing category (or its title for root notes); unlinked additions use General. IDs remain in metadata only, and duplicate titles receive a numeric suffix. Existing saved paths are preserved. The Copy answer button copies just the selected answer as Markdown, including diagrams and citation markers.
 
 ## Evaluation
 

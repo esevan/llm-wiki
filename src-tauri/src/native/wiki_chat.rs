@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Component, Path, PathBuf},
 };
 use uuid::Uuid;
@@ -911,13 +911,15 @@ fn persist_answer(
     tx.commit().map_err(|e| e.to_string())?;
     Ok(notification_id)
 }
-fn safe_dir(root: &Path) -> Result<PathBuf, String> {
+fn safe_dir(root: &Path, segments: &[&str]) -> Result<PathBuf, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut dir = root.clone();
-    for segment in ["Knowledge", "Wiki Chat"] {
+    for segment in segments {
         dir.push(segment);
-        if !dir.exists() {
-            fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        match fs::create_dir(&dir) {
+            Ok(()) => {},
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {},
+            Err(error) => return Err(error.to_string()),
         }
         let meta = fs::symlink_metadata(&dir).map_err(|e| e.to_string())?;
         if !meta.is_dir()
@@ -964,13 +966,60 @@ fn create_exclusive(dir: &Path, name: &str, content: &str) -> Result<(), String>
     let _ = fs::remove_file(temp);
     result
 }
+// Group supplementary notes by the first grounded source's existing topic.
+fn addon_topic(draft: &Value) -> String {
+    let Some(link) = draft["links"].as_array().and_then(|links| links.first()) else {
+        return "General".into();
+    };
+    let path = Path::new(link["path"].as_str().unwrap_or(""));
+    let parts: Vec<&str> = path.iter().filter_map(|part| part.to_str()).collect();
+    let topic = match parts.as_slice() {
+        ["Knowledge", "Add-ons", topic, .., _] => Some(*topic),
+        ["Knowledge", "Wiki Chat", ..] => None,
+        ["Knowledge", topic, .., _] => Some(*topic),
+        [folder, .., _] if *folder != "Knowledge" => Some(*folder),
+        _ => None,
+    };
+    let title = link["title"].as_str().or_else(|| path.file_stem().and_then(|name| name.to_str())).unwrap_or("General");
+    super::document_filename::stem(topic.unwrap_or(title), "General")
+}
+
+// The turn ID remains in frontmatter for provenance and interrupted-save
+// recovery, rather than leaking into the human-readable path.
+fn addon_filename(dir: &Path, title: &str, turn_id: &str, content: &str) -> Result<String, String> {
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().is_ok_and(|kind| kind.is_file())
+            || entry.path().extension().and_then(|v| v.to_str()) != Some("md") {
+            continue;
+        }
+        // Only inspect the bounded frontmatter prefix of other notes.
+        let mut prefix = Vec::new();
+        fs::File::open(entry.path()).and_then(|f| f.take(8192).read_to_end(&mut prefix)).map_err(|e| e.to_string())?;
+        let prefix = String::from_utf8_lossy(&prefix);
+        let mut lines = prefix.lines();
+        if lines.next() != Some("---") { continue; }
+        let front = lines.take_while(|line| *line != "---").collect::<Vec<_>>().join("\n");
+        let Ok(meta) = serde_yaml::from_str::<Value>(&front) else { continue; };
+        if meta["wiki_chat_turn"] != turn_id { continue; }
+        if super::vault_navigation::bounded_read(&entry.path(), content.len() as u64).is_ok_and(|bytes| bytes == content.as_bytes()) {
+            return entry.file_name().into_string().map_err(|_| "invalid Wiki filename".into());
+        }
+        return Err("Wiki add-on already exists with different content; original preserved".into());
+    }
+    let stem = super::document_filename::stem(title, "Additional knowledge");
+    super::document_filename::available(dir, &stem).map_err(|e| e.to_string())?
+        .file_name().and_then(|name| name.to_str()).map(str::to_owned).ok_or("invalid Wiki filename".into())
+}
 fn save(app: &NativeApplication, key: &str, input: &Value) -> Result<Value, String> {
     let turn_id = id(input, "turnId")?;
-    let conn = database::open(&app.db_path)?;
-    let row=conn.query_row("SELECT user_message,created_at,result_json,saved_path FROM wiki_chat_turns WHERE vault_key=? AND turn_id=?",params![key,turn_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?))).optional().map_err(|e|e.to_string())?.ok_or("Wiki turn not found")?;
+    let mut conn = database::open(&app.db_path)?;
+    let tx = database::immediate_transaction(&mut conn)?;
+    let row=tx.query_row("SELECT user_message,created_at,result_json,saved_path FROM wiki_chat_turns WHERE vault_key=? AND turn_id=?",params![key,turn_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?))).optional().map_err(|e|e.to_string())?.ok_or("Wiki turn not found")?;
     let (user, created, raw, saved) = row;
     let mut result: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     if let Some(path) = saved {
+        tx.commit().map_err(|e| e.to_string())?;
         drop(conn);
         let indexed = vault::index(&app.db_path, &app.vault, &app.semantic, true, false).is_ok();
         return Ok(json!({"path":path,"result":result,"indexed":indexed}));
@@ -1011,17 +1060,31 @@ fn save(app: &NativeApplication, key: &str, input: &Value) -> Result<Value, Stri
             path
         ));
     }
-    let filename = format!("wiki-{turn_id}.md");
-    let relative = format!("Knowledge/Wiki Chat/{filename}");
     let quoted = user
         .lines()
         .map(|s| format!("> {s}"))
         .collect::<Vec<_>>()
         .join("\n");
-    let meta=serde_yaml::to_string(&json!({"title":title,"type":"wiki_chat_knowledge","created":created,"wiki_chat_turn":turn_id})).map_err(|e|e.to_string())?;
-    let content=format!("---\n{meta}---\n\n# {title}\n\n{body}\n\n## Original user input\n\n{quoted}\n\n## Related notes\n\n{}\n",links.join("\n"));
-    let dir = safe_dir(&app.vault)?;
-    create_exclusive(&dir, &filename, &content)?;
+    let render = |kind: &str| -> Result<String, String> {
+        let meta=serde_yaml::to_string(&json!({"title":title,"type":kind,"created":created,"wiki_chat_turn":turn_id})).map_err(|e|e.to_string())?;
+        Ok(format!("---\n{meta}---\n\n# {title}\n\n{body}\n\n## Original user input\n\n{quoted}\n\n## Related notes\n\n{}\n",links.join("\n")))
+    };
+    // Never rename previously saved documents or orphan an interrupted legacy
+    // save: their existing paths may already be referenced from other notes.
+    let legacy_name = format!("wiki-{turn_id}.md");
+    let legacy_path = format!("Knowledge/Wiki Chat/{legacy_name}");
+    let relative = if app.vault.join(&legacy_path).symlink_metadata().is_ok() {
+        let dir = safe_dir(&app.vault, &["Knowledge", "Wiki Chat"])?;
+        create_exclusive(&dir, &legacy_name, &render("wiki_chat_knowledge")?)?;
+        legacy_path
+    } else {
+        let topic = addon_topic(&draft);
+        let dir = safe_dir(&app.vault, &["Knowledge", "Add-ons", &topic])?;
+        let content = render("knowledge_add_on")?;
+        let filename = addon_filename(&dir, title, &turn_id, &content)?;
+        create_exclusive(&dir, &filename, &content)?;
+        format!("Knowledge/Add-ons/{topic}/{filename}")
+    };
     let paths = result["graph"]["nodes"]
         .as_array()
         .into_iter()
@@ -1032,11 +1095,12 @@ fn save(app: &NativeApplication, key: &str, input: &Value) -> Result<Value, Stri
     result["graph"] = graph(&app.vault, Some(&app.db_path), &paths)?;
     result["draft"]["title"] = json!(title);
     result["draft"]["body"] = json!(body);
-    conn.execute(
+    tx.execute(
         "UPDATE wiki_chat_turns SET saved_path=?,result_json=? WHERE vault_key=? AND turn_id=?",
         params![relative, result.to_string(), key, turn_id],
     )
     .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     drop(conn);
     let indexed = vault::index(&app.db_path, &app.vault, &app.semantic, true, false).is_ok();
     Ok(json!({"path":relative,"result":result,"indexed":indexed}))
@@ -1236,11 +1300,15 @@ mod tests {
             result.body["result"]["citations"].as_array().unwrap().len(),
             2
         );
-        assert!(!app.vault.join("Knowledge/Wiki Chat").exists());
+        assert!(!app.vault.join("Knowledge/Add-ons").exists());
         let save_result = execute(&app, "wiki.save", &json!({"turnId":id})).await;
         assert_eq!(save_result.status, 200, "{}", save_result.body);
         assert_eq!(fs::read(app.vault.join("policy.md")).unwrap(), before);
         let path = save_result.body["path"].as_str().unwrap();
+        assert!(path.starts_with("Knowledge/Add-ons/"));
+        assert!(path.ends_with("/Wait for approval.md"));
+        assert!(!path.contains(&id));
+        assert!(!app.vault.join("Knowledge/Wiki Chat").exists());
         assert!(fs::read_to_string(app.vault.join(path))
             .unwrap()
             .contains("Original user input"));
@@ -1601,6 +1669,41 @@ mod tests {
         }
     }
     #[test]
+    fn addon_paths_follow_source_topic_and_preserve_unicode() {
+        assert_eq!(addon_topic(&json!({"links":[]})), "General");
+        assert_eq!(addon_topic(&json!({"links":[{"path":"Knowledge/Engineering/Rust.md","title":"Rust"}]})), "Engineering");
+        assert_eq!(addon_topic(&json!({"links":[{"path":"Knowledge/Add-ons/Engineering/Extra.md","title":"Extra"}]})), "Engineering");
+        assert_eq!(addon_topic(&json!({"links":[{"path":"Architecture/Agent.md","title":"Agent"}]})), "Architecture");
+        assert_eq!(addon_topic(&json!({"links":[{"path":"policy.md","title":"회의: 정책"}]})), "회의 정책");
+    }
+    #[test]
+    fn addon_titles_are_unique_and_retries_do_not_overwrite() {
+        let (_tmp, app, _) = fixture(None);
+        let key = root_key(&app.vault).unwrap();
+        let dir = safe_dir(&app.vault, &["Knowledge", "Add-ons", "General"]).unwrap();
+        fs::write(dir.join("회의 메모.md"), "user original").unwrap();
+        let session = Uuid::new_v4().to_string();
+        let result = json!({"answer":"Test answer","citations":[],"queries":[],"draft":{"title":"회의: 메모","body":"결정 내용","links":[]},"graph":{"nodes":[],"edges":[]}});
+        let first = Uuid::new_v4().to_string();
+        let second = Uuid::new_v4().to_string();
+        for id in [&first,&second] {
+            persist_answer(&app, &key, AnswerRecord { session:&session, turn_id:id, message:"질문", mode:"add", created:"2026-12-30T19:00:00Z", result:&result }, "ko").unwrap();
+        }
+        let one = save(&app,&key,&json!({"turnId":first})).unwrap();
+        assert_eq!(one["path"], "Knowledge/Add-ons/General/회의 메모 (2).md");
+        let retry = save(&app,&key,&json!({"turnId":first})).unwrap();
+        assert_eq!(retry["path"],one["path"]);
+        let two = save(&app,&key,&json!({"turnId":second})).unwrap();
+        assert_eq!(two["path"], "Knowledge/Add-ons/General/회의 메모 (3).md");
+        assert_eq!(fs::read_to_string(dir.join("회의 메모.md")).unwrap(),"user original");
+        let saved=fs::read_to_string(app.vault.join(one["path"].as_str().unwrap())).unwrap();
+        assert!(saved.contains("type: knowledge_add_on"));
+        assert!(saved.contains(&first));
+        // Simulate an interruption after the file was written but before DB commit.
+        assert_eq!(addon_filename(&dir,"회의: 메모",&first,&saved).unwrap(),"회의 메모 (2).md");
+        assert!(addon_filename(&dir,"회의: 메모",&first,"different content").is_err());
+    }
+    #[test]
     fn evidence_scope_and_original_preservation() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("vault");
@@ -1610,7 +1713,7 @@ mod tests {
         fs::write(root.join("hidden.md"), "# Hidden").unwrap();
         let g = graph(&root, None, &["a.md".into()]).unwrap();
         assert_eq!(g["edges"], json!([{"from":"a.md","to":"b.md"}]));
-        let dir = safe_dir(&root).unwrap();
+        let dir = safe_dir(&root, &["Knowledge", "Add-ons", "General"]).unwrap();
         create_exclusive(&dir, "wiki-1.md", "new").unwrap();
         assert!(create_exclusive(&dir, "wiki-1.md", "overwrite").is_err());
         assert_eq!(fs::read_to_string(dir.join("wiki-1.md")).unwrap(), "new");

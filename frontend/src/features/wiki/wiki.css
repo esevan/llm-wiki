@@ -32,6 +32,7 @@
 .wiki-turn{padding:0 0 28px;margin:0 0 24px;border-bottom:var(--border-default);overflow-wrap:anywhere}
 .wiki-user{margin:0 0 24px auto;max-width:85%;width:fit-content;background:var(--color-bg-muted);border-radius:12px;padding:14px 18px;line-height:1.65;font-weight:650;white-space:pre-wrap;overflow-wrap:anywhere}
 .wiki-answer-head{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:10px;color:var(--color-accent-teal)}
+.wiki-answer-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px}
 .wiki-answer-head button{font-size:12px;color:var(--color-text-muted);border:0}
 .wiki-answer-head button[aria-pressed=true]{color:var(--color-accent-teal);background:var(--color-accent-teal-subtle)}
 .wiki-query-trace{margin:0 0 12px;padding:8px 12px;background:var(--color-bg-elevated);border:var(--border-default);border-radius:9px}
