@@ -49,7 +49,8 @@ it('CB-037 routes rendered notification open and dismiss controls through their 
   document.body.innerHTML = '<section id="alert-list"><article data-notification-id="note"><button id="open" data-notification-action="open" data-job-id="job"></button><button id="dismiss" data-notification-action="dismiss"></button></article></section>';
   const api = vi.fn().mockResolvedValue({}), refresh = vi.fn().mockResolvedValue(undefined), open = vi.fn().mockResolvedValue(undefined);
   const handler = line(jobs, "$('#alert-list').onclick").match(/\$\('#alert-list'\)\.onclick=async event=>\{.*?\};/)?.[0];
-  new Function('$', 'api', 'refreshNotifications', 'openJobResult', handler!)($, api, refresh, open);
+  const notificationItems = [{ id: 'note', job_id: 'job', kind: 'completion_review' }];
+  new Function('$', 'api', 'refreshNotifications', 'openJobResult', 'notificationItems', handler!)($, api, refresh, open, notificationItems);
   document.querySelector<HTMLButtonElement>('#open')!.click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(api).toHaveBeenCalledWith('/notifications/note/read', { method: 'POST' });
