@@ -57,3 +57,26 @@ shows a first-person Knowledge article based on the organizer’s work log
 and the Codex quote comparison, plus an example revision conversation
 that requests missing evidence rather than asserting it. The published
 body shown in `vault` matches the article in `archive`.
+
+## Reproduce the README Wiki chat and popup
+
+The `tour-lunch-chat.*.png` and `tour-lunch-popup.*.png` captures use the
+current React Wiki view with the lunch scenario in
+`frontend/src/test/wikiReview.fixture.tsx`. The former shows cited sources
+and the graph; the latter shows Task context and an unsaved work-log proposal.
+No provider or native data is accessed. Bundle the isolated fixture and serve it:
+
+```sh
+mkdir -p .tmp/wiki-tour
+node_modules/.bin/esbuild frontend/src/test/wikiReview.fixture.tsx \
+  --bundle --format=iife --outfile=.tmp/wiki-tour/review.js \
+  --loader:.woff2=dataurl --loader:.woff=dataurl --loader:.ttf=dataurl \
+  --define:process.env.NODE_ENV='"production"'
+printf '%s' '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="review.css"><div id="root"></div><script src="review.js"></script>' > .tmp/wiki-tour/index.html
+python3 -m http.server 5194 --bind 127.0.0.1 --directory .tmp/wiki-tour
+```
+
+Using the macOS renderer above, open `http://127.0.0.1:5194/?lang=en&lunch=1`
+(or `lang=ko`) at 1280 × 900 for the full chat. Add `&popup=1` and use
+1100 × 900 for the popup. Visually review the four screenshots before saving
+them under `docs/features/images/`.

@@ -2,13 +2,13 @@
 
 **English** | [한국어](README.ko.md)
 
-LLM Wiki is a local-first desktop workbench. Capture an idea, turn it into a Task, resume with the same context, and publish the result as portable Markdown when you're ready.
+LLM Wiki is a local-first desktop workbench. Capture an idea, turn it into a Task, resume with the same context, ask AI across Tasks and linked knowledge, and publish the result as portable Markdown when you're ready.
 
 ![Workbench with the lunch request screenshot attached to a Capture and other Tasks visible](docs/features/images/tour-lunch-capture.en.jpg)
 
 [Current interface and screenshots](docs/features/visual-guide.md) · [All feature guides](docs/features/README.md) · [Product principles](docs/product-spirit.md)
 
-## From a screenshot to a weekly report
+## From a screenshot to reusable knowledge
 
 Follow one example: **arrange lunch for a 30-person team workshop**.
 The screenshots use the app’s UI with sample Tasks, Vault notes, and AI results.
@@ -17,28 +17,30 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 2. **Organize and refine.** After automatic organization produces a readable Capture, ask AI to add the headcount, two delivery times, and dietary requests to the completion criteria. Review the result and start work.
 
    ![Task preview with completion criteria, the refinement conversation, and Start work](docs/features/images/tour-lunch-refine.en.jpg)
-3. **Record the work.** Add the organizer’s delivery confirmation and screenshot to Work Log. Then use Codex from Sessions to compare two catering quotes without placing an order. The run leaves a linked Work Log entry you can inspect.
+3. **Ask AI without leaving your Task.** Select **Wiki AI** from Task detail (or **AI chat** in the sidebar from any screen). Ask what to do next or attach a confirmation screenshot and request a Work Log entry. The popup uses the current Task context; review the proposed entry and select **Add to work log** to save it. Close the popup or open it in Wiki to continue the same conversation, including drafts, attachments and any answer in progress.
+
+   ![AI chat popup showing the current workshop lunch Task, recommended next action and reviewable Work Log proposal](docs/features/images/tour-lunch-popup.en.png)
+4. **Record the work.** The organizer’s delivery confirmation and screenshot can also be added directly to Work Log. Use Codex from Sessions to compare two catering quotes without placing an order. The run leaves a linked Work Log entry you can inspect.
 
    ![Task Work Log with a manually added delivery confirmation and attached screenshot](docs/features/images/tour-lunch-work.en.jpg)
-4. **Complete the Task.** Record the confirmed delivery times in Review and mark the task complete.
-5. **Archive as Knowledge.** In Review, generate a private Knowledge draft from the completed task. Check how the draft describes the decision, what Codex reported, and what is still unconfirmed. Publish the reusable lunch ordering note. Open **Wiki → Folders** to find the published note linked to the completed Task.
+5. **Complete the Task.** Record the confirmed delivery times in Review and mark the task complete.
+6. **Archive as Knowledge.** In Review, generate a private Knowledge draft from the completed task. Review the delivery decision, evidence and Codex quote comparison. Publish the reusable lunch ordering note. Open **Wiki → Folders** to find the published note linked to the completed Task.
 
    ![Published Knowledge in Review, with the decision, quote comparison, and an AI reply asking for missing dietary evidence](docs/features/images/tour-lunch-archive.en.jpg)
 
    ![Published lunch ordering checklist open in the Vault](docs/features/images/tour-lunch-vault.en.jpg)
-6. **Generate and edit the report.** In Reports, select the completed Task and create a weekly draft. Edit a section or review an AI cleanup before saving. Reopen it under Recent reports. The private draft is saved to `Reports/Drafts/`, not indexed as Knowledge.
+7. **Reuse knowledge through Wiki AI chat.** Open **Wiki → AI chat** and ask what to reuse for the next workshop. The agent searches the Vault and Task activity according to the selected scopes. Select a citation to read the source and see its highlighted links in the graph; ask about recent work by date. To capture a new lesson, review **Add to Wiki** and save a linked add-on note without overwriting the original.
 
-   ![Reports section editor with the saved draft open for revision](docs/features/images/tour-lunch-edit.en.jpg)
+   ![Wiki AI chat answering a workshop lunch question with cited notes and the linked document graph](docs/features/images/tour-lunch-chat.en.png)
 
 <details>
-<summary>See automatic organization, Codex's log, completion, and report generation</summary>
+<summary>See automatic organization, Codex's log, and completion</summary>
 
 | Checkpoint | App screen |
 | --- | --- |
 | The Capture has been organized; the original is preserved. | ![Organized Capture in Workbench](docs/features/images/tour-lunch-distill.en.jpg) |
 | The saved Codex run has a linked Work Log entry. | ![Codex result in the Task Work Log](docs/features/images/tour-lunch-codex.en.jpg) |
 | Enter final evidence before completing the Task. | ![Task Review with final evidence entered](docs/features/images/tour-lunch-complete.en.jpg) |
-| Select the completed Task and create the weekly draft. | ![Report builder and the generated draft](docs/features/images/tour-lunch-report.en.jpg) |
 
 </details>
 
@@ -48,7 +50,8 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 | --- | --- |
 | **Workbench** | Capture an idea or register a Task. Open a Task to refine it, log work, manage sessions, and review completion. |
 | **Compass** | Set goals and browse the full completed Task history. |
-| **Wiki** | Chat with your linked knowledge, open cited documents and their graph, add independent notes, or browse Search/MOC/Folders. |
+| **Wiki** | Chat with your linked knowledge and Task activity, inspect citations and their graph, add independent notes, or browse Search/MOC/Folders. |
+| **AI chat (popup)** | Open the same Wiki chat anywhere; launch from a Task to ask about its current context and review proposed Work Log entries. |
 | **Notepad** | Save a quick memo with Enter, paste screenshots at the cursor, and find or edit recent notes by date. |
 | **Reports** | Select Tasks, set a reporting period and tone, then review the draft before sharing. |
 | **AI setup** | Choose the Vault, configure the provider and model routing, and manage scoped chat connections. |

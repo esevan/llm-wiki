@@ -8,7 +8,7 @@ The main workspace captures show the point-color update; Task and Knowledge capt
 
 ## 1. Capture an idea or register a Task
 
-The sidebar opens **Workbench**, **Compass**, **Search vault**, **Notepad**, **Reports**, and **AI setup**. Workbench saves the input as a Capture or registers it as a Task.
+The sidebar opens **Workbench**, **Compass**, **Wiki**, **Notepad**, **Reports**, and **AI setup**. Workbench saves the input as a Capture or registers it as a Task.
 Active Tasks, recent completions and held work remain accessible from the board.
 **Focus active work** gives current work more space.
 
@@ -52,7 +52,15 @@ English in a Korean fixture. Product labels and authored fixture text use the st
 See [Task work sessions](task-work-sessions.md) and
 [Task lineage and Knowledge](lineage-knowledge-layer.md).
 
-## 4. Revise Knowledge before publication
+## 4. Ask AI while staying in your work
+
+Open **AI chat** from the sidebar or **Wiki AI** from Task detail. The popup shares the full Wiki conversation, including attachments, drafts and responses in progress. Ask for a next action, attach evidence, or request a Work Log proposal. Review and explicitly save the entry; chat itself does not write the record.
+
+![Task-context AI chat popup and reviewed work-log proposal](images/tour-lunch-popup.en.png)
+
+See [Wiki chat and linked knowledge](wiki-chat.md).
+
+## 5. Revise Knowledge before publication
 
 After completion, Review shows a private Knowledge draft and a separate revision
 conversation. Ask for a bounded correction; the request in the image is still unsent.
@@ -74,9 +82,17 @@ See [Evidence-bound Knowledge drafts](knowledge-distillation.md),
 [Reviewed Knowledge archive](knowledge-archive.md) and
 [Completion and Knowledge](completion-writeback-archive.md).
 
-## 5. Open Vault notes, edit a memo, or draft a report
+## 6. Ask Wiki AI and inspect its sources
 
-**Search vault → Folders** opens saved Markdown next to the folder tree. **Notepad** puts date-grouped notes on the left and editable tabs above the writing area. **Reports** keeps drafting and recent reports side by side when the window is wide enough.
+**Wiki → AI chat** searches linked Vault notes and Task activity within the selected scopes. Click a citation to read the source and highlight connected notes in the graph. Save new facts as independent linked add-ons after review. Open the same conversation in the popup from another screen.
+
+![Wiki AI chat with cited lunch ordering knowledge and source graph](images/tour-lunch-chat.en.png)
+
+The two Wiki chat captures use current React UI with synthetic lunch examples in macOS WebKit (2026-12-30).
+
+## 7. Open Vault notes, edit a memo, or draft a report
+
+**Wiki → Folders** opens saved Markdown next to the folder tree. **Notepad** puts date-grouped notes on the left and editable tabs above the writing area. **Reports** keeps drafting and recent reports side by side when the window is wide enough.
 
 ![Vault folder tree beside the Markdown reader](images/accent-search.en.jpg)
 
