@@ -31,7 +31,7 @@
 dialog.ai-diagram-dialog { width: fit-content; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow: auto; padding: var(--space-4); border: var(--border-default); border-radius: var(--radius-card); background: var(--color-bg-surface); color: var(--color-text-primary); }
 .ai-diagram-dialog::backdrop { background: var(--color-overlay-ink); }
 .ai-diagram-dialog button { display: block; margin: 0 0 var(--space-3) auto; }
-.ai-diagram-dialog img { display: block; max-width: none; min-width: min(480px, 78vw); width: auto; height: auto; margin: auto; cursor: zoom-out; }
+.ai-diagram-dialog img { display: block; max-width: min(100%, calc(100vw - 64px)); min-width: 0; width: auto; height: auto; margin: auto; cursor: zoom-out; }
 .refinement-panel .message .ai-content { margin-top: var(--space-2); }
 .refinement-panel .message .ai-content strong { display: inline; font-size: inherit; }
 .refinement-panel .message .ai-content p { white-space: normal; }
