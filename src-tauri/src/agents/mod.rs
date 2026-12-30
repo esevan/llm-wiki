@@ -638,6 +638,14 @@ impl AgentController {
         let tools:Vec<Value>=tools.into_iter().filter(|spec|spec["function"]["name"].as_str().is_some_and(|name|contract.tool_available(name,enabled_scopes.as_deref()))).collect();
         if tools.is_empty() { return Err("no tools enabled for operation".into()); }
         let mut messages = body["messages"].as_array().cloned().ok_or("agent messages missing")?;
+        let initial_images = handler.initial_images();
+        if !initial_images.is_empty() {
+            let user = messages.last_mut().ok_or("agent user message missing")?;
+            let text = user["content"].as_str().ok_or("agent user text missing")?;
+            let mut parts = vec![json!({"type":"text","text":text})];
+            parts.extend(initial_images.into_iter().map(|url| json!({"type":"image_url","image_url":{"url":url}})));
+            user["content"] = json!(parts);
+        }
         let mut calls = 0usize;
         let mut format_retry_used = false;
         let mut format_retry_only = false;
@@ -893,6 +901,7 @@ impl AgentController {
 /// A domain owns its read-only tools and authoritative final validation.
 /// The generic controller owns the bounded retry and never knows the domain shape.
 pub(crate) trait ToolLoopHandler {
+    fn initial_images(&self)->Vec<String> {Vec::new()}
     fn enabled_tool_scopes(&self)->Option<Vec<&'static str>> {None}
     fn dispatch(&mut self, name: &str, args: Value) -> Result<(Value, Vec<String>), String>;
     fn validate_final(&mut self, value: Value) -> Result<Value, String> { Ok(value) }
@@ -928,7 +937,7 @@ mod tests {
     #[test]
     fn task_contract_declares_tool_capabilities_and_scopes() {
         let contract=contracts::get("wiki_chat",1).unwrap();
-        assert_eq!(contract.supported_tools.len(),5);
+        assert_eq!(contract.supported_tools.len(),6);
         assert!(contract.tool_available("search_wiki",Some(&["wiki"])));
         assert!(!contract.tool_available("search_wiki",Some(&["tasks"])));
         assert!(contract.tool_available("search_tasks",Some(&["tasks"])));

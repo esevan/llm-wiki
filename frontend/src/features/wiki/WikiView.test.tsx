@@ -167,3 +167,40 @@ it('copies exactly the chosen answer Markdown and handles clipboard errors',asyn
    fireEvent.click(buttons[1]);await waitFor(()=>expect(clipboard).toHaveBeenLastCalledWith(second.result.answer));
  }finally{if(original)Object.defineProperty(navigator,'clipboard',original);else Reflect.deleteProperty(navigator,'clipboard');}
 });
+
+it('moves the same draft and pending conversation between popup and full Wiki, and saves a proposed log only on approval',async()=>{
+ const proposal={taskId:'task-1',taskTitle:'Sync platform',taskRevision:3,body:'I reviewed the pipeline.'};
+ let release!:(value:WikiTurn)=>void;
+ const request=vi.fn(async(input:{path:string;body?:string})=>{
+   let body:unknown={};
+   if(input.path==='/wiki/chats')body={sessions:[]};
+   else if(input.path==='/vault/browse')body={notes:[],folders:[]};
+   else if(input.path==='/wiki/turn')body=await new Promise<WikiTurn>(r=>release=r);
+   else if(input.path==='/wiki/log/save')body={workLog:{...proposal,savedEntryId:'log-1'}};
+   return {ok:true,status:200,json:async()=>body};
+ });
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ const context={view:'workbench',taskId:'task-1',taskTitle:'Sync platform'};
+ const view=render(<WikiView active={false} popup screenContext={context}/>);
+ await screen.findByText('Talk to your Wiki');
+ const input=screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'});
+ fireEvent.change(input,{target:{value:'Record my review'}});
+ const attachment=new File(['Test report'],'report.txt',{type:'text/plain'});
+ fireEvent.change(document.querySelector('[data-control="wiki-attachment-input"]')!,{target:{files:[attachment]}});
+ await screen.findByText('report.txt');
+ view.rerender(<WikiView active popup={false} screenContext={context} expandRevision={1}/>);
+ expect(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'})).toBe(input);
+ expect(input).toHaveValue('Record my review');
+ fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/turn',body:expect.stringContaining('"taskId":"task-1"')})));
+ const req=request.mock.calls.find(([x])=>x.path==='/wiki/turn')![0];
+ const submitted=JSON.parse(req.body!);
+ expect(submitted.attachments[0].data).toBe(btoa('Test report'));
+ view.rerender(<WikiView active={false} popup screenContext={context} expandRevision={1}/>);
+ await act(async()=>release({...chat(submitted.turnId,'Record my review'),result:{...chat('','').result,workLog:proposal,attachments:submitted.attachments}}));
+ await screen.findByText('Work log · preview');
+ expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/log/save'}));
+ fireEvent.click(screen.getByRole('button',{name:'Add to work log'}));
+ await screen.findByText('Saved to work log');
+ expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/log/save',body:JSON.stringify({turnId:submitted.turnId})}));
+});

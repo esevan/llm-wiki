@@ -698,9 +698,10 @@ export function TaskDetail({
           <h2 ref={headingRef} tabIndex={-1} title={task.title}><ContentRevisionTransition as="span" cause={application?.taskId === task.id && application.revision === revision ? application.cause : undefined} entityKey={`task-detail:${task.id}`} revision={revision} variant="title">{task.title}</ContentRevisionTransition></h2>
           {tab !== "work" && <p className="task-goal" title={task.outcome}>{task.outcome || text.goalMissing}</p>}
         </div>
+        <div className="task-detail-chat-actions"><button type="button" data-control="task-wiki-chat" onClick={()=>window.dispatchEvent(new CustomEvent("llm-wiki:popup-task-chat",{detail:{taskId:task.id,taskTitle:task.title}}))}>✦ Wiki AI</button>
         <button type="button" data-control="task-detail-close" aria-label={text.closeTaskDetail} onClick={() => requestLeave(onClose)}>
           <span aria-hidden="true">×</span><span className="task-detail-back">{text.back}</span>
-        </button>
+        </button></div>
       </header>
       {task.refinedRevision && <p className="refined-status">{text.refined} {task.refinedRevision}</p>}
       {task.hierarchy && (task.hierarchy.parent || task.hierarchy.children.length > 0) && <details className="task-hierarchy-summary" data-control="task-hierarchy-details">

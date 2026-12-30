@@ -1,10 +1,12 @@
-import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {createPortal} from 'react-dom';
+import {useModalInteraction} from '../workbench/useModalInteraction';
 import {SearchView,type VaultBrowseTab} from '../search/SearchView';
 import {VaultMarkdown} from '../search/VaultMarkdown';
 import {vaultClient,type VaultDocument,type VaultNote} from '../search/vaultClient';
 import {useVaultText} from '../search/vaultText';
 import {AIContent} from '../../components/AIContent';
-import {wikiClient,type WikiDraft,type WikiGraph,type WikiSession,type WikiTurn,type WikiProgress,type WikiSearchScope,type WikiOpenTarget} from './wikiClient';
+import {wikiClient,type WikiDraft,type WikiGraph,type WikiSession,type WikiTurn,type WikiProgress,type WikiSearchScope,type WikiOpenTarget,type WikiScreenContext,type WikiAttachment} from './wikiClient';
 import './wiki.css';
 
 type Mode='ask'|'add';
@@ -14,9 +16,29 @@ const copy = {
 } as const;
 type Text=typeof copy.ko|typeof copy.en;
 const subscribe=(changed:()=>void)=>{const observer=new MutationObserver(changed);observer.observe(document.documentElement,{attributes:true,attributeFilter:['lang']});return()=>observer.disconnect();};
-function useCopy(){return copy[useSyncExternalStore<'ko'|'en'>(subscribe,()=>document.documentElement.lang.startsWith('ko')?'ko':'en',()=> 'en')];}
+function useCopy(){return copy[useSyncExternalStore<'ko'|'en'>(subscribe,()=>globalThis.document.documentElement.lang.startsWith('ko')?'ko':'en',()=> 'en')];}
 
-export function WikiView({active}:{active:boolean}){
+export function WikiView({active,popup=false,screenContext,expandRevision=0,onClosePopup,onExpandPopup}:{active:boolean;popup?:boolean;screenContext?:WikiScreenContext;expandRevision?:number;onClosePopup?:()=>void;onExpandPopup?:()=>void}){
+  const host=useRef<HTMLDivElement>(null);
+  const [surface]=useState(()=>document.createElement("div"));
+  const surfaceRef=useRef<HTMLDivElement>(surface);
+  const trigger=useRef<HTMLElement|null>(null);
+  useLayoutEffect(()=>{
+    if(popup){
+      trigger.current=document.activeElement instanceof HTMLElement?document.activeElement:null;
+      surface.className="wiki-view wiki-popup";
+      surface.setAttribute("role","dialog");surface.setAttribute("aria-modal","true");surface.setAttribute("aria-label","Wiki AI chat");
+      document.body.append(surface);
+    }else{
+      surface.className="wiki-chat-surface";
+      surface.removeAttribute("role");surface.removeAttribute("aria-modal");surface.removeAttribute("aria-label");
+      host.current?.append(surface);
+      if(trigger.current){const element=trigger.current;trigger.current=null;requestAnimationFrame(()=>element.isConnected&&element.focus({preventScroll:true}));}
+    }
+    return()=>surface.remove();
+  },[popup,surface]);
+  useModalInteraction(surfaceRef,50,()=>onClosePopup?.(),popup);
+  useEffect(()=>{if(expandRevision)setTab("chat");},[expandRevision]);
   const t=useCopy();
   const [tab,setTab]=useState<'chat'|VaultBrowseTab>('chat');
   const [browseRevision,setBrowseRevision]=useState(0);
@@ -43,7 +65,11 @@ export function WikiView({active}:{active:boolean}){
       </div>
     </header>
     <div className="wiki-main">
-      <div hidden={tab!=='chat'} className="wiki-chat-host"><WikiChat active={active&&tab==='chat'} target={target} clearTarget={clearTarget} onKnowledgeSaved={()=>setBrowseRevision(v=>v+1)}/></div>
+      <div hidden={tab!=='chat'||popup} className="wiki-chat-host" ref={host}/>
+      {createPortal(<div className="wiki-chat-surface-inner">
+        {popup&&<header className="wiki-popup-head"><strong>✦ Wiki AI</strong><button data-control="wiki-popup-expand" onClick={onExpandPopup}>{globalThis.document.documentElement.lang.startsWith('ko')?'Wiki 탭에서 열기':'Open in Wiki'} ↗</button><button data-control="wiki-popup-close" aria-label={t.close} onClick={onClosePopup}>×</button></header>}
+        <WikiChat active={popup||(active&&tab==='chat')} compact={popup} screenContext={screenContext} target={target} clearTarget={clearTarget} onKnowledgeSaved={()=>setBrowseRevision(v=>v+1)}/>
+      </div>,surface)}
       <div hidden={tab==='chat'} className="wiki-browse-host"><SearchView active={active&&tab!=='chat'} wikiTab={tab==='chat'?'search':tab} refreshRevision={browseRevision}/></div>
     </div>
   </section>;
@@ -113,28 +139,59 @@ function Proposal({turn,draft,text,busy,onSave,onRead}:{turn:WikiTurn;draft:Wiki
 }
 // Draft edits are local to the composer. A keystroke must not rebuild the
 // transcript, Markdown ASTs, citation handlers or the reference graph.
-function WikiComposer({text,busy,loading,mode,scope,onModeChange,onScopeChange,onEdit,onSend}:{
+function WikiComposer({text,busy,loading,mode,scope,onModeChange,onScopeChange,onEdit,onSend,context,onClearContext}:{
   text:Text;busy:boolean;loading:boolean;mode:Mode;scope:WikiSearchScope;
   onModeChange:(mode:Mode)=>void;onScopeChange:(scope:WikiSearchScope)=>void;
-  onEdit:()=>void;onSend:(message:string)=>Promise<boolean>;
+  onEdit:()=>void;onSend:(message:string,attachments:WikiAttachment[])=>Promise<boolean>;
+  context?:WikiScreenContext;onClearContext:()=>void;
 }){
   const [input,setInput]=useState('');
+  const [attachments,setAttachments]=useState<WikiAttachment[]>([]);
+  const [attachmentError,setAttachmentError]=useState('');
+  const [reading,setReading]=useState(false);
+  const fileInput=useRef<HTMLInputElement>(null);
+  const ko=globalThis.document.documentElement.lang.startsWith('ko');
+  async function addFiles(files:File[]){
+    if(reading||busy||!files.length)return;
+    setReading(true);setAttachmentError('');
+    try{
+      if(files.length+attachments.length>3)throw new Error(ko?'파일은 최대 3개까지 첨부할 수 있어요.':'Attach up to three files.');
+      const added=await Promise.all(files.map(async file=>{
+        if(file.size>2*1024*1024)throw new Error(ko?'파일당 최대 2MB입니다.':'Maximum 2 MB per file.');
+        const media=file.type||'text/plain';
+        const buffer=await new Promise<ArrayBuffer>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result as ArrayBuffer);reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(file);});
+        const bytes=new Uint8Array(buffer);
+        if(!['image/png','image/jpeg','image/webp','image/gif'].includes(media)){
+          if(bytes.length>20000)throw new Error(ko?'텍스트 파일은 20KB 이하로 첨부하세요.':'Text files must be 20 KB or less.');
+          let value:string;try{value=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{throw new Error(ko?'UTF-8 텍스트 또는 이미지 파일만 지원합니다.':'Only UTF-8 text or image files are supported.');}if(value.includes('\0'))throw new Error(ko?'UTF-8 텍스트 또는 이미지 파일만 지원합니다.':'Only UTF-8 text or image files are supported.');
+        }
+        let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
+        return {name:file.name,mediaType:['image/png','image/jpeg','image/webp','image/gif'].includes(media)?media:"text/plain",data:btoa(binary)};
+      }));
+      setAttachments(v=>[...v,...added]);onEdit();
+    }catch(e){setAttachmentError(String(e instanceof Error?e.message:e));}finally{setReading(false);if(fileInput.current)fileInput.current.value='';}
+  }
   const submitting=useRef(false);
   async function submit(){
     const message=input.trim();
-    if(busy||loading||submitting.current||!message)return;
+    if(busy||loading||reading||submitting.current||(!message&&!attachments.length))return;
     submitting.current=true;
-    try{if(await onSend(message))setInput('');}
+    try{if(await onSend(message||(ko?'첨부파일을 살펴봐 줘.':'Review the attachments.'),attachments)){setInput('');setAttachments([]);}}
     finally{submitting.current=false;}
   }
   return (
-      <form className="wiki-composer" onSubmit={e=>{e.preventDefault();void submit();}}>
-        <textarea data-control="wiki-input" aria-label={text.placeholder} placeholder={text.placeholder} value={input} disabled={busy||loading} maxLength={20000} onChange={e=>{setInput(e.target.value);onEdit()}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}}}/>
-        <div><button data-control="wiki-mode" type="button" className={mode==='add'?'selected':''} aria-pressed={mode==='add'} onClick={()=>onModeChange(mode==='ask'?'add':'ask')} disabled={busy}>{text.add}</button><div role="group" aria-label={text.searchScope} className="wiki-search-scope"><button type="button" data-control="wiki-scope-wiki" className={scope.wiki?'selected':''} aria-pressed={scope.wiki} disabled={busy||loading||(scope.wiki&&!scope.tasks)} onClick={()=>{onScopeChange({...scope,wiki:!scope.wiki});onEdit();}}>{scope.wiki?'✓ ':''}{text.wikiScope}</button><button type="button" data-control="wiki-scope-tasks" className={scope.tasks?'selected':''} aria-pressed={scope.tasks} disabled={busy||loading||(scope.tasks&&!scope.wiki)} onClick={()=>{onScopeChange({...scope,tasks:!scope.tasks});onEdit();}}>{scope.tasks?'✓ ':''}{text.taskScope}</button></div><small/><button data-control="wiki-send" className="wiki-primary" type="submit" disabled={busy||loading||!input.trim()} aria-label={text.send}>↑</button></div>
+      <form className="wiki-composer" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();void addFiles(Array.from(e.dataTransfer.files));}}} onSubmit={e=>{e.preventDefault();void submit();}}>
+        {scope.tasks&&context?.taskId&&<div className="wiki-task-context"><small>Task · {context.taskTitle||context.taskId}</small><button type="button" data-control="wiki-task-clear" aria-label={ko?'Task 맥락 제거':'Remove Task context'} onClick={()=>{onClearContext();onEdit();}} disabled={busy}>×</button></div>}
+        {attachments.length>0&&<div className="wiki-attachments">{attachments.map((a,i)=><span key={i}>{a.mediaType.startsWith('image/')&&<img alt="" src={'data:'+a.mediaType+';base64,'+a.data}/>}{a.name}<button type="button" data-control="wiki-attachment-remove" disabled={busy} aria-label={(ko?'첨부 제거 ':'Remove ')+a.name} onClick={()=>{setAttachments(v=>v.filter((_,j)=>j!==i));onEdit();}}>×</button></span>)}</div>}
+        {attachmentError&&<p role="alert">{attachmentError}</p>}
+        <textarea onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();void addFiles(files);}}} data-control="wiki-input" aria-label={text.placeholder} placeholder={text.placeholder} value={input} disabled={busy||loading} maxLength={20000} onChange={e=>{setInput(e.target.value);onEdit()}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}}}/>
+        <div><input type="file" multiple hidden ref={fileInput} data-control="wiki-attachment-input" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.yaml,.yml,.xml,.html,.py,.js,.ts,.sql,.rs" onChange={e=>void addFiles(Array.from(e.target.files??[]))}/><button data-control="wiki-attachment-add" type="button" title={ko?'이미지 또는 UTF-8 파일 첨부':'Attach image or UTF-8 file'} aria-label={ko?'파일 첨부':'Attach file'} disabled={busy||reading} onClick={()=>fileInput.current?.click()}>＋</button><button data-control="wiki-mode" type="button" className={mode==='add'?'selected':''} aria-pressed={mode==='add'} onClick={()=>onModeChange(mode==='ask'?'add':'ask')} disabled={busy}>{text.add}</button><div role="group" aria-label={text.searchScope} className="wiki-search-scope"><button type="button" data-control="wiki-scope-wiki" className={scope.wiki?'selected':''} aria-pressed={scope.wiki} disabled={busy||loading||(scope.wiki&&!scope.tasks)} onClick={()=>{onScopeChange({...scope,wiki:!scope.wiki});onEdit();}}>{scope.wiki?'✓ ':''}{text.wikiScope}</button><button type="button" data-control="wiki-scope-tasks" className={scope.tasks?'selected':''} aria-pressed={scope.tasks} disabled={busy||loading||(scope.tasks&&!scope.wiki)} onClick={()=>{onScopeChange({...scope,tasks:!scope.tasks});onEdit();}}>{scope.tasks?'✓ ':''}{text.taskScope}</button></div><small/><button data-control="wiki-send" className="wiki-primary" type="submit" disabled={busy||loading||reading||(!input.trim()&&!attachments.length)} aria-label={text.send}>↑</button></div>
       </form>
   );
 }
-function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;target:WikiOpenTarget|null;clearTarget:()=>void;onKnowledgeSaved:()=>void}){
+function WikiChat({active,target,clearTarget,onKnowledgeSaved,compact=false,screenContext}:{active:boolean;target:WikiOpenTarget|null;clearTarget:()=>void;onKnowledgeSaved:()=>void;compact?:boolean;screenContext?:WikiScreenContext}){
+  const [boundContext,setBoundContext]=useState(screenContext);
+  useEffect(()=>{setBoundContext(screenContext);},[screenContext]);
   const text=useCopy(),vaultText=useVaultText();
   const [sessions,setSessions]=useState<WikiSession[]>([]),[session,setSession]=useState<string>(()=>crypto.randomUUID());
   const [turns,setTurns]=useState<WikiTurn[]>([]),[focus,setFocus]=useState<string|null>(null),[mode,setMode]=useState<Mode>('ask');
@@ -143,7 +200,9 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[saving,setSaving]=useState<string|null>(null),[error,setError]=useState(''),[history,setHistory]=useState(false);
   const [selected,setSelected]=useState<string|null>(null),[document,setDocument]=useState<VaultDocument|null>(null),[docError,setDocError]=useState(false),[notes,setNotes]=useState<VaultNote[]>([]);
   const [expanded,setExpanded]=useState(false),[mobileGraph,setMobileGraph]=useState(false);
+  useEffect(()=>{setMobileGraph(false);setExpanded(false);},[compact]);
   const [initialized,setInitialized]=useState(false);const retryId=useRef<string|null>(null);
+  useEffect(()=>{retryId.current=null;},[screenContext]);
   const [composerVersion,setComposerVersion]=useState(0),[pendingMessage,setPendingMessage]=useState('');
   const activeRef=useRef(active);activeRef.current=active;
   const [jumpTo,setJumpTo]=useState<string|null>(null);
@@ -192,12 +251,12 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
     if(matching){matching.classList.add('wiki-quote-highlight');matching.scrollIntoView?.({block:'nearest'});}
   },[document,selectedCitation]);
   function newChat(){setSession(crypto.randomUUID());setTurns([]);setComposerVersion(v=>v+1);setMode('ask');setError('');setHistory(false);retryId.current=null;activate(null);}
-  async function send(message:string):Promise<boolean>{
+  async function send(message:string,attachments:WikiAttachment[]):Promise<boolean>{
     if(busy||loading||!message)return false;
     const id=retryId.current??crypto.randomUUID();
     setPendingMessage(message);setBusy(true);setProgress([]);setError('');retryId.current=id;
     try{
-      const turn=await wikiClient.turn(session,id,message,mode,event=>setProgress(v=>[...v,event]),scope);
+      const turn=await wikiClient.turn(session,id,message,mode,event=>setProgress(v=>[...v,event]),scope,boundContext,attachments);
       setTurns(prev=>[...prev.filter(t=>t.id!==turn.id),turn]);retryId.current=null;setMode('ask');activate(turn);
       void reloadSessions().catch(()=>{});
       if(turn.notificationId&&activeRef.current)await wikiClient.readNotification(turn.notificationId).catch(()=>{});
@@ -214,18 +273,24 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
       void vaultClient.browse().then(v=>setNotes(v.notes)).catch(()=>{});
     }catch(e){setError(String(e));}finally{setSaving(null);}
   }
+  async function saveLog(turn:WikiTurn){
+    if(saving||busy)return;setSaving(turn.id);setError('');
+    try{const r=await wikiClient.saveWorkLog(turn.id);setTurns(v=>v.map(item=>item.id===turn.id?{...item,result:{...item.result,workLog:r.workLog}}:item));window.dispatchEvent(new Event("llm-wiki:worklog-saved"));}
+    catch(e){setError(String(e));}finally{setSaving(null);}
+  }
   const describeProgress=(event:WikiProgress)=>{
     if(event.stage==='agent')return (event.round??0)>1?text.returning:text.reasoning;
     if(event.stage==='final')return text.finalizing;
     if(event.stage==='tool_result'&&event.tool==='search_wiki'&&event.summary?.documents!=null)return event.summary.documents+' '+text.found+(event.images?' · '+text.image+' ('+event.images+')':'');
     if(event.stage==='tool_result'&&(event.tool==='list_activity'||event.tool==='search_tasks')&&event.summary?.events!=null)return event.summary.events+' '+text.activityFound;
     if(event.stage==='tool_result')return null;
+    if(event.tool==='propose_work_log')return globalThis.document.documentElement.lang.startsWith('ko')?'작업로그 초안 준비 중':'Preparing work log';
     return event.tool==='search_wiki'?text.searching:event.tool==='list_activity'?text.activity:event.tool==='search_tasks'?text.taskSearching:event.tool==='read_image'?text.image:text.reading;
   };
   const steps=progress.map(describeProgress).filter((s):s is string=>!!s);
   const title=sessions.find(s=>s.id===session)?.title??turns[0]?.user??text.newTitle;
   const read=(path:string)=>{setSelected(path);setMobileGraph(true);setExpanded(false);};
-  return <div className={'wiki-workspace'+(mobileGraph?' wiki-show-context':'')+(expanded?' wiki-graph-expanded':'')}>
+  return <div className={'wiki-workspace'+(compact?' wiki-compact':'')+(mobileGraph?' wiki-show-context':'')+(expanded?' wiki-graph-expanded':'')}>
     <section className="wiki-conversation">
       <div className="wiki-conversation-head">
         <div className="wiki-title"><strong>{title}</strong><small>{text.chat}</small></div>
@@ -235,11 +300,12 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
       <div className="wiki-messages" ref={viewport}>
         {loading?<p role="status">{text.loading}</p>:!turns.length&&!busy&&<div className="wiki-empty"><span>✦</span><h2>{text.empty}</h2><p>{text.hint}</p></div>}
         {turns.map(turn=><article key={turn.id} data-wiki-turn-id={turn.id} className={'wiki-turn'+(current?.id===turn.id?' active':'')}>
-          <div className="wiki-user">{turn.user}</div>
+          <div className="wiki-user">{turn.user}{turn.result.attachments?.length?<div className="wiki-attachments">{turn.result.attachments.map((a,i)=><span key={i}>{a.mediaType.startsWith('image/')&&<img alt={a.name} src={'data:'+a.mediaType+';base64,'+a.data}/>} {a.name}</span>)}</div>:null}</div>
           <div className="wiki-answer-head"><strong>✦ Wiki AI</strong><div className="wiki-answer-actions"><CopyAnswer answer={turn.result.answer} text={text}/><button data-control="wiki-answer-select" aria-pressed={current?.id===turn.id} onClick={()=>activate(turn)}>{turn.result.citations.length} {text.refs} ↗</button></div></div>
           {turn.result.queries.length>0&&<details data-control="wiki-query-trace" className="wiki-query-trace"><summary>{text.query} · {turn.result.queries.length}</summary><div>{turn.result.queries.map(q=><span key={q}>{q}</span>)}</div></details>}
           <AIContent citationIds={turn.result.citations.map(c=>c.id)} onCitation={id=>{const c=turn.result.citations.find(c=>c.id===id);if(c){activate(turn,c.path);setMobileGraph(true);}}}>{turn.result.answer}</AIContent>
           {turn.result.citations.length>0&&<div className="wiki-citations"><small>{text.refs}</small><div className="wiki-chips">{turn.result.citations.map(c=><button data-control="wiki-citation-open" key={c.id} className={current?.id===turn.id&&selected===c.path?'selected':''} onClick={()=>{activate(turn,c.path);setMobileGraph(true);}}>{c.id} · {c.title}</button>)}</div></div>}
+          {turn.result.workLog&&<section className="wiki-proposal"><small>{turn.result.workLog.savedEntryId?(globalThis.document.documentElement.lang.startsWith('ko')?'작업로그에 저장됨':'Saved to work log'):(globalThis.document.documentElement.lang.startsWith('ko')?'작업로그 · 저장 전 미리보기':'Work log · preview')}</small><h3>{turn.result.workLog.taskTitle}</h3><AIContent>{turn.result.workLog.body}</AIContent>{!turn.result.workLog.savedEntryId&&<footer><button className="wiki-primary" data-control="wiki-log-save" disabled={!!saving||busy} onClick={()=>void saveLog(turn)}>{globalThis.document.documentElement.lang.startsWith('ko')?'작업로그에 추가':'Add to work log'}</button></footer>}</section>}
           {turn.result.draft&&<Proposal turn={turn} draft={turn.result.draft} text={text} busy={!!saving||busy} onSave={d=>void save(turn,d)} onRead={path=>{activate(turn,path);setMobileGraph(true);}}/>}
         </article>)}
         {busy&&<div className="wiki-turn"><div className="wiki-user">{pendingMessage}</div><div role="status" className="wiki-busy">{steps.length?<ol className="wiki-progress-steps">{steps.map((step,i)=><li key={i} className={i===steps.length-1?"current":""}>{i===steps.length-1?"✦":"✓"} {step}</li>)}</ol>:<p>✦ {text.busy}</p>}</div></div>}
@@ -247,7 +313,7 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
       </div>
       <WikiComposer key={composerVersion} text={text} busy={busy} loading={loading} mode={mode} scope={scope}
         onModeChange={next=>{setMode(next);retryId.current=null;}}
-        onScopeChange={setScope} onEdit={()=>{retryId.current=null;}} onSend={send}/>
+        onScopeChange={setScope} onEdit={()=>{retryId.current=null;}} onSend={send} context={boundContext} onClearContext={()=>setBoundContext(v=>v?{view:v.view}:undefined)}/>
     </section>
     <aside className="wiki-context">
       <button data-control="wiki-context-back" className="wiki-mobile-back" onClick={()=>setMobileGraph(false)}>{text.hideGraph}</button>

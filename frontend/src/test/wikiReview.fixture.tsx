@@ -8,6 +8,7 @@ import '../theme/legacy-components.css';
 import '../theme/refresh.css';
 const params=new URLSearchParams(location.search);
 const proposal=params.has('proposal');
+const popup=params.has('popup')||location.pathname.includes('popup');
 const english=params.get('lang')==='en';
 document.documentElement.lang=english?'en':'ko';
 const refs=[
@@ -29,6 +30,7 @@ if(english){
   turn.result.answer=proposal?'The new decision can be added without changing existing documents.':'**The goal was to shorten the improvement loop.**\n\nPreviously each prompt change required native code changes and a rebuild. Execution routes and contracts are now separate. [S1] [S2]\n\n```mermaid\nflowchart LR\n Native --> Controller --> Workflow\n```\n\nAI can compare and iterate feature-level improvements. [S3]';
   if(turn.result.draft){turn.result.draft.title='Evaluate final feature output';turn.result.draft.body='I evaluate the final user-facing feature output using the same criteria even when the workflow changes.';}
 }
+if(popup){turn.user=english?'What should I do next? Record the review I completed.':'다음 할 일 추천해줘. 오늘 리뷰한 것도 작업로그에 남겨줘.';turn.result.answer=english?'Next, run the compatibility regression and compare the results. I prepared today’s review as a work log.':'다음은 호환성 회귀 테스트를 실행하고 결과를 비교하면 돼. 오늘 검토한 내용은 작업로그로 정리했어.';turn.result.workLog={taskId:'fixture-task',taskTitle:english?'Agent architecture review':'Agent 아키텍처 검토',taskRevision:3,body:english?'I reviewed the agent contract and extracted the reusable controller.':'입출력 계약을 검토하고 공통 Controller를 분리했다.'};}
 window.llmWikiApplication={async request(req){const u=new URL(req.path,location.origin);let body:unknown={};
 if(u.pathname==='/wiki/chats')body=u.searchParams.has('sessionId')?{turns:[turn]}:{sessions:[{id:'review-session',title:'Agent 아키텍처 회고',updatedAt:'2026-12-30T15:00:00Z'}]};
 if(u.pathname==='/vault/browse')body={notes:nodes.map(n=>({...n,readable:true,managed:false,isMoc:false,modifiedAt:0})),folders:['Architecture']};
@@ -36,4 +38,4 @@ if(u.pathname==='/knowledge')body={path:u.searchParams.get('path'),source_hash:'
 if(english&&u.pathname==='/wiki/chats'&&!u.searchParams.has('sessionId'))body={sessions:[{id:'review-session',title:'Agent architecture retrospective',updatedAt:'2026-12-30T15:00:00Z'}]};
 if(english&&u.pathname==='/knowledge')body={path:u.searchParams.get('path'),source_hash:'r1',markdown:'# Declarative agent design\n\n## Why change?\n\nNative should know only the input/output contract. Experiment by changing a profile.\n\n## Linked notes\n\n- [[Contracts|Input/output Contract]]\n- [[Evaluation|Evaluation loop]]',canonical_locale:'original',served_locale:'original',translated:false};
 return {ok:true,status:200,json:async<T,>()=>body as T,text:async()=>JSON.stringify(body),body:null};}};
-createRoot(document.getElementById('root')!).render(<div className="app"><Sidebar activeView="search" onSelectView={()=>{}}/><main><WikiView active/></main></div>);
+createRoot(document.getElementById('root')!).render(<div className="app"><Sidebar activeView="search" onSelectView={()=>{}}/><main><WikiView active={!popup} popup={popup} screenContext={popup?{view:"workbench",taskId:"fixture-task",taskTitle:english?"Agent architecture review":"Agent 아키텍처 검토"}:undefined}/></main></div>);

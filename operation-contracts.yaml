@@ -4313,6 +4313,7 @@ operations:
     supported_tools:
       search_wiki: [wiki]
       search_tasks: [tasks]
+      propose_work_log: [tasks]
       read_image: [wiki]
       list_activity: [wiki, tasks]
       read_document: [wiki, tasks]
@@ -4336,6 +4337,38 @@ operations:
                   tasks: {type: boolean}
                 required: [wiki, tasks]
                 additionalProperties: false
+              screenContext:
+                type: object
+                properties:
+                  view: {type: string}
+                  task:
+                    type: object
+                    properties:
+                      id: {type: string}
+                      title: {type: string}
+                      revision: {type: integer}
+                      state: {type: string}
+                      detail: {type: string}
+                      outcome: {type: string}
+                      scope: {type: string}
+                      checklist: {type: string}
+                      recentWork: {type: string}
+                    required: [id, title, revision, state, detail, outcome, scope, checklist, recentWork]
+                    additionalProperties: false
+                required: [view]
+                additionalProperties: false
+              attachments:
+                type: array
+                maxItems: 3
+                items:
+                  type: object
+                  properties:
+                    name: {type: string, maxLength: 200}
+                    mediaType: {type: string}
+                    text: {type: string, maxLength: 20000}
+                    visual: {type: boolean}
+                  required: [name, mediaType, visual]
+                  additionalProperties: false
               history:
                 type: array
                 maxItems: 12

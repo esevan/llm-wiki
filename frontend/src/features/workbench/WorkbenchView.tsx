@@ -176,6 +176,16 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
       window.removeEventListener("llm-wiki:queue-changed", refresh);
     };
   }, [load]);
+  useEffect(()=>{
+    const expand=()=>{
+      const proceed=()=>{setRefining(undefined);setDetail(undefined);window.dispatchEvent(new Event("llm-wiki:expand-wiki-chat"));};
+      if(detailRef.current)detailRef.current.requestLeave(proceed);else proceed();
+    };
+    const refresh=()=>{void load();setDetailRefresh(v=>v+1);};
+    window.addEventListener("llm-wiki:request-wiki-expand",expand);
+    window.addEventListener("llm-wiki:worklog-saved",refresh);
+    return()=>{window.removeEventListener("llm-wiki:request-wiki-expand",expand);window.removeEventListener("llm-wiki:worklog-saved",refresh);};
+  },[load]);
   useEffect(() => {
     if (active) void load();
     else closeLegacyDock();

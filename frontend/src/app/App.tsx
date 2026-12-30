@@ -5,6 +5,7 @@ import { OverlayLayer } from "../features/overlays/OverlayLayer";
 import { NotepadView } from "../features/notepad/NotepadView";
 import { ReportsView } from "../features/reports/ReportsView";
 import { WikiView } from "../features/wiki/WikiView";
+import type { WikiScreenContext } from "../features/wiki/wikiClient";
 import { SettingsView } from "../features/settings/SettingsView";
 import { WorkbenchView } from "../features/workbench/WorkbenchView";
 import { VaultSetupView } from "../features/vault-setup/VaultSetupView";
@@ -27,6 +28,9 @@ export type ViewId = "workbench" | "search" | "compass" | "ai-setup" | "reports"
 export function App() {
   useEffect(() => installMacEscapeGuard(), []);
   const [activeView, setActiveView] = useState<ViewId>("workbench");
+  const [wikiPopup,setWikiPopup]=useState(false);
+  const [wikiContext,setWikiContext]=useState<WikiScreenContext>();
+  const [wikiExpand,setWikiExpand]=useState(0);
   const [reportsVisited, setReportsVisited] = useState(false);
   const [reportTarget, setReportTarget] = useState<string>();
   const clearReportTarget = useCallback(() => setReportTarget(undefined), []);
@@ -38,10 +42,16 @@ export function App() {
       setReportsVisited(true);
       setActiveView("reports");
     };
-    const openWiki = () => setActiveView("search");
+    const openWiki = () => {setWikiPopup(false);setActiveView("search");};
+    const popup=(event:Event)=>{const task=(event as CustomEvent<{taskId:string;taskTitle:string}>).detail;setWikiContext({view:"workbench",...task});setWikiPopup(true);};
+    const expand=()=>{setWikiPopup(false);setWikiExpand(v=>v+1);setActiveView("search");};
+    window.addEventListener("llm-wiki:popup-task-chat",popup);
+    window.addEventListener("llm-wiki:expand-wiki-chat",expand);
     window.addEventListener("llm-wiki:open-report", openReport);
     window.addEventListener("llm-wiki:open-wiki-answer", openWiki);
     return () => {
+      window.removeEventListener("llm-wiki:popup-task-chat",popup);
+      window.removeEventListener("llm-wiki:expand-wiki-chat",expand);
       window.removeEventListener("llm-wiki:open-report", openReport);
       window.removeEventListener("llm-wiki:open-wiki-answer", openWiki);
     };
@@ -112,7 +122,7 @@ export function App() {
   return (
     <>
       <div className="app" inert={vaultSetupBlocking ? true : undefined}>
-        <Sidebar activeView={activeView} onSelectView={view=>{if(view==="reports")setReportsVisited(true);setActiveView(view);}} />
+        <Sidebar onOpenWikiChat={()=>{setWikiContext({view:activeView});setWikiPopup(true);}} activeView={activeView} onSelectView={view=>{if(view==="reports")setReportsVisited(true);setActiveView(view);}} />
         <main>
           <WorkbenchView
             active={activeView === "workbench"}
@@ -125,7 +135,11 @@ export function App() {
             onRetryKnowledgeArchive={taskClient.retryKnowledgeArchive}
             onRecoverKnowledgeArchive={taskClient.recoverKnowledgeArchive}
           />
-          <WikiView active={activeView === "search"} />
+          <WikiView active={activeView === "search"} popup={wikiPopup} screenContext={wikiContext} expandRevision={wikiExpand} onClosePopup={()=>setWikiPopup(false)} onExpandPopup={()=>{
+            setWikiPopup(false);
+            if(wikiContext?.taskId)window.dispatchEvent(new Event("llm-wiki:request-wiki-expand"));
+            else {setWikiExpand(v=>v+1);setActiveView("search");}
+          }} />
           {reportsVisited&&<ReportsView active={activeView === "reports"} requestedReportId={reportTarget} clearRequestedReport={clearReportTarget} />}
           <NotepadView active={activeView === "notepad"} />
           <CompassView active={activeView === "compass"} />

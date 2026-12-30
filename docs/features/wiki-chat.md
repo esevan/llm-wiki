@@ -12,17 +12,30 @@ Typing a question updates only its composer; the existing answer Markdown, citat
 
 The image is a macOS WebKit rendering of the actual React UI using synthetic knowledge, not an installed-app capture. Cited documents glow in the graph; muted documents are connected neighbors. Only authored document links become edges. Select a star, citation number, or reference to read the original and its recorded excerpt. Selecting an older answer restores that answer's graph. Narrow windows switch between chat and the graph/source panel. Markdown, tables, code, Mermaid, and sanitized SVG use the shared content renderer.
 
+## Chat from any view
+
+Open **AI chat** in the sidebar, or **Wiki AI** on a Task detail screen. The shared conversation moves into a compact popup. Close the popup or choose **Open in Wiki** to continue the same chat in the full Wiki tab, including unsent drafts, attached files and in-flight responses. Escape closes only the popup. Within the popup, **Graph / sources** reveals the same cited document graph and reader.
+
+A Task-launched chat shows the bound Task in its composer. Each turn passes the current screen and, when Task search is enabled, the current revision, definition, checklist and up to twelve recent work-log excerpts. Remove the Task chip to ask without the bound Task. The native projection excludes binary attachments and reads only bounded text.
+
+![Synthetic Task-context chat popup and work-log preview](images/wiki-chat-popup.ko.png)
+
+The popup image is a synthetic Korean React/WebKit rendering. Ask the assistant to record completed work; it uses the declared `propose_work_log` tool to prepare a first-person Markdown entry. Review its Task and body, then select **Add to work log**. The standard Task work-log command validates the revision, rejects completed Tasks and deduplicates retries; the Task view refreshes after saving. No write occurs during model execution. A task not bound to the current screen must be retrieved and identified before a proposal is allowed.
+
+Attach up to three PNG, JPEG, WebP, GIF or UTF-8 text files (including Markdown, CSV, JSON and source code) using the attach button, drag/drop or paste. Images are limited to 2 MB each / 4 MB combined; text is limited to 20 KB each / 40 KB combined and checked against the configured context budget. Attachments stay within the local chat record; the selected provider receives the visual or text content for the answer. Follow-up questions in the same conversation reuse the latest attachments when no new files are provided. PDF, Office and other binary formats are not parsed.
+
 ## Agent and tools
 
 The `wiki_chat` feature in `profiles/default.conf` selects the declarative `wiki_chat_low_effort_workflow`. The [agent definition](../../agents/wiki_chat/AGENT.md), [input/output contract](../../operation-contracts.yaml), and [tool contracts](../../wiki-tool-contracts.yaml) separate behavior from interfaces. Controller permits up to six model rounds and eight tool calls, not a fixed number of repeats.
 
+- `propose_work_log`: prepare a Task-bound work-log proposal; only user approval can save it.
 - `search_tasks`: keyword search across current task definitions/status, work logs, comments, decisions and completions.
 - `search_wiki`: existing semantic/keyword Vault search over model-generated queries. When selected by the model, it can include up to two relevant local images from those results.
 - `list_activity`: retrieve task creation/revisions/state changes, work logs/comments, decisions, completions, checklist updates, successful session results, other recorded user activity, and recently modified Markdown files in the current Vault for an inclusive local date range, including not-yet-indexed files.
 - `read_document`: additional sections of a previously issued document ID and revision.
 - `read_image`: a previously issued local image ID, including frozen DB-backed Knowledge images.
 
-The controller emits actual tool progress events. Tools never write files. A citation must match an exact delivered excerpt or an actually read image. If a source has changed, its recorded citation remains visible.
+The controller emits actual tool progress events. Model-invoked tools never write files or Task records; a separate explicit approval saves a work-log proposal. A citation must match an exact delivered excerpt or an actually read image. If a source has changed, its recorded citation remains visible.
 
 If the provider returns malformed JSON or the domain rejects the final evidence, the controller attempts one corrective retry within the configured round budget. A complete outer JSON code fence is accepted; citations and the entire output contract are still validated.
 
@@ -59,3 +72,5 @@ JSON recovery was also checked with [four Korean follow-ups](../../tests/evals/w
 Final combined Astra 6.3 evaluation: **10/10 valid**, mean **9.77s** across the seven existing/recovery questions and three [timeline questions](../../tests/evals/wiki-chat-timeline.json). The weekly recap was 16.24s, today’s activity 7.30s, and the unindexed recent release 12.51s. [Results and citations](../../tests/evals/results/wiki-chat-timeline-2026-12-30.jsonl).
 
 Astra 6.3 scope-only [evaluation](../../tests/evals/wiki-chat-scopes.json) verified Task-only 8.66s and Wiki-only 7.93s with exclusively selected source types. [Results](../../tests/evals/results/wiki-chat-scopes-2026-12-30.jsonl). Screenshots show the actual React view rendered with synthetic data in WebKit.
+
+Astra 6.3 returned a Task-bound work-log proposal and next action from a synthetic text attachment in **6.004 seconds**. It preserved the three passed tests and the fact that production deployment had not occurred. [Measured result](../../tests/evals/results/wiki-chat-context-2026-12-30.jsonl). Native mock tests additionally cover an attached image, explicit approval and duplicate-save prevention.

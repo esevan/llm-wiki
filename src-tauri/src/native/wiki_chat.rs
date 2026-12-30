@@ -6,6 +6,8 @@ use super::{
 };
 use crate::agents::{profiles, AgentController, ToolLoopHandler};
 use rusqlite::{params, OptionalExtension};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use crate::application::task_service::TaskApplicationService;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -156,6 +158,9 @@ struct Evidence<'a> {
     evidence_limit: usize,
     wiki_enabled: bool,
     task_enabled: bool,
+    current_task: Option<String>,
+    proposed_log: Option<Value>,
+    initial_visuals: Vec<String>,
 }
 impl<'a> Evidence<'a> {
     fn new(db: &'a Path, root: &'a Path, semantic: &'a SemanticEngine) -> Self {
@@ -173,6 +178,9 @@ impl<'a> Evidence<'a> {
             evidence_limit: 40_000,
             wiki_enabled: true,
             task_enabled: true,
+            current_task: None,
+            proposed_log: None,
+            initial_visuals: vec![],
         }
     }
     fn source(&self, id: &str) -> Result<&Source, String> {
@@ -456,6 +464,7 @@ impl<'a> Evidence<'a> {
         if !crate::agents::contracts::get("wiki_chat",1)?.tool_available(name,scopes.as_deref()) {return Err("tool disabled by selected search scope".into());}
         let result = match name {
             "search_tasks" => self.search_tasks(args).map(|v|(v,vec![])),
+            "propose_work_log" => self.propose_work_log(args).map(|v|(v,vec![])),
             "search_wiki" => {
                 let with_images = args["includeImages"].as_bool().unwrap_or(false);
                 let mut result = self.search(args)?;
@@ -492,8 +501,21 @@ impl<'a> Evidence<'a> {
         };
         Ok(result.unwrap_or_else(|error| (json!({"error":error}), vec![])))
     }
+    fn propose_work_log(&mut self, args: Value) -> Result<Value,String> {
+        let task_id=string(&args,"taskId")?;
+        if self.current_task.as_deref()!=Some(task_id) && !self.sources.iter().any(|s|s.activity.as_ref().is_some_and(|a|a["taskId"]==task_id)) {
+            return Err("Select a Task or retrieve the exact Task before proposing a work log".into());
+        }
+        let body=string(&args,"body")?.trim();
+        if body.chars().count()>12000 {return Err("Work log too long".into());}
+        let task=TaskApplicationService::new(self.db).execute("task.get",&json!({"taskId":task_id}))?;
+        if task["state"]=="completed" {return Err("Completed Task is read-only".into());}
+        self.proposed_log=Some(json!({"taskId":task_id,"taskTitle":task["title"],"taskRevision":task["taskRevision"],"body":body}));
+        self.searched=true;
+        Ok(json!({"proposed":true,"saved":false,"taskId":task_id,"taskTitle":task["title"],"body":body}))
+    }
     fn finish(&self, value: Value) -> Result<Value, String> {
-        if !self.searched {
+        if !self.searched && self.current_task.is_none() && self.initial_visuals.is_empty() {
             return Err("Wiki agent must search the Vault before completing".into());
         }
         let mut citations = Vec::new();
@@ -564,11 +586,12 @@ impl<'a> Evidence<'a> {
             .collect();
         let graph = if paths.is_empty(){json!({"nodes":[],"edges":[]})}else{graph(self.root, Some(self.db), &paths)?};
         Ok(
-            json!({"answer":value["answer"],"citations":citations,"queries":self.queries,"draft":if title.is_empty(){Value::Null}else{json!({"title":title,"body":body,"links":links})},"graph":graph}),
+            json!({"answer":value["answer"],"citations":citations,"queries":self.queries,"draft":if title.is_empty(){Value::Null}else{json!({"title":title,"body":body,"links":links})},"graph":graph,"workLog":self.proposed_log}),
         )
     }
 }
 impl ToolLoopHandler for Evidence<'_> {
+    fn initial_images(&self)->Vec<String>{self.initial_visuals.clone()}
     fn enabled_tool_scopes(&self)->Option<Vec<&'static str>>{let mut scopes=vec![];if self.wiki_enabled{scopes.push("wiki");}if self.task_enabled{scopes.push("tasks");}Some(scopes)}
     fn dispatch(&mut self,name:&str,args:Value)->Result<(Value,Vec<String>),String>{Evidence::dispatch(self,name,args)}
     fn validate_final(&mut self,value:Value)->Result<Value,String>{self.finish(value)}
@@ -790,6 +813,59 @@ fn session_rows(
         Ok(json!({"sessions":rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?}))
     }
 }
+fn chat_attachments(value:&Value) -> Result<(Vec<Value>,Vec<Value>,Vec<String>),String> {
+    let Some(items)=value.as_array() else {
+        return if value.is_null(){Ok((vec![],vec![],vec![]))}else{Err("invalid_input: attachments".into())};
+    };
+    if items.len()>3 {return Err("Attach up to three files".into());}
+    let mut stored=Vec::new();let mut metadata=Vec::new();let mut visuals=Vec::new();let mut image_bytes=0;let mut text_bytes=0;
+    for item in items {
+        let name=string(item,"name")?;
+        if name.chars().count()>200 || name.contains(['/', '\\']) {return Err("invalid attachment name".into());}
+        let media=string(item,"mediaType")?;
+        let data=string(item,"data")?;
+        if data.len()>3*1024*1024 {return Err("Attachment exceeds 2 MB".into());}
+        let bytes=STANDARD.decode(data).map_err(|_|"Invalid attachment encoding")?;
+        if bytes.len()>2*1024*1024 {return Err("Attachment exceeds 2 MB".into());}
+        if matches!(media,"image/png"|"image/jpeg"|"image/webp"|"image/gif") {
+            let valid=match media {"image/png"=>bytes.starts_with(b"\x89PNG\r\n\x1a\n"),"image/jpeg"=>bytes.starts_with(&[255,216,255]),"image/gif"=>bytes.starts_with(b"GIF87a")||bytes.starts_with(b"GIF89a"),"image/webp"=>bytes.starts_with(b"RIFF")&&bytes.get(8..12)==Some(b"WEBP"),_=>false};
+            if !valid{return Err("Image type does not match its contents".into());}
+            image_bytes+=bytes.len();if image_bytes>4*1024*1024{return Err("Total image attachments exceed 4 MB".into());}
+            visuals.push(format!("data:{media};base64,{data}"));
+            metadata.push(json!({"name":name,"mediaType":media,"visual":true}));
+        }else{
+            let text=std::str::from_utf8(&bytes).map_err(|_|"Only UTF-8 text files and PNG/JPEG/WebP/GIF images are supported")?;
+            if text.contains('\0')||text.len()>20000{return Err("Text attachments must be UTF-8 and at most 20 KB each".into());}
+            text_bytes+=text.len();if text_bytes>40000{return Err("Combined text attachments exceed 40 KB".into());}
+            metadata.push(json!({"name":name,"mediaType":"text/plain","text":text,"visual":false}));
+        }
+        stored.push(json!({"name":name,"mediaType":if matches!(media,"image/png"|"image/jpeg"|"image/webp"|"image/gif"){media}else{"text/plain"},"data":data}));
+    }
+    Ok((stored,metadata,visuals))
+}
+
+fn screen_context(app:&NativeApplication,input:&Value,task_enabled:bool)->Result<(Value,Option<String>),String>{
+    let screen=&input["screenContext"];
+    if screen.is_null(){return Ok((Value::Null,None));}
+    let view=string(screen,"view")?;
+    if !matches!(view,"workbench"|"search"|"compass"|"reports"|"notepad"|"ai-setup"){return Err("invalid screen context".into());}
+    let mut context=json!({"view":view});
+    let task_id=screen["taskId"].as_str().filter(|_|task_enabled&&view=="workbench");
+    if let Some(id)=task_id{
+        // Read just the current definition and bounded text projection, never
+        // load all historical binary attachments or run artifacts for each question.
+        let conn=database::open(&app.db_path)?;
+        let row=conn.query_row("SELECT t.current_revision,t.state,r.title,r.detail,r.outcome,r.scope FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=?",[id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).map_err(|e|e.to_string())?;
+        let mut checklist=conn.prepare("SELECT checked,substr(body,1,800) FROM task_checklist_items WHERE task_id=? ORDER BY created_at,rowid LIMIT 40").map_err(|e|e.to_string())?;
+        let checks=checklist.query_map([id],|r|Ok(format!("[{}] {}",if r.get::<_,i64>(0)?!=0{"x"}else{" "},r.get::<_,String>(1)?))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?.join("\n");
+        let mut log=conn.prepare("SELECT created_at,substr(body,1,600),substr(image_summary,1,200) FROM task_work_log_entries WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 12").map_err(|e|e.to_string())?;
+        let logs=log.query_map([id],|r|Ok(format!("{} {} {}",r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?.join("\n");
+        context["task"]=json!({"id":id,"title":chars(&row.2,200),"revision":row.0,"state":row.1,"detail":chars(&row.3,5000),"outcome":chars(&row.4,1500),"scope":chars(&row.5,1200),"checklist":chars(&checks,2000),"recentWork":chars(&logs,5000)});
+        return Ok((context,Some(id.to_owned())));
+    }
+    Ok((context,None))
+}
+
 async fn turn(
     app: &NativeApplication,
     key: &str,
@@ -814,6 +890,7 @@ async fn turn(
     };
     if !wiki_enabled && !task_enabled {return Err("Select at least one search scope".into());}
     let scope=json!({"wiki":wiki_enabled,"tasks":task_enabled});
+    let (stored_attachments,mut attachment_context,mut visuals)=chat_attachments(&input["attachments"])?;
     let previous = session_rows(app, key, Some(&session))?;
     if let Some(existing) = previous["turns"]
         .as_array()
@@ -822,10 +899,18 @@ async fn turn(
         .find(|t| t["id"] == turn_id)
     {
         let existing_scope=existing["result"].get("scope").cloned().unwrap_or_else(||json!({"wiki":true,"tasks":true}));
-        if existing["user"] != message || existing_scope!=scope {
+        if existing["user"] != message || existing_scope!=scope || existing["result"].get("attachments").cloned().unwrap_or(json!([]))!=json!(stored_attachments) || existing["result"].get("screenContext").cloned().unwrap_or(Value::Null)!=input["screenContext"] {
             return Err("turn ID already used with different input or search scope".into());
         }
         return Ok(existing.clone());
+    }
+    let (screen,task_id)=screen_context(app,input,task_enabled)?;
+    // Follow-up turns can refer to the latest attachments in this same conversation.
+    if stored_attachments.is_empty() {
+        if let Some(previous_turn)=previous["turns"].as_array().into_iter().flatten().rev().find(|t|t["result"]["attachments"].as_array().is_some_and(|a|!a.is_empty())){
+            let (_,meta,images)=chat_attachments(&previous_turn["result"]["attachments"])?;
+            attachment_context=meta;visuals=images;
+        }
     }
     let mut history:Vec<Value>=previous["turns"].as_array().into_iter().flatten().rev().take(12).map(|t|json!({"user":byte_limited(t["user"].as_str().unwrap_or("").to_owned(),700),"answer":byte_limited(t["result"]["answer"].as_str().unwrap_or("").to_owned(),1300),"createdAt":t["createdAt"]})).collect();
     history.reverse();
@@ -848,11 +933,25 @@ async fn turn(
     let mut evidence = Evidence::new(&app.db_path, &app.vault, &app.semantic);
     evidence.evidence_limit = (context_budget / 2).clamp(4000, 120000);
     evidence.wiki_enabled=wiki_enabled;evidence.task_enabled=task_enabled;
-    let now=chrono::Local::now();
+    evidence.current_task=task_id;evidence.initial_visuals=visuals;
+    if !attachment_context.is_empty() {evidence.searched=true;}
+    let mut context=json!({"message":message,"mode":mode,"locale":locale,"history":history,"currentDate":chrono::Local::now().date_naive().to_string(),"currentTime":chrono::Local::now().to_rfc3339(),"scope":scope});
+    if !screen.is_null(){context["screenContext"]=screen;}
+    if !attachment_context.is_empty(){context["attachments"]=json!(attachment_context);}
+    if context.get("attachments").is_some() || context.get("screenContext").and_then(|v|v.get("task")).is_some(){
+        // Put the user's exact attachment contents ahead of older turns. Leave
+        // room for tool results instead of silently truncating supplied files.
+        while context.to_string().len()>context_budget.saturating_sub(4000) && context["history"].as_array().is_some_and(|h|!h.is_empty()){
+            context["history"].as_array_mut().unwrap().remove(0);
+        }
+        let remaining=context_budget.saturating_sub(context.to_string().len());
+        if remaining<4000{return Err("Wiki context exceeds the configured budget; attach smaller text files or increase Context Size".into());}
+        evidence.evidence_limit=evidence.evidence_limit.min(remaining);
+    }
     let mut result = controller
         .run_tool_loop(
             "wiki_chat",
-            json!({"message":message,"mode":mode,"locale":locale,"history":history,"currentDate":now.date_naive().to_string(),"currentTime":now.to_rfc3339(),"scope":scope}),
+            context,
             policy,
             &catalog,
             evidence,
@@ -860,6 +959,8 @@ async fn turn(
         )
         .await?;
     result["scope"]=scope;
+    result["attachments"]=json!(stored_attachments);
+    result["screenContext"]=input["screenContext"].clone();
     let created = chrono::Utc::now().to_rfc3339();
     let notification_id = persist_answer(
         app,
@@ -1105,6 +1206,26 @@ fn save(app: &NativeApplication, key: &str, input: &Value) -> Result<Value, Stri
     let indexed = vault::index(&app.db_path, &app.vault, &app.semantic, true, false).is_ok();
     Ok(json!({"path":relative,"result":result,"indexed":indexed}))
 }
+async fn save_work_log(app:&NativeApplication,key:&str,input:&Value)->Result<Value,String>{
+    let turn=id(input,"turnId")?;
+    let conn=database::open(&app.db_path)?;
+    let raw:String=conn.query_row("SELECT result_json FROM wiki_chat_turns WHERE vault_key=? AND turn_id=?",params![key,&turn],|r|r.get(0)).map_err(|e|e.to_string())?;
+    let mut result:Value=serde_json::from_str(&raw).map_err(|e|e.to_string())?;
+    let proposal=result["workLog"].clone();
+    let task=string(&proposal,"taskId")?;
+    let body=string(&proposal,"body")?;
+    if proposal["savedEntryId"].is_string(){return Ok(json!({"workLog":proposal}));}
+    drop(conn);
+    let response=Box::pin(app.execute_workflow(super::NativeOperation{name:"task.work-log.create".into(),input:json!({"taskId":task,"expectedTaskRevision":proposal["taskRevision"],"body":body,"operationId":format!("wiki-work-log:{turn}"),"locale":input["locale"].as_str().unwrap_or("en")})})).await;
+    if response.status>=300{return Err(response.body["detail"].as_str().unwrap_or("Work log save failed").to_owned());}
+    let entry_id=response.body["id"].as_str().ok_or("Work log receipt missing")?;
+    result["workLog"]["savedEntryId"]=json!(entry_id);
+    let conn=database::open(&app.db_path)?;
+    // Preserve any concurrent Knowledge save; only update the work-log receipt.
+    conn.execute("UPDATE wiki_chat_turns SET result_json=json_set(result_json,'$.workLog.savedEntryId',?) WHERE vault_key=? AND turn_id=?",params![entry_id,key,&turn]).map_err(|e|e.to_string())?;
+    Ok(json!({"workLog":result["workLog"]}))
+}
+
 pub(super) async fn execute(app: &NativeApplication, name: &str, input: &Value) -> NativeResponse {
     execute_with_progress(app, name, input, &mut |_| {}).await
 }
@@ -1126,6 +1247,7 @@ pub(super) async fn execute_with_progress(
             }
             "wiki.turn" => turn(app, &key, input, progress).await,
             "wiki.save" => save(app, &key, input),
+            "wiki.log.save" => save_work_log(app,&key,input).await,
             _ => Err("unknown Wiki action".into()),
         }
     }
@@ -1278,7 +1400,7 @@ mod tests {
         let mut policy_id = String::new();
         let mut image_id = String::new();
         let (base,wire)=mock_server(3,move |i,body|{
-            assert_eq!(body["tools"].as_array().unwrap().len(),5);
+            assert_eq!(body["tools"].as_array().unwrap().len(),6);
             if i==0 {return call("search_wiki",json!({"queries":["quote","policy"]}),"c1");}
             if i==1 {
                 let tool=body["messages"].as_array().unwrap().last().unwrap();
@@ -1404,6 +1526,56 @@ mod tests {
         let mut wiki=Evidence::new(&app.db_path,&app.vault,&app.semantic);wiki.task_enabled=false;
         assert!(wiki.dispatch("search_tasks",json!({"queries":["sync"]})).is_err());
         let (activity,_)=wiki.dispatch("list_activity",json!({"startDate":today,"endDate":today})).unwrap();assert_eq!(activity["workEvents"],0);assert!(activity["documentsModified"].as_u64().unwrap()>0);
+    }
+
+    #[tokio::test]
+    async fn contextual_chat_attachments_and_work_log_save_are_reviewed_and_idempotent() {
+        let (_tmp,app,_)=fixture(None);
+        seed_recent_activity(&app);
+        let (base,server)=mock_server(2,move |i,body|{
+            if i==0 {
+                let parts=body["messages"][1]["content"].as_array().unwrap();
+                let context:Value=serde_json::from_str(parts[0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(context["screenContext"]["task"]["id"],"timeline-task");
+                assert_eq!(context["screenContext"]["task"]["title"],"Current task");
+                assert!(context["screenContext"]["task"]["recentWork"].as_str().unwrap().contains("Released the sync pipeline"));
+                assert_eq!(context["attachments"][1]["text"],"Test report");
+                assert!(parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
+                return call("propose_work_log",json!({"taskId":"timeline-task","body":"I reviewed the test report."}),"log");
+            }
+            let tool:Value=serde_json::from_str(body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap()).unwrap();
+            assert_eq!(tool["saved"],false);
+            json!({"role":"assistant","content":json!({"answer":"Review the proposed work log.","citations":[],"draft":{"title":"","body":"","linkIds":[]}}).to_string()})
+        }).await;
+        super::super::settings::save_provider(&app.settings_path,&json!({"base_url":base,"model":"fixture","api_key":"fixture"})).unwrap();
+        let session=Uuid::new_v4().to_string();
+        let turn_id=Uuid::new_v4().to_string();
+        let payload=json!({"sessionId":session,"turnId":turn_id,"message":"Record my review","mode":"ask","screenContext":{"view":"workbench","taskId":"timeline-task"},"attachments":[{"name":"screen.png","mediaType":"image/png","data":STANDARD.encode(include_bytes!("../../../tests/evals/feature-room-quote-v1.png"))},{"name":"result.txt","mediaType":"text/plain","data":STANDARD.encode("Test report")}]});
+        let response=execute(&app,"wiki.turn",&payload).await;
+        assert_eq!(response.status,200,"{}",response.body);
+        assert_eq!(response.body["result"]["workLog"]["body"],"I reviewed the test report.");
+        assert_eq!(response.body["result"]["attachments"].as_array().unwrap().len(),2);
+        let count=||database::open(&app.db_path).unwrap().query_row("SELECT count(*) FROM task_work_log_entries WHERE task_id='timeline-task'",[],|r|r.get::<_,i64>(0)).unwrap();
+        assert_eq!(count(),1);
+        let saved=execute(&app,"wiki.log.save",&json!({"turnId":turn_id})).await;
+        assert_eq!(saved.status,200,"{}",saved.body);
+        assert!(saved.body["workLog"]["savedEntryId"].is_string());
+        let retry=execute(&app,"wiki.log.save",&json!({"turnId":turn_id})).await;
+        assert_eq!(retry.body,saved.body);assert_eq!(count(),2);
+        let list=execute(&app,"wiki.list",&json!({"sessionId":session})).await;
+        assert_eq!(list.body["turns"][0]["result"]["workLog"]["savedEntryId"],saved.body["workLog"]["savedEntryId"]);
+        assert_eq!(server.await.unwrap().len(),2);
+    }
+
+    #[test]
+    fn attachment_validation_rejects_invalid_binary_and_unbound_work_log_target(){
+        let (_tmp,app,_)=fixture(None);seed_recent_activity(&app);
+        assert!(chat_attachments(&json!([{"name":"fake.png","mediaType":"image/png","data":STANDARD.encode("hello")}])).is_err());
+        assert!(chat_attachments(&json!([{"name":"data.bin","mediaType":"application/octet-stream","data":STANDARD.encode([0,255,0])}])).is_err());
+        let mut evidence=Evidence::new(&app.db_path,&app.vault,&app.semantic);
+        assert!(evidence.propose_work_log(json!({"taskId":"timeline-task","body":"Unbound"})).is_err());
+        evidence.current_task=Some("timeline-task".into());
+        assert!(evidence.propose_work_log(json!({"taskId":"old-task","body":"Wrong task"})).is_err());
     }
 
     #[tokio::test]
@@ -1606,6 +1778,25 @@ mod tests {
         assert!(r.is_err());
         assert_eq!(executed, 1);
     }
+    #[tokio::test]
+    #[ignore = "opt-in synthetic contextual chat and attachment evaluation"]
+    async fn live_contextual_chat_evaluation() {
+        let base=std::env::var("BENCH_PROVIDER_URL").unwrap();
+        assert!(base.starts_with("http://127.0.0.1:"));
+        let model=std::env::var("BENCH_PROVIDER_MODEL").unwrap();
+        let key=std::env::var("BENCH_PROVIDER_KEY").unwrap();
+        let (_tmp,app,_)=fixture(None);seed_recent_activity(&app);
+        super::super::settings::save_provider(&app.settings_path,&json!({"base_url":base,"model":model,"api_key":key,"request_timeout_seconds":90})).unwrap();
+        let id=Uuid::new_v4().to_string();
+        let start=std::time::Instant::now();
+        let response=execute(&app,"wiki.turn",&json!({"sessionId":Uuid::new_v4().to_string(),"turnId":id,"message":"첨부한 테스트 결과를 기준으로 방금 수행한 작업을 현재 Task 작업로그에 남겨줘. 다음 할 일도 한 줄 추천해줘.","mode":"ask","screenContext":{"view":"workbench","taskId":"timeline-task"},"attachments":[{"name":"test-result.txt","mediaType":"text/plain","data":STANDARD.encode("Executed 3 sync tests. All 3 passed. Production rollout not yet performed.")}]})).await;
+        println!("CONTEXT_CHAT_EVAL {}",json!({"model":model,"elapsedMs":start.elapsed().as_millis(),"status":response.status,"answer":response.body["result"]["answer"],"workLog":response.body["result"]["workLog"]}));
+        assert_eq!(response.status,200,"{}",response.body);
+        assert_eq!(response.body["result"]["workLog"]["taskId"],"timeline-task");
+        assert!(response.body["result"]["workLog"]["body"].as_str().is_some_and(|s|s.contains('3')));
+        assert!(response.body["result"]["workLog"]["savedEntryId"].is_null());
+    }
+
     #[tokio::test]
     #[ignore = "opt-in live model evaluation on synthetic Wiki fixtures only"]
     async fn live_wiki_chat_evaluation() {

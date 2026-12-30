@@ -434,7 +434,7 @@ impl NativeApplication {
             return response;
         }
         match operation.name.as_str() {
-            "wiki.list" | "wiki.turn" | "wiki.save" => return wiki_chat::execute(self, &operation.name, &operation.input).await,
+            "wiki.list" | "wiki.turn" | "wiki.save" | "wiki.log.save" => return wiki_chat::execute(self, &operation.name, &operation.input).await,
             "notepad.save" => return notepad::save(self, operation.input).await,
             "notepad.list" => return notepad::list(self, &operation.input),
             "notepad.open" => return notepad::open(self, &operation.input),
