@@ -1,5 +1,5 @@
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import {useEffect,useState} from "react";
+import {Profiler,useEffect,useState} from "react";
 import {WikiView} from "../wiki/WikiView";
 import { describe, expect, it, vi } from "vitest";
 import { TaskDetail, type DetailSession } from "./TaskDetail";
@@ -47,6 +47,58 @@ describe("Task detail", () => {
     const input=screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'});await waitFor(()=>expect(input).toBeEnabled());input.focus();fireEvent.change(input,{target:{value:'Unsent chat question'}});expect(input).toHaveFocus();fireEvent.keyDown(input,{key:'Escape'});
     expect(screen.queryByRole('complementary',{name:'Wiki AI'})).toBeNull();expect(onClose).not.toHaveBeenCalled();expect(entry).toHaveValue('Still editing work log');
     fireEvent.click(toggle);expect(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'})).toBe(input);expect(input).toHaveValue('Unsent chat question');
+  });
+
+  it("keeps ordinary typing in the real Work Log AI dock off the React and modal focus paths", async () => {
+    const markdown=Array.from({length:6},(_,i)=>`### Decision ${i}\n\n- Check **evidence**.\n`).join("\n");
+    const current={...task,workLog:Array.from({length:20},(_,i)=>({id:`log-${i}`,body:markdown,comments:[]}))};
+    const note={path:'source.md',title:'Source',readable:true,isMoc:false,managed:false,modifiedAt:1};
+    const turns=Array.from({length:20},(_,i)=>({
+      id:`turn-${i}`,user:`Past question ${i}`,createdAt:'2026-12-30T15:00:00Z',savedPath:null,
+      result:{answer:markdown,citations:[{id:'S1',path:note.path,title:note.title,revision:'r1',quote:'Evidence reviewed.'}],queries:['evidence'],graph:{nodes:[note],edges:[]},draft:null},
+    }));
+    const request=vi.fn(async({path})=>response(path==='/wiki/chats'?{sessions:[{id:'session',title:'History',updatedAt:'2026-12-30'}]}:path.startsWith('/wiki/chats?')?{turns}:path==='/vault/browse'?{notes:[note],folders:[]}:path.startsWith('/knowledge?')?{path:note.path,markdown:'# Source\n\nEvidence reviewed.',source_hash:'r1'}:path==='/wiki/selection'?{selectedTasks:[{id:task.id,title:task.title}]}:current));
+    window.llmWikiApplication={request} as never;
+    const commits:number[]=[];
+    function Harness(){const [open,setOpen]=useState(false);useEffect(()=>{const toggle=()=>setOpen(v=>!v);window.addEventListener('llm-wiki:popup-task-chat',toggle);return()=>window.removeEventListener('llm-wiki:popup-task-chat',toggle);},[]);return <div className="app"><main><TaskDetail taskId={task.id} wikiPanelOpen={open} onClose={()=>{}} onChanged={()=>{}}/><Profiler id="wiki-dock" onRender={(_id,_phase,duration)=>commits.push(duration)}><WikiView active={false} popup={open} screenContext={{view:'workbench',taskId:task.id,taskTitle:task.title}} onClosePopup={()=>setOpen(false)}/></Profiler></main></div>;}
+    render(<Harness/>);
+    fireEvent.click(await screen.findByRole('button',{name:'Wiki AI'}));
+    const dock=screen.getByRole('complementary',{name:'Wiki AI'});
+    await within(dock).findByText('Past question 19');
+    await waitFor(()=>expect(dock.querySelector('.wiki-source .vault-markdown')).not.toBeNull());
+    const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpd0AAAAASUVORK5CYII=';
+    const file=new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],'evidence.png',{type:'image/png'});
+    fireEvent.change(dock.querySelector('[data-control="wiki-attachment-input"]')!,{target:{files:[file]}});
+    await within(dock).findByText('evidence.png');
+    const input=within(dock).getByRole('textbox',{name:'Ask your Wiki or add a thought…'});
+    await waitFor(()=>expect(input).toBeEnabled());
+    input.focus();
+    fireEvent.change(input,{target:{value:'Q'}});
+    await act(async()=>{});
+    const startCommits=commits.length;
+    const selector=vi.spyOn(document,'querySelector');
+    const style=vi.spyOn(window,'getComputedStyle');
+    try{
+      let value='Q';
+      const timings:number[]=[];
+      for(const c of '타이핑성능측정abcdefgh'){
+        const start=performance.now();value+=c;
+        await act(async()=>{fireEvent.keyDown(input,{key:c,isComposing:/[가-힣]/.test(c)});fireEvent.change(input,{target:{value}});});
+        timings.push(performance.now()-start);
+      }
+      const sorted=[...timings].sort((a,b)=>a-b);
+      const modalQueries=selector.mock.calls.filter(([s])=>s==='dialog:modal'||s==='dialog[open]').length;
+      const styleReads=style.mock.calls.length;
+      const reactCommits=commits.length-startCommits;
+      console.log('WIKI_DOCK_TYPING_BENCH',JSON.stringify({turns:turns.length,workLogs:current.workLog.length,keys:timings.length,p95:+sorted[Math.ceil(sorted.length*.95)-1].toFixed(2),reactCommits,modalQueries,styleReads}));
+      expect(input).toHaveValue(value);
+      expect(input).toHaveFocus();
+      expect(within(dock).getByRole('button',{name:'Remove Task: Independent work'})).toBeInTheDocument();
+      expect(within(dock).getByText('evidence.png')).toBeInTheDocument();
+      expect(reactCommits).toBe(0);
+      expect(modalQueries).toBe(0);
+      expect(styleReads).toBe(0);
+    }finally{selector.mockRestore();style.mockRestore();}
   });
 
   it("renders Markdown, copies and edits raw text, and confirms log and comment deletion", async()=>{

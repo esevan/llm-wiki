@@ -65,6 +65,9 @@ export function useModalInteraction(root: RefObject<HTMLElement | null>, priorit
       target.focus({ preventScroll: true });
     };
     const keydown = (event: KeyboardEvent) => {
+      // Ordinary typing/IME does not belong to the modal focus trap. In
+      // particular, avoid querying the entire document for native dialogs.
+      if (event.key !== "Escape" && event.key !== "Tab") return;
       if (!ownsInput() || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
       if (event.key === "Escape" && priority === 10 && event.target instanceof Element && event.target.closest(".wiki-side-panel")) return;
@@ -87,7 +90,19 @@ export function useModalInteraction(root: RefObject<HTMLElement | null>, priorit
     document.addEventListener("focusin", repairFocus, true);
     window.addEventListener("focus", repairFocus);
     // Disabling/removing a focused control need not emit a focusin event.
-    const observer = new MutationObserver(repairFocus);
+    const observer = new MutationObserver(records => {
+      const panel = root.current;
+      const active = document.activeElement;
+      // While focus is still on the last valid control, child-list changes
+      // (including a controlled textarea's text node) and unrelated controls
+      // becoming enabled/disabled cannot require repair. Relevant ancestor
+      // attributes and actual focus loss still follow the existing guard.
+      if (panel && active === lastFocused && panel.contains(active)
+        && !records.some(record => record.type === "attributes"
+          ? record.target.contains(active)
+          : [...record.addedNodes,...record.removedNodes].some(node => node.contains(active)))) return;
+      repairFocus();
+    });
     observer.observe(document.body, { subtree: true, childList: true, attributes: true,
       attributeFilter: ["disabled", "hidden", "inert", "open"] });
     const initialFocus = requestAnimationFrame(repairFocus);

@@ -1,5 +1,5 @@
 import { useRef, type ReactNode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useModalInteraction } from "./useModalInteraction";
 
@@ -74,6 +74,37 @@ describe("modal keyboard and focus ownership", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Task" })));
     fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Task" }));
+  });
+
+  it("ignores unrelated changes while the last focused control is still available", async () => {
+    render(<Modal name="Task" onEscape={vi.fn()}><input aria-label="Message" /><button>Send</button><div data-testid="results" /></Modal>);
+    const input=screen.getByRole("textbox");
+    input.focus();
+    await act(async()=>{});
+    const query=vi.spyOn(document,"querySelector");
+    const style=vi.spyOn(window,"getComputedStyle");
+    try {
+      const send=screen.getByRole("button",{name:"Send"});
+      const results=screen.getByTestId("results");
+      query.mockClear();style.mockClear();
+      await act(async()=>{send.setAttribute("disabled","");results.append(document.createTextNode("Agent progress"));});
+      expect(query.mock.calls.filter(([selector])=>selector==="dialog:modal"||selector==="dialog[open]")).toHaveLength(0);
+      expect(style).not.toHaveBeenCalled();
+      expect(input).toHaveFocus();
+    } finally {query.mockRestore();style.mockRestore();}
+  });
+
+  it("repairs focus when its ancestor hides or the control is removed", async () => {
+    const close = vi.fn();
+    const view = render(<Modal name="Task" onEscape={close}><section><input aria-label="Message" /></section><input aria-label="Other" /></Modal>);
+    const message=screen.getByRole("textbox",{name:"Message"});
+    message.focus();
+    view.rerender(<Modal name="Task" onEscape={close}><section hidden><input aria-label="Message" /></section><input aria-label="Other" /></Modal>);
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Task"})).toHaveFocus());
+    const other=screen.getByRole("textbox",{name:"Other"});
+    other.focus();
+    view.rerender(<Modal name="Task" onEscape={close}><section hidden><input aria-label="Message" /></section></Modal>);
+    await waitFor(()=>expect(screen.getByRole("button",{name:"Task"})).toHaveFocus());
   });
 
   it("consumes Escape when closing is temporarily blocked and uses the latest callback", () => {

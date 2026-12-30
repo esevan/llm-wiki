@@ -6,7 +6,7 @@ Choose AI chat, Search, MOC, or Folders in the Wiki sidebar. Chat explores linke
 
 You can switch to another app tab or Wiki subtab while an answer is being generated. The chat remains mounted and the completed answer is saved locally. If you are away when it completes, the existing notification bell shows an unread badge and a toast. **Open** takes you to the exact conversation and answer. An answer completed while you are viewing AI chat is marked read; notifications are scoped to the current Vault.
 
-Typing a question updates only its composer; the existing answer Markdown, citation controls, graph and reference document are not re-rendered by each keystroke. Drafts remain intact across tab changes and failed requests. The synthetic 20-turn React regression test checks zero prior-answer/reference renders during 15 keystrokes.
+The browser owns the text draft, and React updates only when Send eligibility changes. Typing does not repeatedly render existing Markdown answers, citations, graphs, source documents, Task selection, or attachment previews. Unsent text survives tab changes and failures, and IME composition remains supported. In addition to the 20-turn Wiki regression, a real Task detail AI dock fixture with 20 chat turns, 20 work logs and an image attachment verifies zero React commits, modal document queries and computed-style reads over 15 subsequent characters. Tab, Escape and focus repair after actual focus loss remain available.
 
 ![Actual React Wiki chat with Mermaid, citations, and a relationship graph](images/wiki-chat.en.png)
 

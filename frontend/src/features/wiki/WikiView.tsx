@@ -188,7 +188,10 @@ function WikiComposer({text,busy,loading,mode,scope,onModeChange,onScopeChange,o
   onEdit:()=>void;onSend:(message:string,attachments:WikiAttachment[])=>Promise<boolean>;
   selectedTasks:WikiTaskChoice[];onAddTask:(task:WikiTaskChoice)=>void;onRemoveTask:(id:string)=>void;
 }){
-  const [input,setInput]=useState('');
+  // The browser owns the editable text and IME buffer. React only needs to
+  // know whether Send is enabled; repeated characters need no render/commit.
+  const messageInput=useRef<HTMLTextAreaElement>(null);
+  const [hasText,setHasText]=useState(false);
   const [attachments,setAttachments]=useState<WikiAttachment[]>([]);
   const [attachmentError,setAttachmentError]=useState('');
   const [reading,setReading]=useState(false);
@@ -223,10 +226,10 @@ function WikiComposer({text,busy,loading,mode,scope,onModeChange,onScopeChange,o
   }
   const submitting=useRef(false);
   async function submit(){
-    const message=input.trim();
+    const message=messageInput.current?.value.trim()??'';
     if(busy||loading||reading||submitting.current||(!message&&!attachments.length))return;
     submitting.current=true;
-    try{if(await onSend(message||(ko?'첨부파일을 살펴봐 줘.':'Review the attachments.'),attachments)){setInput('');setAttachments([]);}}
+    try{if(await onSend(message||(ko?'첨부파일을 살펴봐 줘.':'Review the attachments.'),attachments)){if(messageInput.current)messageInput.current.value='';setHasText(false);setAttachments([]);}}
     finally{submitting.current=false;}
   }
   return (
@@ -245,8 +248,8 @@ function WikiComposer({text,busy,loading,mode,scope,onModeChange,onScopeChange,o
         </div>
         {attachments.length>0&&<div className="wiki-attachments">{attachments.map((a,i)=><span key={i}>{a.mediaType.startsWith('image/')&&<img alt="" src={'data:'+a.mediaType+';base64,'+a.data}/>}{a.name}<button type="button" data-control="wiki-attachment-remove" disabled={busy} aria-label={(ko?'첨부 제거 ':'Remove ')+a.name} onClick={()=>{setAttachments(v=>v.filter((_,j)=>j!==i));onEdit();}}>×</button></span>)}</div>}
         {attachmentError&&<p role="alert">{attachmentError}</p>}
-        <textarea onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();void addFiles(files);}}} data-control="wiki-input" aria-label={text.placeholder} placeholder={text.placeholder} value={input} disabled={busy||loading} maxLength={20000} onChange={e=>{setInput(e.target.value);onEdit()}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}}}/>
-        <div><input type="file" multiple hidden ref={fileInput} data-control="wiki-attachment-input" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.yaml,.yml,.xml,.html,.py,.js,.ts,.sql,.rs" onChange={e=>void addFiles(Array.from(e.target.files??[]))}/><button data-control="wiki-attachment-add" type="button" title={ko?'이미지 또는 UTF-8 파일 첨부':'Attach image or UTF-8 file'} aria-label={ko?'파일 첨부':'Attach file'} disabled={busy||reading} onClick={()=>fileInput.current?.click()}>＋</button><button data-control="wiki-mode" type="button" className={mode==='add'?'selected':''} aria-pressed={mode==='add'} onClick={()=>onModeChange(mode==='ask'?'add':'ask')} disabled={busy}>{text.add}</button><div role="group" aria-label={text.searchScope} className="wiki-search-scope"><button type="button" data-control="wiki-scope-wiki" className={scope.wiki?'selected':''} aria-pressed={scope.wiki} disabled={busy||loading||(scope.wiki&&!scope.tasks)} onClick={()=>{onScopeChange({...scope,wiki:!scope.wiki});onEdit();}}>{scope.wiki?'✓ ':''}{text.wikiScope}</button><button type="button" data-control="wiki-scope-tasks" className={scope.tasks?'selected':''} aria-pressed={scope.tasks} disabled={busy||loading||(scope.tasks&&!scope.wiki)} onClick={()=>{onScopeChange({...scope,tasks:!scope.tasks});onEdit();}}>{scope.tasks?'✓ ':''}{text.taskScope}</button></div><small/><button data-control="wiki-send" className="wiki-primary" type="submit" disabled={busy||loading||reading||(!input.trim()&&!attachments.length)} aria-label={text.send}>↑</button></div>
+        <textarea onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length){e.preventDefault();void addFiles(files);}}} data-control="wiki-input" aria-label={text.placeholder} placeholder={text.placeholder} ref={messageInput} defaultValue="" disabled={busy||loading} maxLength={20000} onChange={e=>{const next=!!e.currentTarget.value.trim();if(next!==hasText)setHasText(next);onEdit()}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}}}/>
+        <div><input type="file" multiple hidden ref={fileInput} data-control="wiki-attachment-input" accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.log,.yaml,.yml,.xml,.html,.py,.js,.ts,.sql,.rs" onChange={e=>void addFiles(Array.from(e.target.files??[]))}/><button data-control="wiki-attachment-add" type="button" title={ko?'이미지 또는 UTF-8 파일 첨부':'Attach image or UTF-8 file'} aria-label={ko?'파일 첨부':'Attach file'} disabled={busy||reading} onClick={()=>fileInput.current?.click()}>＋</button><button data-control="wiki-mode" type="button" className={mode==='add'?'selected':''} aria-pressed={mode==='add'} onClick={()=>onModeChange(mode==='ask'?'add':'ask')} disabled={busy}>{text.add}</button><div role="group" aria-label={text.searchScope} className="wiki-search-scope"><button type="button" data-control="wiki-scope-wiki" className={scope.wiki?'selected':''} aria-pressed={scope.wiki} disabled={busy||loading||(scope.wiki&&!scope.tasks)} onClick={()=>{onScopeChange({...scope,wiki:!scope.wiki});onEdit();}}>{scope.wiki?'✓ ':''}{text.wikiScope}</button><button type="button" data-control="wiki-scope-tasks" className={scope.tasks?'selected':''} aria-pressed={scope.tasks} disabled={busy||loading||(scope.tasks&&!scope.wiki)} onClick={()=>{onScopeChange({...scope,tasks:!scope.tasks});onEdit();}}>{scope.tasks?'✓ ':''}{text.taskScope}</button></div><small/><button data-control="wiki-send" className="wiki-primary" type="submit" disabled={busy||loading||reading||(!hasText&&!attachments.length)} aria-label={text.send}>↑</button></div>
       </form>
   );
 }
