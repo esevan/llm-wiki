@@ -849,7 +849,7 @@ async fn workspace_returns_exact_usage_metadata_and_persisted_assumption_status(
 }
 
 #[test]
-fn missing_preview_fields_preserve_task_patch_and_never_invent_evidence() {
+fn missing_preview_fields_project_the_reviewed_draft_and_never_invent_evidence() {
     let context = json!({"context":{"session":{"taskSnapshot":{"title":"Original title","detail":"Exact existing detail","outcome":"Existing goal","scope":"Existing scope","nonGoals":"Keep out"}}},"planner":{"generationStatus":"partial"}});
     let mut output = json!({"preview":{"goal":"New goal"}});
     normalize_response(
@@ -860,9 +860,12 @@ fn missing_preview_fields_preserve_task_patch_and_never_invent_evidence() {
     validate_output(&output).unwrap();
     assert_eq!(output["preview"]["description"], "Exact existing detail");
     assert_eq!(output["generationStatus"], "partial");
-    let mut patch = task_fields(&output["preview"]);
-    preserve_omitted_task_fields(&mut patch, &output["omittedPreviewFields"]);
-    assert_eq!(patch, json!({"outcome":"New goal"}));
+    let patch = task_fields(&output["preview"]);
+    assert_eq!(patch["outcome"], "New goal");
+    assert_eq!(patch["detail"].as_str().unwrap().trim(), "Exact existing detail");
+    assert_eq!(patch["scope"], "");
+    assert_eq!(patch["nonGoals"], "");
+    assert_eq!(patch["validationCriteria"], "");
     assert_eq!(output["claimSources"], json!([]));
     assert_eq!(output["optionalInvestigation"]["needed"], false);
 }
@@ -872,11 +875,10 @@ fn partial_preview_applies_explicit_description_even_when_optional_sections_are_
     let mut output = json!({"preview":{"description":"New approved detail","initialApproach":["Execute the change"]}});
     normalize_response(crate::workflow_foundation::PromptId::WorkPreviewFinalizer, &mut output, &context);
     validate_output(&output).unwrap();
-    let mut patch = task_fields(&output["preview"]);
-    preserve_omitted_task_fields(&mut patch, &output["omittedPreviewFields"]);
+    let patch = task_fields(&output["preview"]);
     assert!(patch["detail"].as_str().unwrap().contains("New approved detail"));
     assert!(patch["detail"].as_str().unwrap().contains("Execute the change"));
-    assert!(patch.get("outcome").is_none());
+    assert_eq!(patch["outcome"], "Existing goal");
 }
 #[test]
 fn incomplete_planner_skips_lookup_without_claiming_adequate_evidence() {
@@ -953,7 +955,7 @@ async fn sparse_no_run_generation_keeps_two_calls_and_persists_partial_preview()
             |r| r.get::<_, String>(0)
         )
         .unwrap(),
-        "Original acceptance criterion"
+        ""
     );
     assert_eq!(
         c.query_row("SELECT count(*) FROM task_work_session_runs", [], |r| r
@@ -1123,97 +1125,27 @@ async fn existing_long_titles_are_preserved_but_new_titles_and_legacy_preview_ap
 }
 
 #[tokio::test]
-async fn preview_completion_checks_preserve_checked_manual_and_reordered_items() {
+async fn preview_completion_checks_replace_all_items_and_clear_on_empty() {
     let f = Fixture::new().await;
     let mut c = database::open(&f.db).unwrap();
     let tx = c.transaction().unwrap();
-    tx.execute("INSERT INTO task_checklist_items(id,task_id,body,checked,created_at,updated_at) VALUES('manual',?,'Keep manual item',1,'before','before')",[&f.task]).unwrap();
-    let first = json!({"completionCriteria":["Check offline", "Check versions", "Check offline", "Keep manual item", ""]});
-    super::runtime::apply_completion_checklist(&tx, &f.task, &first, &json!([])).unwrap();
-    assert_eq!(
-        tx.query_row(
-            "SELECT count(*) FROM task_checklist_items WHERE task_id=?",
-            [&f.task],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        3
-    );
-    let item: String = tx
-        .query_row(
-            "SELECT id FROM task_checklist_items WHERE task_id=? AND body='Check offline'",
-            [&f.task],
-            |r| r.get(0),
-        )
-        .unwrap();
-    tx.execute("UPDATE task_checklist_items SET body='Manually refined offline check',checked=1 WHERE id=?",[&item]).unwrap();
-    super::runtime::apply_completion_checklist(
-        &tx,
-        &f.task,
-        &json!({"completionCriteria":["Check versions","Check offline"]}),
-        &json!([]),
-    )
-    .unwrap();
-    assert_eq!(
-        tx.query_row(
-            "SELECT count(*) FROM task_checklist_items WHERE task_id=?",
-            [&f.task],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        3
-    );
-    assert_eq!(
-        tx.query_row(
-            "SELECT checked FROM task_checklist_items WHERE id=?",
-            [&item],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        1
-    );
-    super::runtime::apply_completion_checklist(
-        &tx,
-        &f.task,
-        &json!({"completionCriteria":["A changed criterion"]}),
-        &json!([]),
-    )
-    .unwrap();
-    assert_eq!(
-        tx.query_row(
-            "SELECT count(*) FROM task_checklist_items WHERE task_id=?",
-            [&f.task],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        3
-    );
-    assert_eq!(
-        tx.query_row(
-            "SELECT checked FROM task_checklist_items WHERE body='A changed criterion'",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        0
-    );
-    assert_eq!(
-        tx.query_row(
-            "SELECT checked FROM task_checklist_items WHERE id='manual'",
-            [],
-            |r| r.get::<_, i64>(0)
-        )
-        .unwrap(),
-        1
-    );
-    assert_eq!(tx.query_row("SELECT count(*) FROM task_checklist_items WHERE body='Check versions'", [], |r|r.get::<_,i64>(0)).unwrap(), 0);
-    // Omission must leave the adopted list alone; explicit empty removes only
-    // unchecked, unmodified AI criteria.
-    super::runtime::apply_completion_checklist(&tx, &f.task, &json!({"completionCriteria":[]}), &json!(["completionCriteria"])).unwrap();
-    super::runtime::apply_completion_checklist(&tx, &f.task, &json!({}), &json!([])).unwrap();
-    assert_eq!(tx.query_row("SELECT count(*) FROM task_checklist_items WHERE task_id=?", [&f.task], |r|r.get::<_,i64>(0)).unwrap(), 3);
-    super::runtime::apply_completion_checklist(&tx, &f.task, &json!({"completionCriteria":[]}), &json!([])).unwrap();
-    assert_eq!(tx.query_row("SELECT count(*) FROM task_checklist_items WHERE task_id=?", [&f.task], |r|r.get::<_,i64>(0)).unwrap(), 2);
+    tx.execute("INSERT INTO task_checklist_items(id,task_id,body,checked,created_at,updated_at) VALUES('manual',?,'Old manual item',1,'before','before')",[&f.task]).unwrap();
+    let read = |tx: &rusqlite::Transaction<'_>| {
+        let mut stmt = tx.prepare("SELECT body,checked FROM task_checklist_items WHERE task_id=? ORDER BY created_at,rowid").unwrap();
+        let rows = stmt.query_map([&f.task], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).unwrap();
+        rows.collect::<Result<Vec<_>,_>>().unwrap()
+    };
+    let first = json!({"completionCriteria":["Check offline", "Check versions", "Check offline", ""]});
+    super::runtime::apply_completion_checklist(&tx, &f.task, &first).unwrap();
+    assert_eq!(read(&tx), vec![("Check offline".into(),0),("Check versions".into(),0)]);
+    tx.execute("UPDATE task_checklist_items SET checked=1 WHERE task_id=?", [&f.task]).unwrap();
+    super::runtime::apply_completion_checklist(&tx, &f.task, &json!({"completionCriteria":["Check versions","New criterion"]})).unwrap();
+    assert_eq!(read(&tx), vec![("Check versions".into(),0),("New criterion".into(),0)]);
+    super::runtime::apply_completion_checklist(&tx, &f.task, &json!({"completionCriteria":[]})).unwrap();
+    assert!(read(&tx).is_empty());
+    super::runtime::apply_completion_checklist(&tx, &f.task, &first).unwrap();
+    super::runtime::apply_completion_checklist(&tx, &f.task, &json!({})).unwrap();
+    assert!(read(&tx).is_empty());
     tx.commit().unwrap();
 }
 
@@ -1954,11 +1886,13 @@ async fn compact_facts_preview_keeps_exact_native_claim_and_one_call() {
 }
 
 #[tokio::test]
-async fn reapplies_edited_preview_preserving_checklist_and_rejecting_unrelated_revision() {
+async fn reapplies_edited_preview_replacing_checklist_and_rejecting_unrelated_revision() {
     use crate::application::task_service::TaskApplicationService;
     let f = Fixture::new().await;
     let service = TaskApplicationService::new(&f.db);
     let check = service.execute("task.checklist.create", &json!({"operationId":"diag-check","taskId":f.task,"expectedTaskRevision":1,"body":"Inspect policy"})).unwrap();
+    service.execute("task.work-log.create", &json!({"operationId":"diag-work-log","taskId":f.task,"expectedTaskRevision":1,"body":"Original work evidence"})).unwrap();
+    let original_log = service.execute("task.work-log.get", &json!({"taskId":f.task})).unwrap();
     let (_, _, _, server) = provider(&f, 1, false, false);
     f.message("diag-message").await;
     f.wait_jobs(1).await;
@@ -1972,12 +1906,18 @@ async fn reapplies_edited_preview_preserving_checklist_and_rejecting_unrelated_r
     let revision = applied["task"]["taskRevision"].as_i64().unwrap();
     assert_eq!(revision, 2);
     let saved = service.execute("task.get", &json!({"taskId":f.task})).unwrap();
-    assert!(saved["checklist"].as_array().unwrap().iter().any(|i| i["id"] == check["id"] && i["checked"] == true));
+    assert!(!saved["checklist"].as_array().unwrap().iter().any(|i| i["id"] == check["id"]));
+    assert!(saved["checklist"].as_array().unwrap().iter().all(|i| i["checked"] == false));
     println!("first edit plus checked item: apply succeeded, task revision {}", revision);
     task_assistance::execute(&f.db,&f.settings,&f.vault,SemanticEngine::new(None),"task-refinement.open",&json!({"operationId":"diag-reopen","taskId":f.task})).await.unwrap();
-    service.execute("task.checklist.update", &json!({"operationId":"diag-toggle2","taskId":f.task,"itemId":check["id"],"expectedTaskRevision":revision,"checked":false})).unwrap();
+    service.execute("task.checklist.update", &json!({"operationId":"diag-toggle2","taskId":f.task,"itemId":saved["checklist"][0]["id"],"expectedTaskRevision":revision,"checked":true})).unwrap();
     let prior = f.op("task-refinement.reference-version", json!({"version":2})).unwrap();
     let mut edited2 = prior["fields"].clone();
+    edited2["background"] = json!("");
+    edited2["constraints"] = json!([]);
+    edited2["initialApproach"] = json!([]);
+    edited2["scope"] = json!("");
+    edited2["nonGoals"] = json!("");
     edited2["title"] = json!("Second manual edit");
     edited2["description"] = json!("Explicitly revised task detail");
     edited2["completionCriteria"] = json!(["New completion criterion"]);
@@ -1987,7 +1927,10 @@ async fn reapplies_edited_preview_preserving_checklist_and_rejecting_unrelated_r
     let second = f.op("task-refinement.reference-apply", request.clone()).unwrap();
     assert_eq!(second["task"]["taskRevision"], 3);
     assert_eq!(second["task"]["title"], "Second manual edit");
-    assert!(second["task"]["detail"].as_str().unwrap().contains("Explicitly revised task detail"));
+    assert_eq!(second["task"]["detail"], "Explicitly revised task detail");
+    assert_eq!(second["task"]["scope"], "");
+    assert_eq!(second["task"]["nonGoals"], "");
+    assert_eq!(second["task"]["validationCriteria"], "New completion criterion");
     assert!(second["task"]["checklist"].as_array().unwrap().iter().any(|i| i["body"] == "New completion criterion"));
     assert!(!second["task"]["checklist"].as_array().unwrap().iter().any(|i| i["body"] == "Review approval"));
     assert_eq!(f.op("task-refinement.reference-apply", request.clone()).unwrap(), second);
@@ -1997,7 +1940,10 @@ async fn reapplies_edited_preview_preserving_checklist_and_rejecting_unrelated_r
     let saved = service.execute("task.get", &json!({"taskId":f.task})).unwrap();
     assert_eq!(saved["taskRevision"], 3);
     assert_eq!(saved["checklist"], second["task"]["checklist"]);
-    assert!(saved["checklist"].as_array().unwrap().iter().any(|i| i["id"] == check["id"] && i["checked"] == false));
+    assert_eq!(saved["checklist"].as_array().unwrap().len(), 1);
+    assert_eq!(saved["checklist"][0]["body"], "New completion criterion");
+    assert_eq!(saved["checklist"][0]["checked"], false);
+    assert_eq!(service.execute("task.work-log.get", &json!({"taskId":f.task})).unwrap(), original_log);
     assert_eq!(current["taskRevision"], 1); // provenance remains immutable
     let mut edited3 = current["fields"].clone();
     edited3["title"] = json!("Third manual edit");
@@ -2049,7 +1995,8 @@ async fn reapplies_edited_capture_preview_to_its_promoted_task() {
     assert_eq!(second["task"]["taskRevision"], task_revision + 1);
     let saved = service.execute("task.get", &json!({"taskId":task_id})).unwrap();
     assert_eq!(saved["title"], "Edit after capture promotion");
-    assert!(saved["checklist"].as_array().unwrap().iter().any(|i| i["id"] == *item && i["checked"] == true));
+    assert!(saved["checklist"].as_array().unwrap().iter().all(|i| i["id"] != *item && i["checked"] == false));
+    assert_eq!(saved["checklist"][0]["body"], before["checklist"][0]["body"]);
     // Even without a Task revision advance, adding a relationship after Capture
     // promotion must not be treated as the original empty hierarchy.
     let mut c = database::open(&f.db).unwrap();

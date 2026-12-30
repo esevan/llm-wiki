@@ -40,7 +40,7 @@ const en = {
   insertSelectedMentions: "Insert selected mentions",
   selectedMentions: "Selected mentions",
 
-  checklistHint: "Applying adds these criteria as unchecked Task checklist items. Existing checks and manual items are preserved; checking is not proof of execution or evidence verification.",
+  checklistHint: "Applying replaces the Task definition and checklist with this draft. All checklist items start unchecked.",
   moreFields: "Scope, constraints and approach",
   title: "Work preview",
   evidence: "Evidence and assumptions",
@@ -175,7 +175,7 @@ const ko: typeof en = {
   insertSelectedMentions: "선택한 멘션 삽입",
   selectedMentions: "선택한 멘션",
 
-  checklistHint: "적용하면 완료 기준이 Task의 미체크 항목으로 추가됩니다. 기존 체크와 수동 항목은 보존하며, 체크가 실행 성공이나 근거 검증을 뜻하지는 않습니다.",
+  checklistHint: "적용하면 Task 상세와 체크리스트를 이 초안으로 교체합니다. 모든 체크 항목은 미체크로 시작합니다.",
   moreFields: "범위·제약·진행 계획",
   title: "작업 초안",
   evidence: "근거와 가정",

@@ -69,7 +69,7 @@ the Task resumes the original Capture conversation. Tasks created with different
 versions retain their IDs and use their existing Capture links. A provider response labelled “new Task”
 in an existing Task session is treated as a Task revision, so Apply does not create an unrelated copy.
 An already applied preview can be edited and applied again to the same Task without another AI call.
-Checklist checks and existing work logs remain intact. The application may advance the Task revision
+The entire Task definition and checklist are replaced by the reviewed draft; checklist items start unchecked. Existing work logs remain intact. The application may advance the Task revision
 only through its own prior applied preview lineage; independent changes to the Task definition still
 require a fresh preview. Applying the exact already-adopted version again is a no-op.
 After Apply, the Task workspace shows **Refined - Revision N**. Applying a Task

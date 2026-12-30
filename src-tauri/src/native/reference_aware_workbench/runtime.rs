@@ -102,11 +102,8 @@ pub(crate) fn normalize_response(id: PromptId, value: &mut Value, context: &Valu
                 ),
                 ("goal", task["outcome"].as_str().unwrap_or("").to_string()),
                 ("background", String::new()),
-                ("scope", task["scope"].as_str().unwrap_or("").to_string()),
-                (
-                    "nonGoals",
-                    task["nonGoals"].as_str().unwrap_or("").to_string(),
-                ),
+                ("scope", String::new()),
+                ("nonGoals", String::new()),
             ] {
                 if fill(p, k, json!(default)) {
                     omitted.push(k.into());
@@ -142,7 +139,7 @@ pub(crate) fn normalize_response(id: PromptId, value: &mut Value, context: &Valu
         );
         if !omitted.is_empty() {
             diagnostics.push(format!(
-                "Preview fields omitted: {}; existing Task values preserved",
+                "Preview fields omitted: {}; review the displayed draft",
                 omitted.join(", ")
             ));
         }
@@ -282,7 +279,7 @@ pub(crate) fn validate_output(v: &Value) -> Result<(), String> {
             )
         })?;
         // Omitted fields come from saved user context, not new model output.
-        // Their exact original text is preserved and excluded from Task patches.
+        // Their exact original text is displayed without truncation.
         let retained_context = v["omittedPreviewFields"]
             .as_array()
             .is_some_and(|keys| keys.iter().any(|key| key == k));
@@ -826,10 +823,7 @@ async fn prepare_flow(
     let fields = finalize(&output, &refs)
         .map_err(|error| format!("preview_reference_membership: {error}"))?;
     // Preserve existing Task/Capture proposal consumers while exposing structured fields.
-    let mut patch = task_fields(&fields);
-    if input["taskBinding"]["id"].is_string() {
-        preserve_omitted_task_fields(&mut patch, &output["omittedPreviewFields"]);
-    }
+    let patch = task_fields(&fields);
     let proposal = if input["taskBinding"]["id"].is_string() {
         json!({"id":"work-preview","type":"task_patch","payload":{"patch":patch,"expectedTaskRevision":input["taskBinding"]["taskRevision"],"hierarchyContextHash":input["hierarchyContextHash"]}})
     } else {
@@ -872,96 +866,26 @@ fn retain_recorded_assumptions(output: &mut Value) {
         });
     }
 }
-pub(super) fn preserve_omitted_task_fields(patch: &mut Value, omitted: &Value) {
-    let absent = |k: &str| {
-        omitted
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(k)))
-    };
-    let Some(patch) = patch.as_object_mut() else {
-        return;
-    };
-    for (source, target) in [
-        ("title", "title"),
-        ("goal", "outcome"),
-        ("scope", "scope"),
-        ("nonGoals", "nonGoals"),
-        ("completionCriteria", "validationCriteria"),
-    ] {
-        if absent(source) {
-            patch.remove(target);
-        }
-    }
-    // These fields form one canonical Detail. Omission of an optional section
-    // must not discard an explicitly supplied description or approach. The
-    // normalizer supplies the exact saved detail when description is omitted.
-    if [
-        "description",
-        "background",
-        "constraints",
-        "initialApproach",
-    ]
-    .iter()
-    .all(|k| absent(k))
-    {
-        patch.remove("detail");
-    }
-}
-// Adopt current criteria instead of accumulating superseded AI items.
-// Preserve checked evidence and manual additions/edits. Only an unchecked
-// generated item with its original content-derived ID may be removed.
+// Applying the reviewed preview replaces the checklist, including manual
+// and previously checked items. No existing checklist is merged into it.
 pub(super) fn apply_completion_checklist(
     tx: &Transaction<'_>,
     task: &str,
     fields: &Value,
-    omitted: &Value,
 ) -> Result<(), String> {
     crate::adapters::sqlite::task_repository::ensure_task_mutable(tx, task)?;
-    if omitted
-        .as_array()
-        .is_some_and(|keys| keys.iter().any(|k| k == "completionCriteria"))
-    {
-        return Ok(());
-    }
-    // Older previews without this field are not an explicit empty checklist.
-    let Some(values) = fields["completionCriteria"].as_array() else {
-        return Ok(());
-    };
-    let criteria: std::collections::HashSet<&str> = values
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .collect();
-    let mut statement = tx.prepare(
-        "SELECT id,body FROM task_checklist_items WHERE task_id=? AND checked=0 AND id LIKE 'preview-criterion:%'"
-    ).map_err(|e| e.to_string())?;
-    let existing = statement
-        .query_map([task], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-        .map_err(|e| e.to_string())?
-        .collect::<Result<Vec<_>, _>>()
+    tx.execute("DELETE FROM task_checklist_items WHERE task_id=?", [task])
         .map_err(|e| e.to_string())?;
-    drop(statement);
-    for (item, body) in existing {
-        let original_id = format!("preview-criterion:{}", hash(&json!([task, body.trim()])));
-        if item == original_id && !criteria.contains(body.trim()) {
-            tx.execute(
-                "DELETE FROM task_checklist_items WHERE id=? AND task_id=? AND checked=0",
-                params![item, task],
-            ).map_err(|e| e.to_string())?;
-        }
-    }
-    // Iterate the preview's original ordering, not the hash set.
-    for body in values
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
+    let mut seen = std::collections::HashSet::new();
+    for body in fields["completionCriteria"].as_array().into_iter().flatten()
+        .filter_map(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
     {
-        let item = format!("preview-criterion:{}", hash(&json!([task, body])));
+        if !seen.insert(body) {
+            continue;
+        }
         tx.execute(
-            "INSERT OR IGNORE INTO task_checklist_items(id,task_id,body,checked,created_at,updated_at) SELECT ?,?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP WHERE NOT EXISTS(SELECT 1 FROM task_checklist_items WHERE task_id=? AND trim(body)=?)",
-            params![item, task, body, task, body],
+            "INSERT INTO task_checklist_items(id,task_id,body,checked,created_at,updated_at) VALUES(?,?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+            params![id(), task, body],
         ).map_err(|e|e.to_string())?;
     }
     Ok(())
@@ -976,7 +900,7 @@ pub(super) fn task_fields(f: &Value) -> Value {
             .collect::<Vec<_>>()
             .join("\n")
     };
-    json!({"title":f["title"].as_str().or(f["description"].as_str()).unwrap_or(""),"detail":format!("{}\n\n{}\n\n{}\n\n{}",f["description"].as_str().unwrap_or(""),f["background"].as_str().unwrap_or(""),lines("constraints"),lines("initialApproach")),"outcome":f["goal"],"scope":f["scope"],"nonGoals":f["nonGoals"],"validationCriteria":lines("completionCriteria")})
+    json!({"title":f["title"].as_str().or(f["description"].as_str()).unwrap_or(""),"detail":format!("{}\n\n{}\n\n{}\n\n{}",f["description"].as_str().unwrap_or(""),f["background"].as_str().unwrap_or(""),lines("constraints"),lines("initialApproach")),"outcome":f["goal"].as_str().unwrap_or(""),"scope":f["scope"].as_str().unwrap_or(""),"nonGoals":f["nonGoals"].as_str().unwrap_or(""),"validationCriteria":lines("completionCriteria")})
 }
 pub(crate) fn save_generated_tx(
     tx: &Transaction<'_>,
@@ -1592,7 +1516,8 @@ pub(crate) fn execute(
             }
             // Reapplying an edited draft is safe when the only revision advance was
             // an earlier Apply from its own lineage. Checklist/log changes do not
-            // advance the Task definition revision and must stay intact.
+            // advance the Task definition revision; the reviewed checklist replaces
+            // the previous list, while work logs remain independent.
             if let Some(task_id) = task.as_deref() {
                 let current_revision: i64 = tx.query_row(
                     "SELECT current_revision FROM tasks WHERE id=?", [task_id], |r| r.get(0),
@@ -1620,10 +1545,7 @@ pub(crate) fn execute(
                 .or(stored["fields"]["description"].as_str())
                 .unwrap_or("");
             crate::domain::task::validate_title(title)?;
-            let mut patch = task_fields(&stored["fields"]);
-            if task.is_some() {
-                preserve_omitted_task_fields(&mut patch, &stored["omittedPreviewFields"]);
-            }
+            let patch = task_fields(&stored["fields"]);
             let payload = if task.is_some() {
                 json!({"patch":patch,"expectedTaskRevision":expected})
             } else {
@@ -1643,11 +1565,11 @@ pub(crate) fn execute(
             )?;
             let applied_task_id = string(&result, "id")?.to_owned();
             apply_completion_checklist(
-                &tx, &applied_task_id, &stored["fields"], &stored["omittedPreviewFields"],
+                &tx, &applied_task_id, &stored["fields"],
             )?;
             // The write acknowledgement includes the same canonical checklist
             // projection as task.get, so switching to Work never shows old data.
-            let mut checklist = tx.prepare("SELECT id,body,checked FROM task_checklist_items WHERE task_id=? ORDER BY created_at")
+            let mut checklist = tx.prepare("SELECT id,body,checked FROM task_checklist_items WHERE task_id=? ORDER BY created_at,rowid")
                 .map_err(|e| e.to_string())?;
             let checks = checklist.query_map([&applied_task_id], |r| Ok(json!({"id":r.get::<_,String>(0)?,"body":r.get::<_,String>(1)?,"checked":r.get::<_,i64>(2)? != 0})))
                 .map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
@@ -1836,7 +1758,7 @@ mod exact_error_tests {
         assert_eq!(value["claimSources"][0]["claimId"], "assumptions:source");
     }
     #[test]
-    fn a_title_only_response_changes_the_headline_without_overwriting_the_description() {
+    fn a_title_only_response_shows_recovered_description_in_full_draft() {
         let mut value = json!({"preview":{"title":"새 제목 😀"}});
         normalize_response(
             PromptId::WorkPreviewFinalizer,
@@ -1844,11 +1766,10 @@ mod exact_error_tests {
             &json!({"context":{"session":{"taskSnapshot":{"title":"Old title","detail":"Keep full detail","outcome":"Keep goal"}}}}),
         );
         validate_output(&value).unwrap();
-        let mut patch = task_fields(&value["preview"]);
-        preserve_omitted_task_fields(&mut patch, &value["omittedPreviewFields"]);
+        let patch = task_fields(&value["preview"]);
         assert_eq!(patch["title"], "새 제목 😀");
-        assert!(patch.get("detail").is_none());
-        assert!(patch.get("outcome").is_none());
+        assert_eq!(patch["detail"].as_str().unwrap().trim(), "Keep full detail");
+        assert_eq!(patch["outcome"], "Keep goal");
     }
     #[test]
     fn exact_text_error_obeys_character_contract_and_identifies_type() {
@@ -1884,9 +1805,8 @@ mod exact_error_tests {
         );
         validate_output(&value).unwrap();
         assert_eq!(value["preview"]["description"], original);
-        let mut patch = task_fields(&value["preview"]);
-        preserve_omitted_task_fields(&mut patch, &value["omittedPreviewFields"]);
-        assert!(patch.get("detail").is_none());
-        assert!(patch.get("title").is_none());
+        let patch = task_fields(&value["preview"]);
+        assert_eq!(patch["detail"].as_str().unwrap().trim(), original.trim());
+        assert_eq!(patch["outcome"], "Review");
     }
 }

@@ -13,8 +13,7 @@ information rather than repeating the description. The completion checklist
 groups related procedural steps into independently verifiable outcomes, usually
 zero to three items, without imposing a hard limit or discarding explicit
 independent acceptance criteria. Material constraints, completion criteria,
-assumptions and exact source bindings are retained. Existing stored versions,
-checklist items and explicit Apply checks are unchanged.
+assumptions and exact source bindings are retained. Existing stored versions and explicit Apply checks are unchanged.
 
 The optional **Fast (experimental)** agent profile tries one strict combined
 planning-and-preview request when no previous source-bound draft or explicit
@@ -92,17 +91,17 @@ that source used again; automatic generation or adoption does not undo it.
 
 ## Partial generated previews
 
-Absent optional strings and lists are completed locally. An omitted Task field keeps its saved canonical value on apply, including after restoring a preview. Omitted optional detail sections do not block explicitly supplied description or approach; if description is omitted, the exact saved detail is reused. A missing description or goal can reuse the exact saved Task context. Capture text can supply an unrefined description; an unavailable goal remains incomplete.
+Absent optional strings and lists are filled with empty values. A missing title, description or goal can reuse the exact Task context in the displayed draft. Capture text can supply an unrefined description; an unavailable goal remains incomplete. Apply replaces the entire Task definition with the reviewed draft, including empty fields, without merging values from the existing Task.
 
 An incomplete retrieval decision skips the lookup and marks reference coverage unchecked, rather than claiming no search was necessary. Missing optional investigation is skipped. Partial previews expose their diagnostics for user review. Explicit wrong types, invalid supplied references and unsupported source-backed assumption bindings remain errors. These repairs do not add a model request or retry: planning and finalization still use one request each.
 
-Generated preview text is limited to 12,000 Unicode characters per field, rather than UTF-8 bytes. Errors identify the field and distinguish a wrong JSON type from excess length. Omitted fields inherited from saved Task/Capture context retain the complete original text and are excluded from the Task patch; they are not silently truncated to fit a model-output limit.
+Generated preview text is limited to 12,000 Unicode characters per field, rather than UTF-8 bytes. Errors identify the field and distinguish a wrong JSON type from excess length. Omitted fields inherited from saved Task/Capture context display the complete original text in the draft; they are not silently truncated to fit a model-output limit.
 
 Structured preview requests now send a strict JSON Schema to the provider. `description`, `background`, `goal`, `scope`, and `nonGoals` are strings; `constraints`, `completionCriteria`, and `initialApproach` are string arrays. The prompt includes a string example for multi-line scope. A returned scope array remains a type error; it is never silently joined or adopted. Provider refusal or incomplete output is reported before preview application. Existing missing optional-field recovery and explicit user Apply are preserved.
 
 Preview source bindings use request-local reference IDs. Search results and explicit mentions are merged before IDs are assigned; the provider schema permits only those IDs. The application restores the exact document, revision, and section from the request snapshot, then runs the existing claim, assumption, revision, and transaction checks. Unknown IDs, duplicate claim/reference bindings, and malformed references fail without dropping evidence. With no references, claimSources must be empty. This adds no model call or automatic retry; Knowledge keeps its separate exact-source and quote contract.
 
-Refinement keeps the Task title separate from its description. Chat can request a title change; Edit preview also edits the title directly. New or changed Task titles must contain 1-70 Unicode scalar values, counted consistently by JSON Schema, Rust and the UI; this is not a 140-byte limit. Korean syllables and ordinary emoji each count as one; combining marks and joined emoji contain multiple values. Over-limit edits remain visible and cannot be saved or applied. Existing Task titles are preserved when other fields change. Historical previews without a title keep their original bytes and hash and display their full description as a compatibility title; shorten and save an over-limit legacy title before applying. No title enforcement call or automatic retry is added.
+Refinement keeps the Task title separate from its description. Chat can request a title change; Edit preview also edits the title directly. New or changed Task titles must contain 1-70 Unicode scalar values, counted consistently by JSON Schema, Rust and the UI; this is not a 140-byte limit. Korean syllables and ordinary emoji each count as one; combining marks and joined emoji contain multiple values. Over-limit edits remain visible and cannot be saved or applied. The reviewed draft title is applied with the other fields. Historical previews without a title keep their original bytes and hash and display their full description as a compatibility title; shorten and save an over-limit legacy title before applying. No title enforcement call or automatic retry is added.
 
 Apply to Task commits the reviewed revision, records it as refined and completes the refinement session in one transaction. The Workbench closes refinement, refreshes the lanes and opens the acknowledged Task, including when a Capture becomes a Task. Existing Tasks keep their identity. Failed Apply retains the preview; the acknowledged Task definition and checklist appear immediately in Work, even if the post-save refresh is delayed. Reference, head, context and Task revision checks still apply.
 
@@ -124,7 +123,7 @@ Workbench cards use a fixed 320 × 240 px desktop size. Each lane uses its avail
 
 The preview starts with summary, goal and completion criteria. Scope, constraints
 and approach are expandable; editing and comparison retain all existing fields.
-New previews do not create completion criteria from missing context. Applying synchronizes the explicit completion criteria with the Task checklist in the same transaction. Superseded unchecked, unedited AI-generated items are removed; checked, manually edited and manually added items remain. Unchanged criteria retain their IDs and check state, and new criteria are unchecked. Omitted criteria leave the checklist unchanged. Generating alone changes no Task. Checking records user checklist state; it is not proof
+New previews do not create completion criteria from missing context. Applying replaces the entire Task checklist in the same transaction, including checked and manually added items. All new items start unchecked; an empty or omitted criteria list clears the checklist. Generating alone changes no Task. Checking records user checklist state; it is not proof
 of execution or evidence verification and does not complete or publish the Task.
 
 The wide Refinement screen keeps the preview in a large reading card on the left. The existing conversation is at the upper right, with short evidence titles and excerpts below it. Full source filters remain available in the evidence disclosure. The reading and support columns scroll independently; narrow windows stack the preview, conversation, then evidence.
