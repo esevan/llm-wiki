@@ -905,7 +905,7 @@ fn persist_answer(
     let title = format!("{label} · {}", chars(message, 60));
     let target = json!({"vaultKey":key,"sessionId":session,"turnId":turn_id});
     tx.execute(
-        "INSERT INTO notifications(id,job_id,kind,title,target_json) VALUES(?,?,'wiki_chat_ready',?,?)",
+        "INSERT INTO notifications(id,job_id,kind,title,target_json,created_at) VALUES(?,?,'wiki_chat_ready',?,?,CURRENT_TIMESTAMP)",
         params![notification_id,format!("wiki:{turn_id}"), title, target.to_string()],
     ).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
@@ -1144,13 +1144,25 @@ mod tests {
     use super::*;
     #[test]
     fn answer_notification_is_atomic_and_bound_to_vault_and_turn() {
+        for legacy_schema in [false, true] {
+            assert_answer_notification(legacy_schema);
+        }
+    }
+    fn assert_answer_notification(legacy_schema: bool) {
         let (_tmp, app, _) = fixture(None);
+        if legacy_schema {
+            super::super::jobs::install_legacy_notification_test_schema(&app.db_path);
+        }
         let key = root_key(&app.vault).unwrap();
         let session = Uuid::new_v4().to_string();
         let turn_id = Uuid::new_v4().to_string();
         let result = json!({"answer":"Test answer","citations":[],"queries":[],"draft":null,"graph":{"nodes":[],"edges":[]}});
         let record = || AnswerRecord { session: &session, turn_id: &turn_id, message: "Question", mode: "ask", created: "2026-12-30T19:00:00Z", result: &result };
         let notice = persist_answer(&app, &key, record(), "ko").unwrap();
+        let connection = database::open(&app.db_path).unwrap();
+        let created: String = connection.query_row("SELECT created_at FROM notifications WHERE id=?", [&notice], |row| row.get(0)).unwrap();
+        assert!(!created.is_empty());
+        drop(connection);
         let rows = session_rows(&app, &key, Some(&session)).unwrap();
         assert_eq!(rows["turns"][0]["id"], turn_id);
         let notifications = super::super::jobs::notifications(&app.db_path, true, Some(&key)).unwrap();

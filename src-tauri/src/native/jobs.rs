@@ -159,6 +159,54 @@ pub fn conflict_review_status(db_path: &Path, identifier: &str) -> Result<Value,
     }))
 }
 
+fn insert_completion_review_notification(
+    connection: &rusqlite::Connection,
+    job_id: &str,
+    entity_type: &str,
+    entity_id: &str,
+) -> Result<(), String> {
+    // Explicit timestamps also support legacy databases without a column default.
+    // Only an already-existing notification for this job is safe to ignore.
+    connection.execute(
+        "INSERT INTO notifications(id,job_id,kind,title,target_json,created_at)
+         VALUES (?,?,'completion_review','Completion review ready',?,CURRENT_TIMESTAMP)
+         ON CONFLICT(job_id,kind) DO NOTHING",
+        params![id(),job_id,json!({"entity_type":entity_type,"entity_id":entity_id}).to_string()],
+    ).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[test]
+fn completion_review_notification_supports_legacy_created_at() {
+    for legacy in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let db = root.path().join("state.sqlite3");
+        database::initialize(&db).unwrap();
+        if legacy { install_legacy_notification_test_schema(&db); }
+        let connection = database::open(&db).unwrap();
+        insert_completion_review_notification(&connection, "job", "task", "task-id").unwrap();
+        insert_completion_review_notification(&connection, "job", "task", "task-id").unwrap();
+        let (count, timestamp): (i64, String) = connection.query_row(
+            "SELECT count(*),min(created_at) FROM notifications WHERE job_id='job' AND kind='completion_review'",
+            [], |row| Ok((row.get(0)?,row.get(1)?)),
+        ).unwrap();
+        assert_eq!(count, 1);
+        assert!(!timestamp.is_empty());
+    }
+}
+
+// The Python-sidecar schema shipped before the native app had no default
+// for notifications.created_at. Keep this exact schema in a disposable fixture.
+#[cfg(test)]
+pub(super) fn install_legacy_notification_test_schema(db_path: &Path) {
+    database::open(db_path).unwrap().execute_batch("DROP TABLE notifications;
+        CREATE TABLE notifications (
+          id TEXT PRIMARY KEY, job_id TEXT NOT NULL, kind TEXT NOT NULL,
+          title TEXT NOT NULL, target_json TEXT NOT NULL, read_at TEXT,
+          dismissed_at TEXT, created_at TEXT NOT NULL, UNIQUE(job_id, kind)
+        );").unwrap();
+}
+
 pub fn notifications(
     db_path: &Path,
     unread_only: bool,
@@ -1203,7 +1251,7 @@ async fn run_inner(
                 .unwrap_or(ApplicationDisposition::NotApplicable.as_str());
             connection.execute("UPDATE ai_jobs_v2 SET status='completed',execution_outcome='succeeded',application_disposition=?,result_json=?,progress_completed=1,finished_at=CURRENT_TIMESTAMP WHERE id=? AND status='running'", params![disposition,result.to_string(),job_id]).map_err(|e| e.to_string())?;
             if task == "completion_review" {
-                connection.execute("INSERT OR IGNORE INTO notifications(id,job_id,kind,title,target_json) VALUES (?,?,'completion_review','Completion review ready',?)", params![id(),job_id,json!({"entity_type":entity_type,"entity_id":entity_id}).to_string()]).map_err(|e| e.to_string())?;
+                insert_completion_review_notification(&connection, job_id, &entity_type, &entity_id)?;
             }
         }
         Err(error) => {
