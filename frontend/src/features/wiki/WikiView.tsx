@@ -98,16 +98,40 @@ function Proposal({turn,draft,text,busy,onSave,onRead}:{turn:WikiTurn;draft:Wiki
     {!turn.savedPath&&<footer><button data-control="wiki-draft-edit" onClick={()=>setEditing(v=>!v)} disabled={busy}>{editing?text.close:text.edit}</button><button data-control="wiki-draft-save" className="wiki-primary" disabled={busy||!value.title.trim()||!value.body.trim()} onClick={()=>onSave(value)}>{busy?text.saving:text.save}</button></footer>}
   </section>;
 }
+// Draft edits are local to the composer. A keystroke must not rebuild the
+// transcript, Markdown ASTs, citation handlers or the reference graph.
+function WikiComposer({text,busy,loading,mode,scope,onModeChange,onScopeChange,onEdit,onSend}:{
+  text:Text;busy:boolean;loading:boolean;mode:Mode;scope:WikiSearchScope;
+  onModeChange:(mode:Mode)=>void;onScopeChange:(scope:WikiSearchScope)=>void;
+  onEdit:()=>void;onSend:(message:string)=>Promise<boolean>;
+}){
+  const [input,setInput]=useState('');
+  const submitting=useRef(false);
+  async function submit(){
+    const message=input.trim();
+    if(busy||loading||submitting.current||!message)return;
+    submitting.current=true;
+    try{if(await onSend(message))setInput('');}
+    finally{submitting.current=false;}
+  }
+  return (
+      <form className="wiki-composer" onSubmit={e=>{e.preventDefault();void submit();}}>
+        <textarea data-control="wiki-input" aria-label={text.placeholder} placeholder={text.placeholder} value={input} disabled={busy||loading} maxLength={20000} onChange={e=>{setInput(e.target.value);onEdit()}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void submit();}}}/>
+        <div><button data-control="wiki-mode" type="button" className={mode==='add'?'selected':''} aria-pressed={mode==='add'} onClick={()=>onModeChange(mode==='ask'?'add':'ask')} disabled={busy}>{text.add}</button><div role="group" aria-label={text.searchScope} className="wiki-search-scope"><button type="button" data-control="wiki-scope-wiki" className={scope.wiki?'selected':''} aria-pressed={scope.wiki} disabled={busy||loading||(scope.wiki&&!scope.tasks)} onClick={()=>{onScopeChange({...scope,wiki:!scope.wiki});onEdit();}}>{scope.wiki?'✓ ':''}{text.wikiScope}</button><button type="button" data-control="wiki-scope-tasks" className={scope.tasks?'selected':''} aria-pressed={scope.tasks} disabled={busy||loading||(scope.tasks&&!scope.wiki)} onClick={()=>{onScopeChange({...scope,tasks:!scope.tasks});onEdit();}}>{scope.tasks?'✓ ':''}{text.taskScope}</button></div><small/><button data-control="wiki-send" className="wiki-primary" type="submit" disabled={busy||loading||!input.trim()} aria-label={text.send}>↑</button></div>
+      </form>
+  );
+}
 function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;target:WikiOpenTarget|null;clearTarget:()=>void;onKnowledgeSaved:()=>void}){
   const text=useCopy(),vaultText=useVaultText();
   const [sessions,setSessions]=useState<WikiSession[]>([]),[session,setSession]=useState<string>(()=>crypto.randomUUID());
-  const [turns,setTurns]=useState<WikiTurn[]>([]),[focus,setFocus]=useState<string|null>(null),[input,setInput]=useState(''),[mode,setMode]=useState<Mode>('ask');
+  const [turns,setTurns]=useState<WikiTurn[]>([]),[focus,setFocus]=useState<string|null>(null),[mode,setMode]=useState<Mode>('ask');
   const [scope,setScope]=useState<WikiSearchScope>({wiki:true,tasks:true});
   const [progress,setProgress]=useState<WikiProgress[]>([]);
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[saving,setSaving]=useState<string|null>(null),[error,setError]=useState(''),[history,setHistory]=useState(false);
   const [selected,setSelected]=useState<string|null>(null),[document,setDocument]=useState<VaultDocument|null>(null),[docError,setDocError]=useState(false),[notes,setNotes]=useState<VaultNote[]>([]);
   const [expanded,setExpanded]=useState(false),[mobileGraph,setMobileGraph]=useState(false);
-  const [initialized,setInitialized]=useState(false);const [retryId,setRetryId]=useState<string|null>(null);
+  const [initialized,setInitialized]=useState(false);const retryId=useRef<string|null>(null);
+  const [composerVersion,setComposerVersion]=useState(0),[pendingMessage,setPendingMessage]=useState('');
   const activeRef=useRef(active);activeRef.current=active;
   const [jumpTo,setJumpTo]=useState<string|null>(null);
   const viewport=useRef<HTMLDivElement>(null);const sourcePane=useRef<HTMLDivElement>(null);
@@ -122,7 +146,7 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
   const reloadSessions=useCallback(async()=>{const value=await wikiClient.sessions();setSessions(value.sessions);return value.sessions;},[]);
   const openSession=useCallback(async(id:string,turnId?:string)=>{
     setLoading(true);setError('');setHistory(false);
-    try{const result=await wikiClient.turns(id);setSession(id);setTurns(result.turns);setInput('');setRetryId(null);activate(result.turns.find(t=>t.id===turnId)??result.turns.at(-1)??null);if(turnId)setJumpTo(turnId);}
+    try{const result=await wikiClient.turns(id);setSession(id);setTurns(result.turns);setComposerVersion(v=>v+1);retryId.current=null;activate(result.turns.find(t=>t.id===turnId)??result.turns.at(-1)??null);if(turnId)setJumpTo(turnId);}
     catch(e){setError(String(e));}finally{setLoading(false);}
   },[activate]);
   useEffect(()=>{if(!active||initialized)return;setInitialized(true);setLoading(true);void reloadSessions().then(s=>s[0]?openSession(s[0].id):undefined).catch(e=>setError(String(e))).finally(()=>setLoading(false));void vaultClient.browse().then(v=>setNotes(v.notes)).catch(()=>{});},[active,initialized,openSession,reloadSessions]);
@@ -154,18 +178,19 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
     const matching=Array.from(elements??[]).find(el=>el.textContent?.includes(selectedCitation.quote!));
     if(matching){matching.classList.add('wiki-quote-highlight');matching.scrollIntoView?.({block:'nearest'});}
   },[document,selectedCitation]);
-  function newChat(){setSession(crypto.randomUUID());setTurns([]);setInput('');setMode('ask');setError('');setHistory(false);setRetryId(null);activate(null);}
-  async function send(){
-    if(busy||loading||!input.trim())return;
-    const message=input.trim(),id=retryId??crypto.randomUUID();
-    setBusy(true);setProgress([]);setError('');setRetryId(id);
+  function newChat(){setSession(crypto.randomUUID());setTurns([]);setComposerVersion(v=>v+1);setMode('ask');setError('');setHistory(false);retryId.current=null;activate(null);}
+  async function send(message:string):Promise<boolean>{
+    if(busy||loading||!message)return false;
+    const id=retryId.current??crypto.randomUUID();
+    setPendingMessage(message);setBusy(true);setProgress([]);setError('');retryId.current=id;
     try{
       const turn=await wikiClient.turn(session,id,message,mode,event=>setProgress(v=>[...v,event]),scope);
-      setTurns(prev=>[...prev.filter(t=>t.id!==turn.id),turn]);setInput('');setRetryId(null);setMode('ask');activate(turn);
+      setTurns(prev=>[...prev.filter(t=>t.id!==turn.id),turn]);retryId.current=null;setMode('ask');activate(turn);
       void reloadSessions().catch(()=>{});
       if(turn.notificationId&&activeRef.current)await wikiClient.readNotification(turn.notificationId).catch(()=>{});
       window.dispatchEvent(new Event('llm-wiki:notifications-changed'));
-    }catch(e){setError(String(e));}finally{setBusy(false);}
+      return true;
+    }catch(e){setError(String(e));return false;}finally{setBusy(false);}
   }
   async function save(turn:WikiTurn,draft:WikiDraft){
     setSaving(turn.id);setError('');
@@ -204,13 +229,12 @@ function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;t
           {turn.result.citations.length>0&&<div className="wiki-citations"><small>{text.refs}</small><div className="wiki-chips">{turn.result.citations.map(c=><button data-control="wiki-citation-open" key={c.id} className={current?.id===turn.id&&selected===c.path?'selected':''} onClick={()=>{activate(turn,c.path);setMobileGraph(true);}}>{c.id} · {c.title}</button>)}</div></div>}
           {turn.result.draft&&<Proposal turn={turn} draft={turn.result.draft} text={text} busy={!!saving||busy} onSave={d=>void save(turn,d)} onRead={path=>{activate(turn,path);setMobileGraph(true);}}/>}
         </article>)}
-        {busy&&<div className="wiki-turn"><div className="wiki-user">{input}</div><div role="status" className="wiki-busy">{steps.length?<ol className="wiki-progress-steps">{steps.map((step,i)=><li key={i} className={i===steps.length-1?"current":""}>{i===steps.length-1?"✦":"✓"} {step}</li>)}</ol>:<p>✦ {text.busy}</p>}</div></div>}
+        {busy&&<div className="wiki-turn"><div className="wiki-user">{pendingMessage}</div><div role="status" className="wiki-busy">{steps.length?<ol className="wiki-progress-steps">{steps.map((step,i)=><li key={i} className={i===steps.length-1?"current":""}>{i===steps.length-1?"✦":"✓"} {step}</li>)}</ol>:<p>✦ {text.busy}</p>}</div></div>}
         {error&&<div className="wiki-error" role="alert"><strong>{text.error}</strong><p>{error}</p><button data-control="wiki-error-close" onClick={()=>setError('')}>{text.close}</button></div>}
       </div>
-      <form className="wiki-composer" onSubmit={e=>{e.preventDefault();void send();}}>
-        <textarea data-control="wiki-input" aria-label={text.placeholder} placeholder={text.placeholder} value={input} disabled={busy||loading} maxLength={20000} onChange={e=>{setInput(e.target.value);setRetryId(null)}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}}/>
-        <div><button data-control="wiki-mode" type="button" className={mode==='add'?'selected':''} aria-pressed={mode==='add'} onClick={()=>setMode(v=>v==='ask'?'add':'ask')} disabled={busy}>{text.add}</button><div role="group" aria-label={text.searchScope} className="wiki-search-scope"><button type="button" data-control="wiki-scope-wiki" className={scope.wiki?'selected':''} aria-pressed={scope.wiki} disabled={busy||loading||(scope.wiki&&!scope.tasks)} onClick={()=>{setScope(v=>({...v,wiki:!v.wiki}));setRetryId(null);}}>{scope.wiki?'✓ ':''}{text.wikiScope}</button><button type="button" data-control="wiki-scope-tasks" className={scope.tasks?'selected':''} aria-pressed={scope.tasks} disabled={busy||loading||(scope.tasks&&!scope.wiki)} onClick={()=>{setScope(v=>({...v,tasks:!v.tasks}));setRetryId(null);}}>{scope.tasks?'✓ ':''}{text.taskScope}</button></div><small/><button data-control="wiki-send" className="wiki-primary" type="submit" disabled={busy||loading||!input.trim()} aria-label={text.send}>↑</button></div>
-      </form>
+      <WikiComposer key={composerVersion} text={text} busy={busy} loading={loading} mode={mode} scope={scope}
+        onModeChange={next=>{setMode(next);retryId.current=null;}}
+        onScopeChange={setScope} onEdit={()=>{retryId.current=null;}} onSend={send}/>
     </section>
     <aside className="wiki-context">
       <button data-control="wiki-context-back" className="wiki-mobile-back" onClick={()=>setMobileGraph(false)}>{text.hideGraph}</button>

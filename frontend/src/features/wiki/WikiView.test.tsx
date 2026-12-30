@@ -113,3 +113,37 @@ it('marks a completed answer read when the user is still in AI chat',async()=>{
  fireEvent.click(screen.getByRole('button',{name:'Send'}));
  await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/notifications/notice/read',method:'POST'})));
 });
+
+it('preserves a Korean draft across tabs and failed sends without resending during IME composition',async()=>{
+ const requests:{turnId:string;message:string}[]=[];
+ const request=vi.fn(async(input:{path:string;body?:string})=>{
+   if(input.path==='/wiki/turn'){
+     const data=JSON.parse(input.body!);requests.push(data);
+     if(requests.length<3)return {ok:false,status:503,json:async()=>({detail:'Temporary failure'})};
+     return {ok:true,status:200,json:async()=>chat(data.turnId,data.message)};
+   }
+   return {ok:true,status:200,json:async()=>input.path==='/wiki/chats'?{sessions:[]}:input.path==='/vault/browse'?{notes:[],folders:[]}:{}};
+ });
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ render(<WikiView active/>);await screen.findByText('Talk to your Wiki');
+ const input=screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'});
+ fireEvent.change(input,{target:{value:'한글 질문'}});
+ fireEvent.keyDown(input,{key:'Enter',isComposing:true,keyCode:229});
+ expect(requests).toHaveLength(0);
+ fireEvent.click(screen.getByRole('tab',{name:'Search'}));
+ fireEvent.click(screen.getByRole('tab',{name:'AI chat'}));
+ expect(input).toHaveValue('한글 질문');
+ fireEvent.keyDown(input,{key:'Enter'});
+ await screen.findByText(/Temporary failure/);
+ expect(input).toHaveValue('한글 질문');
+ fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await waitFor(()=>expect(requests).toHaveLength(2));
+ await screen.findByText(/Temporary failure/);
+ expect(requests[1].turnId).toBe(requests[0].turnId);
+ fireEvent.change(input,{target:{value:'수정한 질문'}});
+ fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await screen.findByText('수정한 질문',{selector:'.wiki-user'});
+ await waitFor(()=>expect(input).toHaveValue(''));
+ expect(requests[2].turnId).not.toBe(requests[1].turnId);
+ expect(requests[2].message).toBe('수정한 질문');
+});
