@@ -2,6 +2,9 @@
 
 [한국어](report-writing.ko.md) · [Feature specification](../../specs/022-report-writing/spec.md)
 
+
+The report reading view also renders Markdown, Mermaid and sanitized static SVG with the same enlargement/source controls as AI conversations and Knowledge. Editing and copying retain the underlying Markdown rather than replacing diagrams with rendered images. Invalid visuals leave the report prose readable.
+
 ## Create a draft
 
 Open **Reports**. Choose the recipient, language, tone, period, and Tasks. For each Task, select progress reporting or a decision request and optionally add emphasis. **Adjust layout** adds or reorders the contents, summary, takeaways, TL;DR, or a custom section without introducing new facts. Saved tone templates stay on this device.

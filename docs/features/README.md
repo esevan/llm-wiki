@@ -25,6 +25,7 @@ Start with [Product Spirit](../product-spirit.md), or use the
 
 ## Find and validate evidence
 
+- [Wiki chat and linked knowledge](wiki-chat.md) searches, cites, and adds independent notes with explicit approval.
 - [Vault search, MOC and folders](fast-vault-search.md) find existing Knowledge and read Markdown, diagrams and local images in one white note reader.
 - [Evidence-rich Vault conflict review](vault-conflict-evidence.md) explains search coverage,
   citations, progress, and cautious result meanings.

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { AIContent } from '../../components/AIContent';
 import english from '../../../public/i18n/en.json';
 import korean from '../../../public/i18n/ko.json';
 import type { WorkTrackingCardModel } from '../../types/application';
@@ -30,7 +31,7 @@ export function WorkTrackingCards({ cards, busy=false, onAccept, onEdit, onRejec
       <header><small>{translate('stage.' + card.stage)}</small><span>{text.revision} {card.revision}</span></header>
       <h3 data-user-content>{card.title}</h3><p data-user-content>{card.summary}</p>
       {card.projectionStatus && <p role="status">{translate('status.' + card.projectionStatus)}</p>}
-      {card.stage === 'knowledge' && card.publicationState === 'draft_saved' && <details data-control="tracking-knowledge-draft-details"><summary>{text.review}</summary><pre data-user-content>{card.draftMarkdown}</pre></details>}
+      {card.stage === 'knowledge' && card.publicationState === 'draft_saved' && <details data-control="tracking-knowledge-draft-details"><summary>{text.review}</summary><AIContent fragment={false}>{card.draftMarkdown || ''}</AIContent></details>}
       {card.stage === 'knowledge' && card.publicationState === 'offered'
         ? <footer><button type="button" data-control="tracking-defer" disabled={busy || !onDeferPublication} onClick={()=>onDeferPublication?.(card)}>{text.defer}</button><button type="button" data-control="tracking-review-draft" disabled={busy || !onReviewDraft} onClick={()=>onReviewDraft?.(card)}>{text.review}</button></footer>
         : card.stage === 'knowledge' && card.publicationState === 'draft_saved'

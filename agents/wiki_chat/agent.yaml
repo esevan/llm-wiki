@@ -1,0 +1,10 @@
+id: wiki_chat
+type: atomic
+contract: wiki_chat
+contract_version: 1
+version: 1
+model_task: wiki_chat
+tools:
+  - search_wiki
+  - read_document
+  - read_image

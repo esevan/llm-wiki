@@ -85,6 +85,7 @@ const FEATURES: &[(&str, &str)] = &[
     ("knowledge_revision", "knowledge_revision_chat"),
     ("report_cleanup", "report_cleanup"),
     ("work_log_localization", "derived_translation"),
+    ("wiki_chat", "wiki_chat"),
 ];
 
 fn feature_contract(feature: &str) -> Option<&'static str> {
@@ -493,7 +494,7 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
     let mut agents = legacy_native_defaults();
     let mut transport = BTreeMap::new();
     if features.len() != FEATURES.len() {
-        return Err("agents.conf: all 13 feature routes must be configured".into());
+        return Err(format!("agents.conf: all {} feature routes must be configured", FEATURES.len()));
     }
     for (feature, candidate) in &features {
         let contract_id = feature_contract(feature)
@@ -621,6 +622,7 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
             continue;
         }
         if kind == AgentKind::Atomic {
+            if !super::definition(candidate)?.tools.is_empty() { return Err("tool agent requires a workflow with a declared loop".into()); }
             // Typed legacy calls must preserve PromptId. The history feature
             // is compound, so it cannot omit its native increment/refresh.
             if feature == "task_history_distillation" || *candidate != baseline {
@@ -638,6 +640,19 @@ fn compile_routes(features: BTreeMap<String, String>) -> Result<AgentRoutes, Str
             ));
         }
         let steps = graph.steps();
+        if let Some(policy) = graph.tool_loop {
+            let selected = steps[0].agent_id()?;
+            if policy.until != super::workflow::LoopEnd::FinalAnswer
+                || super::agent_contract(selected)? != (contract_id, spec.version, AgentKind::Atomic)
+                || super::definition(selected)?.tools.is_empty()
+            { return Err("incompatible declared tool loop".into()); }
+            if graph.transport.reasoning_effort.is_some() { transport.insert(contract_id.into(), graph.transport); }
+            agents.insert(contract_id.into(), selected.into());
+            continue;
+        }
+        if !super::definition(&baseline).map(|d| d.tools.is_empty()).unwrap_or(true) {
+            return Err("tool agent requires a declared loop".into());
+        }
         if feature == "task_history_distillation" {
             // These are durable native paths, not arbitrary model calls.
             if steps.len() != 3
@@ -973,7 +988,7 @@ mod tests {
         let profiles = load_profiles(None).unwrap();
         let default = &profiles["default"];
         let fast = &profiles["fast"];
-        assert_eq!(default.features.len(), 13);
+        assert_eq!(default.features.len(), 14);
         for selected in default.features.values() {
             assert_eq!(agent_contract(selected).unwrap().2, AgentKind::Workflow);
         }
@@ -1014,7 +1029,7 @@ mod tests {
             features.insert(feature.into(), agent.into());
         }
         assert_eq!(fast.features, features);
-        assert_eq!(fast.features.len(), 13);
+        assert_eq!(fast.features.len(), 14);
         assert_eq!(
             fast.atomic_agent("report_writer_compact").unwrap(),
             "report_writer_compact"
@@ -1051,7 +1066,7 @@ mod tests {
             resolve(&settings).unwrap(),
             load_resolved(&settings, "fast").unwrap()
         );
-        assert_eq!(resolve(&settings).unwrap().features.len(), 13);
+        assert_eq!(resolve(&settings).unwrap().features.len(), 14);
     }
 
     #[test]
@@ -1444,7 +1459,7 @@ profiles:
             ("knowledge_draft", "knowledge_draft_text_catalog_workflow"),
             ("task_history_distillation", "task_history_distillation_alias_workflow"),
         ] { combined_expected.insert(feature.into(), workflow.into()); }
-        assert_eq!(combined.features.len(), 13);
+        assert_eq!(combined.features.len(), 14);
         assert_eq!(combined.features, combined_expected);
         let compact = &profiles["latency_v3"];
         let mut expected = combined.features.clone();
@@ -1467,16 +1482,17 @@ profiles:
         expected.insert("capture_intake".into(), "capture_intake_low_effort_workflow".into());
         assert_eq!(low.features, expected);
         assert_eq!(combined.agents, low.agents);
-        assert_eq!(low.transport.len(), 1);
+        assert_eq!(low.transport.len(), 2);
+        assert_eq!(default.transport("wiki_chat").reasoning_effort, Some(super::super::workflow::ReasoningEffort::Low));
         assert_eq!(low.transport("capture_distillation").reasoning_effort, Some(super::super::workflow::ReasoningEffort::Low));
-        assert!(profiles.iter().filter(|(id, _)| !matches!(id.as_str(), "capture_low_effort" | "latency_final")).all(|(_, routes)| routes.transport.is_empty()));
+        assert!(profiles.iter().filter(|(id, _)| !matches!(id.as_str(), "capture_low_effort" | "latency_final")).all(|(_, routes)| routes.transport.len()==1 && routes.transport("wiki_chat").reasoning_effort==Some(super::super::workflow::ReasoningEffort::Low)));
         let final_profile = &profiles["latency_final"];
         let mut expected = combined.features.clone();
         expected.insert("task_refinement_preview".into(), "reference_aware_preview_compact_facts_workflow".into());
         expected.insert("task_refinement_turn".into(), "refinement_turn_compact_workflow".into());
         expected.insert("capture_intake".into(), "capture_intake_low_effort_workflow".into());
         assert_eq!(final_profile.features, expected);
-        assert_eq!(final_profile.features.len(), 13);
+        assert_eq!(final_profile.features.len(), 14);
         assert_eq!(final_profile.transport, low.transport);
         assert_eq!(final_profile.features["knowledge_draft"], "knowledge_draft_text_catalog_workflow");
         let history = &profiles["history_alias"];

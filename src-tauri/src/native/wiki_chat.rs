@@ -1,0 +1,1234 @@
+//! Local Wiki tool scope. The model may request only declared read tools, and
+//! only source/image IDs issued during the current turn. Writes are explicit.
+use super::{
+    database, knowledge_images, semantic::SemanticEngine, vault, vault_navigation,
+    NativeApplication, NativeResponse,
+};
+use crate::agents::{profiles, AgentController};
+use rusqlite::{params, OptionalExtension};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Write,
+    path::{Component, Path, PathBuf},
+};
+use uuid::Uuid;
+
+const MAX_SOURCES: usize = 20;
+const MAX_CHARS: usize = 4_000;
+const MAX_IMAGES: usize = 3;
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
+    value[field]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| format!("invalid_input: {field} is required"))
+}
+fn id(value: &Value, field: &str) -> Result<String, String> {
+    Uuid::parse_str(string(value, field)?)
+        .map(|id| id.to_string())
+        .map_err(|_| format!("invalid_input: {field}"))
+}
+fn chars(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+fn byte_limited(mut s: String, max: usize) -> String {
+    if s.len() > max {
+        let mut end = max;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+    s
+}
+fn root_key(root: &Path) -> Result<String, String> {
+    let path = root.canonicalize().map_err(|_| "Vault unavailable")?;
+    Ok(format!(
+        "{:x}",
+        Sha256::digest(path.to_string_lossy().as_bytes())
+    ))
+}
+fn code_free(markdown: &str) -> String {
+    let mut fence = None;
+    let mut out = String::new();
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            let c = trimmed.chars().next().unwrap();
+            if fence == Some(c) {
+                fence = None;
+            } else if fence.is_none() {
+                fence = Some(c);
+            }
+            continue;
+        }
+        if fence.is_none() {
+            // Ignore literal link syntax in inline code as the Markdown reader does.
+            let mut inline = false;
+            for ch in line.chars() {
+                if ch == '`' {
+                    inline = !inline;
+                    continue;
+                }
+                if !inline {
+                    out.push(ch);
+                }
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+fn linked_notes(markdown: &str) -> Vec<String> {
+    let text = code_free(markdown);
+    let mut links = Vec::new();
+    for part in text.split("[[").skip(1) {
+        if let Some((target, _)) = part.split_once("]]") {
+            links.push(
+                target
+                    .split('|')
+                    .next()
+                    .unwrap_or("")
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .to_owned(),
+            );
+        }
+    }
+    for part in text.split("](").skip(1) {
+        if let Some((target, _)) = part.split_once(')') {
+            if target.split('#').next().unwrap_or("").ends_with(".md") {
+                links.push(target.split('#').next().unwrap_or("").to_owned());
+            }
+        }
+    }
+    links
+}
+fn image_sources(markdown: &str) -> Vec<(String, String)> {
+    let mut result = Vec::new();
+    let text = code_free(markdown);
+    for part in text.split("![").skip(1) {
+        if let Some((alt, rest)) = part.split_once("](") {
+            if let Some((target, _)) = rest.split_once(')') {
+                if !target.is_empty()
+                    && target.len() < 512
+                    && (knowledge_images::valid_ref(target) || !target.contains(':'))
+                {
+                    result.push((chars(alt, 160), target.to_owned()));
+                }
+            }
+        }
+    }
+    result
+}
+#[derive(Clone)]
+struct Source {
+    id: String,
+    path: String,
+    title: String,
+    hash: String,
+    excerpts: Vec<String>,
+}
+#[derive(Clone)]
+struct Image {
+    source_id: String,
+    target: String,
+    alt: String,
+}
+struct Evidence<'a> {
+    db: &'a Path,
+    root: &'a Path,
+    semantic: &'a SemanticEngine,
+    sources: Vec<Source>,
+    images: BTreeMap<String, Image>,
+    read_images: BTreeSet<String>,
+    image_bytes: usize,
+    queries: Vec<String>,
+    searched: bool,
+    evidence_bytes: usize,
+    evidence_limit: usize,
+}
+impl<'a> Evidence<'a> {
+    fn new(db: &'a Path, root: &'a Path, semantic: &'a SemanticEngine) -> Self {
+        Self {
+            db,
+            root,
+            semantic,
+            sources: vec![],
+            images: BTreeMap::new(),
+            read_images: BTreeSet::new(),
+            image_bytes: 0,
+            queries: vec![],
+            searched: false,
+            evidence_bytes: 0,
+            evidence_limit: 40_000,
+        }
+    }
+    fn source(&self, id: &str) -> Result<&Source, String> {
+        self.sources
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or("unknown source ID".into())
+    }
+    fn current(&self, source: &Source) -> Result<String, String> {
+        let note = vault::read(self.root, &source.path, "en")?;
+        if note["source_hash"] != source.hash {
+            return Err("source changed; search again for a current revision".into());
+        }
+        Ok(note["markdown"].as_str().unwrap_or("").to_owned())
+    }
+    fn add_source(&mut self, result: &Value) -> Option<Value> {
+        let path = result["path"].as_str()?;
+        let hash = result["source_hash"].as_str()?;
+        if self.sources.len() >= MAX_SOURCES {
+            return None;
+        }
+        if let Some(source) = self
+            .sources
+            .iter()
+            .find(|s| s.path == path && s.hash == hash)
+        {
+            return Some(
+                json!({"sourceId":source.id,"title":source.title,"path":source.path,"alreadyRetrieved":true}),
+            );
+        }
+        let note = vault::read(self.root, path, "en").ok()?;
+        if note["source_hash"] != hash {
+            return None;
+        }
+        let markdown = note["markdown"].as_str()?;
+        let source_id = format!("S{}", self.sources.len() + 1);
+        let title = chars(result["title"].as_str().unwrap_or(path), 200);
+        let snippet = result["snippet"].as_str().unwrap_or("");
+        // Prefer an actual source window around an exact matched passage.
+        let position = if snippet.is_empty() {
+            None
+        } else {
+            markdown.find(snippet)
+        };
+        let offset = position
+            .map(|p| markdown[..p].chars().count().saturating_sub(1000))
+            .unwrap_or(0);
+        let remaining = self.evidence_limit.saturating_sub(self.evidence_bytes);
+        if remaining < 250 {
+            return None;
+        }
+        let excerpt = byte_limited(
+            markdown
+                .chars()
+                .skip(offset)
+                .take(MAX_CHARS)
+                .collect::<String>(),
+            remaining.min(4500),
+        );
+        self.evidence_bytes += excerpt.len();
+        let source = Source {
+            id: source_id.clone(),
+            path: path.into(),
+            title,
+            hash: hash.into(),
+            excerpts: vec![excerpt.clone()],
+        };
+        for (alt, target) in image_sources(markdown).into_iter().take(24) {
+            if self.images.len() >= 100 {
+                break;
+            }
+            let image_id = format!("I{}", self.images.len() + 1);
+            self.images.insert(
+                image_id,
+                Image {
+                    source_id: source_id.clone(),
+                    target,
+                    alt,
+                },
+            );
+        }
+        let description = self.describe(
+            &source,
+            &excerpt,
+            offset,
+            markdown.chars().count() > offset + excerpt.chars().count(),
+        );
+        self.sources.push(source);
+        Some(description)
+    }
+    fn describe(&self, source: &Source, excerpt: &str, offset: usize, more: bool) -> Value {
+        let images: Vec<Value> = self
+            .images
+            .iter()
+            .filter(|(_, image)| image.source_id == source.id)
+            .map(|(id, image)| json!({"imageId":id,"alt":image.alt}))
+            .collect();
+        json!({"sourceId":source.id,"title":source.title,"path":source.path,"revision":source.hash,"excerpt":excerpt,"offset":offset,"more":more,"images":images})
+    }
+    fn search(&mut self, args: Value) -> Result<Value, String> {
+        self.searched = true;
+        let mut ranked = Vec::new();
+        let mut semantic_available = false;
+        for query in args["queries"].as_array().ok_or("queries are required")? {
+            let query = query.as_str().ok_or("invalid query")?.trim();
+            if query.is_empty() || self.queries.len() >= 24 {
+                continue;
+            }
+            if !self.queries.contains(&query.to_owned()) {
+                self.queries.push(query.into());
+            }
+            let results = vault::search(self.db, self.semantic, query, 6, 0, true)?;
+            semantic_available |= results["semantic_available"].as_bool().unwrap_or(false);
+            ranked.push(results["results"].as_array().cloned().unwrap_or_default());
+        }
+        let mut included = BTreeSet::new();
+        let mut documents = Vec::new();
+        for index in 0..6 {
+            for results in &ranked {
+                if let Some(result) = results.get(index) {
+                    let path = result["path"].as_str().unwrap_or("");
+                    if !included.insert(path.to_owned()) {
+                        continue;
+                    }
+                    if let Some(doc) = self.add_source(result) {
+                        documents.push(doc);
+                    }
+                    if documents.len() >= 6 {
+                        break;
+                    }
+                }
+            }
+            if documents.len() >= 6 {
+                break;
+            }
+        }
+        Ok(json!({"documents":documents,"semanticAvailable":semantic_available}))
+    }
+    fn read_document(&mut self, args: Value) -> Result<Value, String> {
+        let id = string(&args, "sourceId")?;
+        let source = self.source(id)?.clone();
+        let offset = args["offset"].as_u64().ok_or("offset required")? as usize;
+        let current = self.current(&source)?;
+        let remaining = self.evidence_limit.saturating_sub(self.evidence_bytes);
+        if remaining < 250 {
+            return Err(
+                "evidence text budget reached; synthesize previously returned sources".into(),
+            );
+        }
+        let excerpt = byte_limited(
+            current
+                .chars()
+                .skip(offset)
+                .take(MAX_CHARS)
+                .collect::<String>(),
+            remaining.min(6000),
+        );
+        self.evidence_bytes += excerpt.len();
+        let more = current.chars().count() > offset + excerpt.chars().count();
+        if let Some(stored) = self.sources.iter_mut().find(|s| s.id == id) {
+            if stored.excerpts.len() >= 8 {
+                return Err("source read limit reached".into());
+            }
+            stored.excerpts.push(excerpt.clone());
+        }
+        Ok(self.describe(&source, &excerpt, offset, more))
+    }
+    fn read_image(&mut self, args: Value) -> Result<(Value, Vec<String>), String> {
+        let id = string(&args, "imageId")?;
+        if self.read_images.contains(id) {
+            return Err("image already returned; use its previous visual".into());
+        }
+        if self.read_images.len() >= MAX_IMAGES {
+            return Err("image call limit reached".into());
+        }
+        let image = self.images.get(id).ok_or("unknown image ID")?.clone();
+        let source = self.source(&image.source_id)?.clone();
+        let _ = self.current(&source)?;
+        let value = if knowledge_images::valid_ref(&image.target) {
+            knowledge_images::read(self.db, &image.target)?
+        } else {
+            vault_navigation::image(self.root, &source.path, &image.target)?
+        };
+        let data = value["dataUrl"].as_str().ok_or("image data unavailable")?;
+        if !data.starts_with("data:image/png;base64,")
+            && !data.starts_with("data:image/jpeg;base64,")
+            && !data.starts_with("data:image/webp;base64,")
+            && !data.starts_with("data:image/gif;base64,")
+        {
+            return Err("unsupported image".into());
+        }
+        if self.image_bytes + data.len() > MAX_IMAGE_BYTES {
+            return Err("visual context limit reached".into());
+        }
+        self.image_bytes += data.len();
+        self.read_images.insert(id.into());
+        Ok((
+            json!({"imageId":id,"sourceId":source.id,"alt":image.alt,"visual":"attached to the next input"}),
+            vec![data.into()],
+        ))
+    }
+    fn dispatch(&mut self, name: &str, args: Value) -> Result<(Value, Vec<String>), String> {
+        let result = match name {
+            "search_wiki" => {
+                let with_images = args["includeImages"].as_bool().unwrap_or(false);
+                let mut result = self.search(args)?;
+                let mut visuals = Vec::new();
+                let mut attached = Vec::new();
+                if with_images {
+                    let ids = result["documents"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|d| d["images"].as_array().into_iter().flatten())
+                        .filter_map(|i| i["imageId"].as_str().map(str::to_owned))
+                        .take(6)
+                        .collect::<Vec<_>>();
+                    for id in ids {
+                        if visuals.len() >= 2 {
+                            break;
+                        }
+                        if let Ok((meta, images)) = self.read_image(json!({"imageId":id})) {
+                            attached.push(meta);
+                            visuals.extend(images);
+                        }
+                    }
+                }
+                result["attachedImages"] = json!(attached);
+                result["_progress"] =
+                    json!({"documents":result["documents"].as_array().map(Vec::len)});
+                Ok((result, visuals))
+            }
+            "read_document" => self.read_document(args).map(|v| (v, vec![])),
+            "read_image" => self.read_image(args),
+            _ => return Err("unknown Wiki tool".into()),
+        };
+        Ok(result.unwrap_or_else(|error| (json!({"error":error}), vec![])))
+    }
+    fn finish(&self, value: Value) -> Result<Value, String> {
+        if !self.searched {
+            return Err("Wiki agent must search the Vault before completing".into());
+        }
+        let mut citations = Vec::new();
+        let mut seen = BTreeSet::new();
+        for citation in value["citations"].as_array().ok_or("citations required")? {
+            let source = self.source(string(citation, "sourceId")?)?;
+            let _ = self.current(source)?;
+            let quote = citation["quote"].as_str().unwrap_or("").trim();
+            let image_ids = citation["imageIds"].as_array().ok_or("imageIds required")?;
+            if (!quote.is_empty()
+                && !source
+                    .excerpts
+                    .iter()
+                    .any(|excerpt| excerpt.contains(quote)))
+                || (quote.is_empty() && image_ids.is_empty())
+                || image_ids.iter().any(|image| {
+                    image.as_str().is_none_or(|id| {
+                        !self.read_images.contains(id)
+                            || self
+                                .images
+                                .get(id)
+                                .is_none_or(|entry| entry.source_id != source.id)
+                    })
+                })
+            {
+                return Err("invalid Wiki citation: not supported by delivered source data".into());
+            }
+            if seen.insert(source.id.clone()) {
+                citations.push(json!({"id":source.id,"path":source.path,"title":source.title,"revision":source.hash,"quote":quote,"images":image_ids.iter().filter_map(|id| self.images.get(id.as_str()?).map(|i|json!({"id":id,"target":i.target,"alt":i.alt}))).collect::<Vec<_>>()}));
+            }
+        }
+        // Unknown inline citations cannot be rendered as trusted references.
+        if let Some(answer) = value["answer"].as_str() {
+            for part in answer.split("[S").skip(1) {
+                if let Some((number, _)) = part.split_once(']') {
+                    if !number.is_empty()
+                        && number.bytes().all(|v| v.is_ascii_digit())
+                        && !seen.contains(&format!("S{number}"))
+                    {
+                        return Err("answer cites an unvalidated source".into());
+                    }
+                }
+            }
+        }
+        let draft = &value["draft"];
+        let title = draft["title"].as_str().unwrap_or("").trim();
+        let body = draft["body"].as_str().unwrap_or("").trim();
+        if title.is_empty() != body.is_empty() {
+            return Err("incomplete new knowledge proposal".into());
+        }
+        let mut links = Vec::new();
+        let mut linked = BTreeSet::new();
+        for id in draft["linkIds"]
+            .as_array()
+            .ok_or("draft linkIds required")?
+        {
+            let source = self.source(id.as_str().ok_or("invalid link id")?)?;
+            if linked.insert(source.path.clone()) {
+                links.push(json!({"id":source.id,"path":source.path,"title":source.title,"revision":source.hash}));
+            }
+        }
+        let paths: Vec<String> = citations
+            .iter()
+            .chain(links.iter())
+            .filter_map(|v| v["path"].as_str().map(str::to_owned))
+            .collect();
+        let graph = graph(self.root, Some(self.db), &paths)?;
+        Ok(
+            json!({"answer":value["answer"],"citations":citations,"queries":self.queries,"draft":if title.is_empty(){Value::Null}else{json!({"title":title,"body":body,"links":links})},"graph":graph}),
+        )
+    }
+}
+fn normalize(path: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(p) => parts.push(p.to_str()?.to_owned()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                parts.pop()?;
+            }
+            _ => return None,
+        }
+    }
+    Some(parts.join("/"))
+}
+fn decode_link(target: &str) -> Option<String> {
+    let bytes = target.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let read = |b: u8| match b {
+                b'0'..=b'9' => Some(b - b'0'),
+                b'a'..=b'f' => Some(b - b'a' + 10),
+                b'A'..=b'F' => Some(b - b'A' + 10),
+                _ => None,
+            };
+            out.push(read(*bytes.get(i + 1)?)? * 16 + read(*bytes.get(i + 2)?)?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+fn resolve_link(from: &str, target: &str, notes: &BTreeMap<String, String>) -> Option<String> {
+    let decoded = decode_link(target)?;
+    let target = decoded.as_str();
+    if target.is_empty() || target.contains([':', '\\', '\0', '?']) {
+        return None;
+    }
+    let name = if target.ends_with(".md") {
+        target.to_owned()
+    } else {
+        format!("{target}.md")
+    };
+    let local = normalize(&Path::new(from).parent()?.join(&name));
+    let root = normalize(Path::new(&name));
+    for candidate in [local, root].into_iter().flatten() {
+        if notes.contains_key(&candidate) {
+            return Some(candidate);
+        }
+    }
+    if !name.contains('/') {
+        let mut matching = notes
+            .keys()
+            .filter(|path| path.rsplit('/').next() == Some(&name[..]));
+        if let Some(first) = matching.next() {
+            if matching.next().is_none() {
+                return Some(first.clone());
+            }
+        }
+    }
+    None
+}
+fn graph(root: &Path, db: Option<&Path>, referenced: &[String]) -> Result<Value, String> {
+    let listing = vault_navigation::browse(root)?;
+    let notes: BTreeMap<String, String> = listing["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            Some((
+                v["path"].as_str()?.to_owned(),
+                v["title"].as_str()?.to_owned(),
+            ))
+        })
+        .collect();
+    let mut nodes: BTreeSet<String> = referenced
+        .iter()
+        .filter(|path| notes.contains_key(*path))
+        .cloned()
+        .collect();
+    let mut edges = BTreeSet::new();
+    for path in referenced {
+        if let Ok(doc) = vault::read(root, path, "en") {
+            for target in linked_notes(doc["markdown"].as_str().unwrap_or("")) {
+                if let Some(to) = resolve_link(path, &target, &notes) {
+                    if to != *path && (nodes.contains(&to) || nodes.len() < 24) {
+                        nodes.insert(path.clone());
+                        nodes.insert(to.clone());
+                        edges.insert((path.clone(), to));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(db) = db {
+        let c = database::open(db)?;
+        let refs: BTreeSet<&str> = referenced.iter().map(String::as_str).collect();
+        for target in referenced {
+            if nodes.len() >= 24 {
+                break;
+            }
+            let name = Path::new(target)
+                .file_stem()
+                .and_then(|x| x.to_str())
+                .unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            let mut q=c.prepare("SELECT path FROM vault_documents WHERE path<>? AND instr(body,?)>0 ORDER BY path LIMIT 80").map_err(|e|e.to_string())?;
+            let candidates = q
+                .query_map(params![target, name], |r| r.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            for row in candidates {
+                let path = row.map_err(|e| e.to_string())?;
+                if !notes.contains_key(&path) {
+                    continue;
+                }
+                if let Ok(doc) = vault::read(root, &path, "en") {
+                    for link in linked_notes(doc["markdown"].as_str().unwrap_or("")) {
+                        if let Some(to) = resolve_link(&path, &link, &notes) {
+                            if refs.contains(to.as_str())
+                                && to != path
+                                && (nodes.contains(&path) || nodes.len() < 24)
+                            {
+                                nodes.insert(path.clone());
+                                nodes.insert(to.clone());
+                                edges.insert((path.clone(), to));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(
+        json!({"nodes":nodes.iter().map(|p|json!({"path":p,"title":notes.get(p).map(String::as_str).unwrap_or(p)})).collect::<Vec<_>>(),"edges":edges.iter().map(|(from,to)|json!({"from":from,"to":to})).collect::<Vec<_>>() }),
+    )
+}
+fn session_rows(
+    app: &NativeApplication,
+    key: &str,
+    session: Option<&str>,
+) -> Result<Value, String> {
+    let conn = database::open(&app.db_path)?;
+    if let Some(session) = session {
+        let mut q=conn.prepare("SELECT turn_id,user_message,created_at,result_json,saved_path FROM wiki_chat_turns WHERE vault_key=? AND session_id=? ORDER BY created_at,rowid").map_err(|e|e.to_string())?;
+        let rows = q
+            .query_map(params![key, session], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut turns = Vec::new();
+        for row in rows {
+            let (id, user, created, raw, saved) = row.map_err(|e| e.to_string())?;
+            let result: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            turns.push(
+                json!({"id":id,"user":user,"createdAt":created,"result":result,"savedPath":saved}),
+            );
+        }
+        Ok(json!({"turns":turns}))
+    } else {
+        let mut q=conn.prepare("SELECT session_id,MIN(created_at),MAX(created_at),(SELECT x.user_message FROM wiki_chat_turns x WHERE x.vault_key=t.vault_key AND x.session_id=t.session_id ORDER BY x.created_at,x.rowid LIMIT 1) FROM wiki_chat_turns t WHERE vault_key=? GROUP BY session_id ORDER BY MAX(created_at) DESC LIMIT 100").map_err(|e|e.to_string())?;
+        let rows=q.query_map([key],|r|Ok(json!({"id":r.get::<_,String>(0)?,"createdAt":r.get::<_,String>(1)?,"updatedAt":r.get::<_,String>(2)?,"title":chars(&r.get::<_,String>(3)?,80)}))).map_err(|e|e.to_string())?;
+        Ok(json!({"sessions":rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?}))
+    }
+}
+async fn turn(
+    app: &NativeApplication,
+    key: &str,
+    input: &Value,
+    progress: &mut (dyn FnMut(Value) + Send),
+) -> Result<Value, String> {
+    let session = id(input, "sessionId")?;
+    let turn_id = id(input, "turnId")?;
+    let message = string(input, "message")?.trim();
+    if message.chars().count() > 20000 {
+        return Err("invalid_input: message too long".into());
+    }
+    let mode = input["mode"].as_str().unwrap_or("ask");
+    if !matches!(mode, "ask" | "add") {
+        return Err("invalid_input: mode".into());
+    }
+    let locale = if input["locale"] == "ko" { "ko" } else { "en" };
+    let previous = session_rows(app, key, Some(&session))?;
+    if let Some(existing) = previous["turns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|t| t["id"] == turn_id)
+    {
+        if existing["user"] != message {
+            return Err("turn ID already used".into());
+        }
+        return Ok(existing.clone());
+    }
+    let mut history:Vec<Value>=previous["turns"].as_array().into_iter().flatten().rev().take(12).map(|t|json!({"user":byte_limited(t["user"].as_str().unwrap_or("").to_owned(),700),"answer":byte_limited(t["result"]["answer"].as_str().unwrap_or("").to_owned(),1300)})).collect();
+    history.reverse();
+    let context_budget = super::settings::context_size_bytes(&app.settings_path)?;
+    while history.len() > 1 && json!(history).to_string().len() > context_budget / 4 {
+        history.remove(0);
+    }
+    let routes = profiles::resolve(&app.settings_path)?;
+    let candidate = routes.feature_agent("wiki_chat")?;
+    let flow = crate::agents::workflow::Workflow::manifest(crate::agents::workflow_declaration(
+        candidate,
+    )?)?;
+    let policy = flow
+        .tool_loop
+        .ok_or("Wiki workflow requires declared loop")?;
+    let controller = AgentController::for_operation(&app.settings_path, "wiki_chat")?;
+    let catalog: Vec<Value> =
+        serde_yaml::from_str(include_str!("../../../wiki-tool-contracts.yaml"))
+            .map_err(|e| e.to_string())?;
+    let mut evidence = Evidence::new(&app.db_path, &app.vault, &app.semantic);
+    evidence.evidence_limit = (context_budget / 2).clamp(4000, 120000);
+    let value = controller
+        .run_tool_loop(
+            "wiki_chat",
+            json!({"message":message,"mode":mode,"locale":locale,"history":history}),
+            policy,
+            &catalog,
+            |name, args| evidence.dispatch(name, args),
+            progress,
+        )
+        .await?;
+    let result = evidence.finish(value)?;
+    let created = chrono::Utc::now().to_rfc3339();
+    let conn = database::open(&app.db_path)?;
+    conn.execute("INSERT INTO wiki_chat_turns(vault_key,session_id,turn_id,user_message,mode,created_at,result_json) VALUES(?,?,?,?,?,?,?)",params![key,session,turn_id,message,mode,created,result.to_string()]).map_err(|e|e.to_string())?;
+    Ok(json!({"id":turn_id,"user":message,"createdAt":created,"result":result,"savedPath":null}))
+}
+fn safe_dir(root: &Path) -> Result<PathBuf, String> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut dir = root.clone();
+    for segment in ["Knowledge", "Wiki Chat"] {
+        dir.push(segment);
+        if !dir.exists() {
+            fs::create_dir(&dir).map_err(|e| e.to_string())?;
+        }
+        let meta = fs::symlink_metadata(&dir).map_err(|e| e.to_string())?;
+        if !meta.is_dir()
+            || meta.file_type().is_symlink()
+            || !dir
+                .canonicalize()
+                .map_err(|e| e.to_string())?
+                .starts_with(&root)
+        {
+            return Err("Wiki knowledge folder outside Vault".into());
+        }
+    }
+    Ok(dir)
+}
+fn create_exclusive(dir: &Path, name: &str, content: &str) -> Result<(), String> {
+    let target = dir.join(name);
+    if target.exists() {
+        if fs::symlink_metadata(&target)
+            .map_err(|e| e.to_string())?
+            .file_type()
+            .is_symlink()
+        {
+            return Err("Wiki target is a symlink".into());
+        }
+        return if fs::read_to_string(&target).ok().as_deref() == Some(content) {
+            Ok(())
+        } else {
+            Err("Wiki document already exists; original preserved".into())
+        };
+    }
+    let temp = dir.join(format!(".wiki-{}.tmp", Uuid::new_v4()));
+    let result = (|| {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|e| e.to_string())?;
+        file.write_all(content.as_bytes())
+            .and_then(|_| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        fs::hard_link(&temp, &target).map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(temp);
+    result
+}
+fn save(app: &NativeApplication, key: &str, input: &Value) -> Result<Value, String> {
+    let turn_id = id(input, "turnId")?;
+    let conn = database::open(&app.db_path)?;
+    let row=conn.query_row("SELECT user_message,created_at,result_json,saved_path FROM wiki_chat_turns WHERE vault_key=? AND turn_id=?",params![key,turn_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?))).optional().map_err(|e|e.to_string())?.ok_or("Wiki turn not found")?;
+    let (user, created, raw, saved) = row;
+    let mut result: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    if let Some(path) = saved {
+        drop(conn);
+        let indexed = vault::index(&app.db_path, &app.vault, &app.semantic, true, false).is_ok();
+        return Ok(json!({"path":path,"result":result,"indexed":indexed}));
+    }
+    let draft = result["draft"].clone();
+    if !draft.is_object() {
+        return Err("no Wiki knowledge proposal".into());
+    }
+    let title = input["title"]
+        .as_str()
+        .unwrap_or(draft["title"].as_str().unwrap_or(""))
+        .trim();
+    let body = input["body"]
+        .as_str()
+        .unwrap_or(draft["body"].as_str().unwrap_or(""))
+        .trim();
+    if title.is_empty()
+        || title.chars().count() > 200
+        || body.is_empty()
+        || body.chars().count() > 20000
+        || title.contains('\n')
+    {
+        return Err("invalid_input: title or body".into());
+    }
+    let mut links = Vec::new();
+    for link in draft["links"].as_array().into_iter().flatten() {
+        let path = string(link, "path")?;
+        let note = vault::read(&app.vault, path, "en")?;
+        if note["source_hash"] != link["revision"] {
+            return Err("linked document changed; create a fresh proposal".into());
+        }
+        if path.contains(['[', ']', '|', '\n', '#']) {
+            return Err("unsupported link path".into());
+        }
+        links.push(format!(
+            "- [{}] [[{}]]",
+            link["id"].as_str().unwrap_or("source"),
+            path
+        ));
+    }
+    let filename = format!("wiki-{turn_id}.md");
+    let relative = format!("Knowledge/Wiki Chat/{filename}");
+    let quoted = user
+        .lines()
+        .map(|s| format!("> {s}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let meta=serde_yaml::to_string(&json!({"title":title,"type":"wiki_chat_knowledge","created":created,"wiki_chat_turn":turn_id})).map_err(|e|e.to_string())?;
+    let content=format!("---\n{meta}---\n\n# {title}\n\n{body}\n\n## Original user input\n\n{quoted}\n\n## Related notes\n\n{}\n",links.join("\n"));
+    let dir = safe_dir(&app.vault)?;
+    create_exclusive(&dir, &filename, &content)?;
+    let paths = result["graph"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v["path"].as_str().map(str::to_owned))
+        .chain(std::iter::once(relative.clone()))
+        .collect::<Vec<_>>();
+    result["graph"] = graph(&app.vault, Some(&app.db_path), &paths)?;
+    result["draft"]["title"] = json!(title);
+    result["draft"]["body"] = json!(body);
+    conn.execute(
+        "UPDATE wiki_chat_turns SET saved_path=?,result_json=? WHERE vault_key=? AND turn_id=?",
+        params![relative, result.to_string(), key, turn_id],
+    )
+    .map_err(|e| e.to_string())?;
+    drop(conn);
+    let indexed = vault::index(&app.db_path, &app.vault, &app.semantic, true, false).is_ok();
+    Ok(json!({"path":relative,"result":result,"indexed":indexed}))
+}
+pub(super) async fn execute(app: &NativeApplication, name: &str, input: &Value) -> NativeResponse {
+    execute_with_progress(app, name, input, &mut |_| {}).await
+}
+pub(super) async fn execute_with_progress(
+    app: &NativeApplication,
+    name: &str,
+    input: &Value,
+    progress: &mut (dyn FnMut(Value) + Send),
+) -> NativeResponse {
+    let result = async {
+        let key = root_key(&app.vault)?;
+        match name {
+            "wiki.list" => {
+                let session = input["sessionId"]
+                    .as_str()
+                    .map(|_| id(input, "sessionId"))
+                    .transpose()?;
+                session_rows(app, &key, session.as_deref())
+            }
+            "wiki.turn" => turn(app, &key, input, progress).await,
+            "wiki.save" => save(app, &key, input),
+            _ => Err("unknown Wiki action".into()),
+        }
+    }
+    .await;
+    match result {
+        Ok(body) => NativeResponse { status: 200, body },
+        Err(error) => NativeResponse {
+            status: super::error_status(&error),
+            body: json!({"detail":error}),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn fixture(model: Option<&Path>) -> (tempfile::TempDir, NativeApplication, Value) {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        let corpus: Value =
+            serde_json::from_str(include_str!("../../../tests/evals/wiki-chat-v1-v2.json"))
+                .unwrap();
+        for d in corpus["documents"].as_array().unwrap() {
+            fs::write(
+                root.join(d["path"].as_str().unwrap()),
+                d["markdown"].as_str().unwrap(),
+            )
+            .unwrap();
+        }
+        fs::write(
+            root.join("room.png"),
+            include_bytes!("../../../tests/evals/feature-room-quote-v1.png"),
+        )
+        .unwrap();
+        let db = tmp.path().join("db.sqlite");
+        let app = if let Some(model) = model {
+            NativeApplication::isolated_with_model(&root, &db, model).unwrap()
+        } else {
+            NativeApplication::isolated(&root, &db).unwrap()
+        };
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let mut image = json!({"id":"fixture-room-image","data":STANDARD.encode(include_bytes!("../../../tests/evals/feature-room-quote-v1.png")),"mediaType":"image/png"});
+        knowledge_images::annotate(&mut image, "fixture-room-image");
+        let reference = image["assetRef"].as_str().unwrap().to_owned();
+        let snapshot = json!({"sourceManifest":[{"content":{"image":image}}]});
+        let conn = database::open(&app.db_path).unwrap();
+        conn.execute("INSERT INTO tasks(id,created_at,last_user_activity_at) VALUES('wiki-fixture','now','now')",[]).unwrap();
+        conn.execute("INSERT INTO knowledge_evidence_snapshots(id,task_id,task_revision,generation_snapshot_hash,journey_projection_revision,journey_source_set_hash,completion_snapshot_id,completion_snapshot_revision,manifest_json,freshness) VALUES('wiki-image-fixture','wiki-fixture',1,'wiki-image-fixture',1,'fixture','fixture','1',?,'current')",[snapshot.to_string()]).unwrap();
+        drop(conn);
+        let quote = root.join("quote.md");
+        let markdown = fs::read_to_string(&quote)
+            .unwrap()
+            .replace("room.png", &reference);
+        fs::write(quote, markdown).unwrap();
+        fs::remove_file(root.join("room.png")).unwrap();
+        vault::index(&app.db_path, &root, &app.semantic, true, false).unwrap();
+        (tmp, app, corpus)
+    }
+    fn call(name: &str, args: Value, id: &str) -> Value {
+        json!({"role":"assistant","content":null,"tool_calls":[{"id":id,"type":"function","function":{"name":name,"arguments":args.to_string()}}]})
+    }
+    async fn mock_server<F>(
+        count: usize,
+        mut response: F,
+    ) -> (String, tokio::task::JoinHandle<Vec<Value>>)
+    where
+        F: FnMut(usize, &Value) -> Value + Send + 'static,
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for i in 0..count {
+                let (mut sock, _) =
+                    tokio::time::timeout(std::time::Duration::from_secs(15), listener.accept())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                let mut bytes = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let body = loop {
+                    let n = sock.read(&mut chunk).await.unwrap();
+                    assert!(n > 0);
+                    bytes.extend_from_slice(&chunk[..n]);
+                    if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let header = String::from_utf8_lossy(&bytes[..end]);
+                        let len = header
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|n| n.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap();
+                        if bytes.len() >= end + 4 + len {
+                            break serde_json::from_slice::<Value>(&bytes[end + 4..end + 4 + len])
+                                .unwrap();
+                        }
+                    }
+                };
+                let payload = json!({"choices":[{"message":response(i,&body)}]}).to_string();
+                seen.push(body);
+                sock.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",payload.len()).as_bytes()).await.unwrap();
+            }
+            seen
+        });
+        (base, task)
+    }
+    #[tokio::test]
+    async fn declared_loop_real_native_search_image_proposal_and_save() {
+        let (_tmp, app, _fixture) = fixture(None);
+        let mut quote_id = String::new();
+        let mut policy_id = String::new();
+        let mut image_id = String::new();
+        let (base,wire)=mock_server(3,move |i,body|{
+            assert_eq!(body["tools"].as_array().unwrap().len(),3);
+            if i==0 {return call("search_wiki",json!({"queries":["quote","policy"]}),"c1");}
+            if i==1 {
+                let tool=body["messages"].as_array().unwrap().last().unwrap();
+                assert_eq!(tool["tool_call_id"],"c1");
+                let result:Value=serde_json::from_str(tool["content"].as_str().unwrap()).unwrap();
+                let docs=result["documents"].as_array().unwrap();
+                let quote=docs.iter().find(|d|d["path"]=="quote.md").unwrap();
+                let policy=docs.iter().find(|d|d["path"]=="policy.md").unwrap();
+                quote_id=quote["sourceId"].as_str().unwrap().into();policy_id=policy["sourceId"].as_str().unwrap().into();
+                image_id=quote["images"][0]["imageId"].as_str().unwrap().into();
+                return call("read_image",json!({"imageId":image_id}),"c2");
+            }
+            let messages=body["messages"].as_array().unwrap();
+            assert_eq!(messages[messages.len()-2]["tool_call_id"],"c2");
+            assert!(messages.last().unwrap()["content"][1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
+            let result=json!({"answer":format!("Do not book before approval [{policy_id}]. Quote [{quote_id}]."),"citations":[{"sourceId":policy_id,"quote":"Written finance approval is required before booking or payment.","imageIds":[]},{"sourceId":quote_id,"quote":"","imageIds":[image_id]}],"draft":{"title":"Wait for approval","body":"I chose to wait for written approval.","linkIds":[policy_id,quote_id]}});
+            json!({"role":"assistant","content":result.to_string()})
+        }).await;
+        super::super::settings::save_provider(
+            &app.settings_path,
+            &json!({"base_url":base,"model":"fixture","api_key":"fixture"}),
+        )
+        .unwrap();
+        let session = Uuid::new_v4().to_string();
+        let id = Uuid::new_v4().to_string();
+        let before = fs::read(app.vault.join("policy.md")).unwrap();
+        let result=execute(&app,"wiki.turn",&json!({"sessionId":session,"turnId":id,"message":"Add my decision to wait for finance using the quote image.","mode":"add"})).await;
+        assert_eq!(result.status, 200, "{}", result.body);
+        assert_eq!(wire.await.unwrap().len(), 3);
+        assert_eq!(
+            result.body["result"]["citations"].as_array().unwrap().len(),
+            2
+        );
+        assert!(!app.vault.join("Knowledge/Wiki Chat").exists());
+        let save_result = execute(&app, "wiki.save", &json!({"turnId":id})).await;
+        assert_eq!(save_result.status, 200, "{}", save_result.body);
+        assert_eq!(fs::read(app.vault.join("policy.md")).unwrap(), before);
+        let path = save_result.body["path"].as_str().unwrap();
+        assert!(fs::read_to_string(app.vault.join(path))
+            .unwrap()
+            .contains("Original user input"));
+        let search = vault::search(
+            &app.db_path,
+            &app.semantic,
+            "Wait for approval",
+            20,
+            0,
+            false,
+        )
+        .unwrap();
+        assert!(search["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["path"] == path));
+        let history = execute(&app, "wiki.list", &json!({"sessionId":session})).await;
+        assert_eq!(history.body["turns"][0]["savedPath"], path);
+    }
+    #[test]
+    fn search_can_return_bound_db_visuals_in_the_same_tool_result() {
+        let (_tmp, app, _) = fixture(None);
+        let mut evidence = Evidence::new(&app.db_path, &app.vault, &app.semantic);
+        let (result, images) = evidence
+            .dispatch(
+                "search_wiki",
+                json!({"queries":["quote","policy"],"includeImages":true}),
+            )
+            .unwrap();
+        assert_eq!(images.len(), 1);
+        assert!(images[0].starts_with("data:image/png;base64,"));
+        assert_eq!(result["attachedImages"].as_array().unwrap().len(), 1);
+        let id = result["attachedImages"][0]["imageId"].as_str().unwrap();
+        assert!(evidence.read_images.contains(id));
+        assert!(evidence.read_image(json!({"imageId":id})).is_err());
+    }
+
+    #[tokio::test]
+    async fn controller_rejects_undeclared_tools_invalid_arguments_and_schema() {
+        let catalog: Vec<Value> =
+            serde_yaml::from_str(include_str!("../../../wiki-tool-contracts.yaml")).unwrap();
+        let policy = crate::agents::workflow::LoopPolicy {
+            until: crate::agents::workflow::LoopEnd::FinalAnswer,
+            max_rounds: 2,
+            max_tool_calls: 1,
+        };
+        for response in [
+            call("write_file", json!({"path":"a"}), "c1"),
+            call("search_wiki", json!({"queries":[]}), "c1"),
+            json!({"role":"assistant","content":"{}"}),
+        ] {
+            let (base, server) = mock_server(1, move |_, _| response.clone()).await;
+            let ctl = AgentController::new(
+                reqwest::Client::new(),
+                base,
+                "fixture".into(),
+                "fixture".into(),
+            );
+            let mut executed = 0;
+            let r = ctl
+                .run_tool_loop(
+                    "wiki_chat",
+                    json!({"message":"x","mode":"ask","locale":"en","history":[]}),
+                    policy,
+                    &catalog,
+                    |_, _| {
+                        executed += 1;
+                        Ok((json!({}), vec![]))
+                    },
+                    |_| {},
+                )
+                .await;
+            server.await.unwrap();
+            assert!(r.is_err());
+            assert_eq!(executed, 0);
+        }
+        let (base, server) = mock_server(2, move |_, _| {
+            call("search_wiki", json!({"queries":["q"]}), "c1")
+        })
+        .await;
+        let ctl = AgentController::new(
+            reqwest::Client::new(),
+            base,
+            "fixture".into(),
+            "fixture".into(),
+        );
+        let mut executed = 0;
+        let r = ctl
+            .run_tool_loop(
+                "wiki_chat",
+                json!({"message":"x","mode":"ask","locale":"en","history":[]}),
+                policy,
+                &catalog,
+                |_, _| {
+                    executed += 1;
+                    Ok((json!({}), vec![]))
+                },
+                |_| {},
+            )
+            .await;
+        let requests = server.await.unwrap();
+        assert!(requests[1].get("tools").is_none());
+        assert!(r.is_err());
+        assert_eq!(executed, 1);
+    }
+    #[tokio::test]
+    #[ignore = "opt-in live model evaluation on synthetic Wiki fixtures only"]
+    async fn live_wiki_chat_evaluation() {
+        let base = std::env::var("BENCH_PROVIDER_URL").expect("local provider URL");
+        assert!(base.starts_with("http://127.0.0.1:"));
+        let model = std::env::var("BENCH_PROVIDER_MODEL").expect("model required");
+        let key = std::env::var("BENCH_PROVIDER_KEY").expect("provider key required");
+        let model_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/embedding-model");
+        let (_tmp, app, fixture) = fixture(Some(&model_dir));
+        super::super::settings::save_provider(
+            &app.settings_path,
+            &json!({"base_url":base,"model":model,"api_key":key,"request_timeout_seconds":90}),
+        )
+        .unwrap();
+        let variant = std::env::var("BENCH_WIKI_PROFILE").unwrap_or_else(|_| "default".into());
+        if variant == "low" {
+            fs::write(app.settings_path.parent().unwrap().join("agents.conf"),"version: 3\nprofiles:\n  wiki_low:\n    extends: default\n    agents:\n      wiki_chat: wiki_chat_low_effort_workflow\n").unwrap();
+            super::super::settings::save_agent_profile(
+                &app.settings_path,
+                &json!({"agentProfile":"wiki_low"}),
+            )
+            .unwrap();
+        }
+        let session = Uuid::new_v4().to_string();
+        for case in fixture["cases"].as_array().unwrap() {
+            let start = std::time::Instant::now();
+            let id = Uuid::new_v4().to_string();
+            let case_session = if case["caseId"] == "wiki_chat.text" {
+                Uuid::new_v4().to_string()
+            } else {
+                session.clone()
+            };
+            let payload = json!({"sessionId":case_session,"turnId":id,"mode":case["mode"],"message":case["message"]});
+            let mut trace = Vec::new();
+            let response = tokio::time::timeout(
+                std::time::Duration::from_secs(180),
+                execute_with_progress(&app, "wiki.turn", &payload, &mut |event| {
+                    trace.push(json!({"elapsedMs":start.elapsed().as_millis(),"event":event}))
+                }),
+            )
+            .await;
+            let (status, body) = match response {
+                Ok(v) => (v.status, v.body),
+                Err(_) => (408, json!({"detail":"timeout"})),
+            };
+            println!(
+                "WIKI_EVAL {}",
+                json!({"caseId":case["caseId"],"model":model,"profile":variant,"elapsedMs":start.elapsed().as_millis(),"status":status,"trace":trace,"output":body})
+            );
+            if status == 200 && case["mode"] == "add" && body["result"]["draft"].is_object() {
+                let saved = execute(&app, "wiki.save", &json!({"turnId":id})).await;
+                println!(
+                    "WIKI_EVAL_SAVE {}",
+                    json!({"status":saved.status,"indexed":saved.body["indexed"]})
+                );
+            }
+        }
+    }
+    #[test]
+    fn evidence_scope_and_original_preservation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("vault");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("a.md"), "# A\n[[b]]\n\n```\n[[hidden]]\n```").unwrap();
+        fs::write(root.join("b.md"), "# B").unwrap();
+        fs::write(root.join("hidden.md"), "# Hidden").unwrap();
+        let g = graph(&root, None, &["a.md".into()]).unwrap();
+        assert_eq!(g["edges"], json!([{"from":"a.md","to":"b.md"}]));
+        let dir = safe_dir(&root).unwrap();
+        create_exclusive(&dir, "wiki-1.md", "new").unwrap();
+        assert!(create_exclusive(&dir, "wiki-1.md", "overwrite").is_err());
+        assert_eq!(fs::read_to_string(dir.join("wiki-1.md")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(root.join("b.md")).unwrap(), "# B");
+    }
+    #[test]
+    fn citation_must_be_issued_and_verbatim() {
+        let tmp = tempfile::tempdir().unwrap();
+        let semantic = SemanticEngine::new(None);
+        let mut e = Evidence::new(tmp.path(), tmp.path(), &semantic);
+        e.searched = true;
+        fs::write(tmp.path().join("a.md"), "real text").unwrap();
+        let hash = vault::read(tmp.path(), "a.md", "en").unwrap()["source_hash"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        e.sources.push(Source {
+            id: "S1".into(),
+            path: "a.md".into(),
+            title: "A".into(),
+            hash,
+            excerpts: vec!["real text".into()],
+        });
+        assert!(e.finish(json!({"answer":"bad","citations":[{"sourceId":"S1","quote":"made up","imageIds":[]}],"draft":{"title":"","body":"","linkIds":[]}})).is_err());
+        assert!(e
+            .dispatch("read_image", json!({"imageId":"forged"}))
+            .unwrap()
+            .0["error"]
+            .is_string());
+    }
+}

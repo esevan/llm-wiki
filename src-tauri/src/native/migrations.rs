@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 34;
+pub const CURRENT_SCHEMA_VERSION: i64 = 35;
 
 type MigrationFunction = for<'connection> fn(&Transaction<'connection>) -> Result<(), String>;
 type LegacyLocalizationRow = (String, String, String, String, String, String, String);
@@ -187,7 +187,16 @@ const MIGRATIONS: &[Migration] = &[
         name: "track title-based report filenames",
         run: add_report_relative_path,
     },
+    Migration {
+        version: 35,
+        name: "persist Vault-scoped Wiki chat turns",
+        run: add_wiki_chat,
+    },
 ];
+
+fn add_wiki_chat(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(include_str!("wiki_chat_schema.sql")).map_err(|e| e.to_string())
+}
 
 fn add_report_relative_path(tx: &Transaction<'_>) -> Result<(), String> {
     tx.execute_batch("ALTER TABLE desktop_reports ADD COLUMN relative_path TEXT;")

@@ -44,6 +44,9 @@ The execution summary covers only its Run, normally in 2–3 concise statements 
 
 The Work Log presents **Requested → What Codex did → Result**. Requested is the immutable instruction saved on that exact Run, including later turns in the same session; older entries without it say the original request is unavailable and never substitute the current Task description. The basic view shows up to three saved summary claims plus all unresolved or contradicted claims, failures and limitations. Report-only assertions are phrased as Codex reports, and drafts retain their saved wording. Summary details, claim states and exact sources are collapsed, as are original execution records; expanding them preserves traceability and access to the exact session and Run. No historical data is rewritten.
 
+
+Completed assistant conversation items, execution summaries and final reports use the shared Markdown reader, including Mermaid and sanitized static SVG blocks. Diagrams have enlargement and source controls and remain readable beside ordinary code, tables and prose. Live streamed tokens and command logs remain plain/preformatted; the reader does not change the stored execution evidence.
+
 ## Hold and execution backlog
 
 Workbench cards and titles open Task detail whenever a canonical Task exists; Captures and legacy Problem items open their appropriate refinement. Explicit **Refine** remains available. Background clicks exclude nested controls, links, child cards, disclosures and text selection.

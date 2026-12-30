@@ -416,6 +416,15 @@ async fn workflow_command(
 }
 
 #[tauri::command]
+async fn wiki_chat_command(
+    application: tauri::State<'_, NativeApplication>,
+    operation: NativeOperation,
+    progress: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<NativeResponse, String> {
+    Ok(application.execute_wiki_progress(operation,&mut |event|{let _=progress.send(event);}).await)
+}
+
+#[tauri::command]
 fn jobs_command(
     application: tauri::State<'_, NativeApplication>,
     operation: NativeOperation,
@@ -635,6 +644,7 @@ pub fn run() {
             vault_command,
             settings_command,
             workflow_command,
+            wiki_chat_command,
             jobs_command,
             work_tracking_command,
             enqueue_ai_job,

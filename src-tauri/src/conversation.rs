@@ -62,6 +62,13 @@ impl RequestRegistry {
     }
 }
 
+// Preserve exact newlines/quotes in the stream. The text-only SSE protocol
+// flattened Markdown fences and lists before they reached the legacy chat.
+fn markdown_delta(text: &str) -> Result<Vec<u8>, String> {
+    let json = serde_json::to_string(text).map_err(|error| error.to_string())?;
+    Ok(format!("event: markdown_delta\ndata: {json}\n\n").into_bytes())
+}
+
 #[tauri::command]
 pub(crate) async fn conversation_stream(
     application: tauri::State<'_, NativeApplication>,
@@ -155,7 +162,7 @@ pub(crate) async fn conversation_stream(
                     }
                     let compact = text.chars().take(remaining).collect::<String>();
                     output.push_str(&compact);
-                    let data = format!("data: {}\n\n", compact.replace('\n', " ")).into_bytes();
+                    let data = markdown_delta(&compact)?;
                     if on_event.send(StreamEvent::Chunk { data }).is_err() {
                         token.cancel();
                         return Ok(());
@@ -201,4 +208,21 @@ pub(crate) async fn cancel_conversation(
     request_id: String,
 ) -> Result<bool, String> {
     Ok(registry.cancel(&request_id).await)
+}
+
+#[cfg(test)]
+mod markdown_tests {
+    #[test]
+    fn markdown_stream_preserves_fenced_diagrams_and_sse_boundaries() {
+        let source = "안녕\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nevent: done";
+        let bytes = super::markdown_delta(source).unwrap();
+        let wire = String::from_utf8(bytes).unwrap();
+        let lines: Vec<_> = wire.lines().collect();
+        assert_eq!(lines[0], "event: markdown_delta");
+        assert_eq!(
+            serde_json::from_str::<String>(lines[1].strip_prefix("data: ").unwrap()).unwrap(),
+            source
+        );
+        assert_eq!(lines.len(), 3);
+    }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { WorkTrackingCardModel } from '../../types/application';
 import { WorkTrackingCards } from './WorkTrackingCards';
+import { LegacyChatContentBridge } from './LegacyChatContentBridge';
 import english from '../../../public/i18n/en.json';
 import korean from '../../../public/i18n/ko.json';
 
@@ -31,6 +32,7 @@ export function ChatTrackingSurface() {
   const resources:Record<string,string>=ko?korean:english;
   const t=(key:string)=>resources['work_tracking.'+key]??key;
   return <>
+    <LegacyChatContentBridge />
     {snapshot.actions?.length ? <nav aria-label={t('chat.actions')} data-tracking-busy={String(Boolean(snapshot.busy))} data-tracking-error={snapshot.error ?? ''}>{snapshot.actions.map(action => <button type="button" key={action} data-control="chat-propose" data-action={action} disabled={snapshot.busy} onClick={() => window.dispatchEvent(new CustomEvent('llm-wiki:chat-tracking-propose',{detail:{action}}))}>{t('action.'+action)}</button>)}</nav> : null}
     <WorkTrackingCards cards={snapshot.cards} busy={snapshot.busy}
       onAccept={card => act('accept', card)} onReject={card => act('reject', card)}

@@ -128,11 +128,35 @@ and report generation. Nested or parallel arbitrary graphs are not supported.
 See the [Workflow foundation](../docs/features/workflow-foundation.md) for
 persistence and provenance rules.
 
+### Bounded tool loops
+
+A tool-enabled atomic agent declares its allowed tool names in `agent.yaml`.
+The tool input contracts are in [wiki-tool-contracts.yaml](../wiki-tool-contracts.yaml).
+The controller validates arguments and dispatches native handlers, passes the
+result back as a tool message, and validates the final output contract. The
+workflow declares the loop independently of the acyclic `depends_on` DAG:
+
+```yaml
+loop:
+  until: final_answer
+  max_rounds: 6
+  max_tool_calls: 8
+transport:
+  reasoning_effort: low
+```
+
+The limit is a maximum, not a fixed number of calls. Progress is emitted
+from actual tool execution and never exposes hidden reasoning. The default
+Wiki route uses `wiki_chat_low_effort_workflow`. A profile can override
+`wiki_chat: wiki_chat_workflow` to use provider-default reasoning. Model
+reasoning effort and workflow tool budgets are separate controls.
+The Wiki tools are read-only; user-approved saving is a native operation.
+
 ## Routing profiles
 
 [agents.conf](../agents.conf) version 4 registers one imported file per profile. Each profile
-selects exactly 13 user-facing AI features (an inherited profile may override only the
-features it changes). Default selects workflow agents throughout. The underlying 53
+selects exactly 14 user-facing AI features (an inherited profile may override only the
+features it changes). Default selects workflow agents throughout. The underlying 54
 native operation contracts remain implementation interfaces, not configuration keys.
 Native-owned helper paths outside the public feature surface retain their built-in implementations.
 

@@ -1,3 +1,4 @@
+import { AIContent } from "../../components/AIContent";
 import { localizedTask } from "./taskContent";
 import {
   InputImageAttachment,
@@ -59,9 +60,11 @@ let refinementScrollLock: RefinementScrollLock | undefined;
 function RefinementMessage({
   body,
   reveal,
+  assistant,
 }: {
   body: string;
   reveal: boolean;
+  assistant: boolean;
 }) {
   const [visibleBody, setVisibleBody] = useState(reveal ? "" : body);
 
@@ -84,6 +87,8 @@ function RefinementMessage({
     }, 24);
     return () => window.clearInterval(interval);
   }, [body, reveal]);
+
+  if (assistant && visibleBody === body) return <AIContent>{body}</AIContent>;
 
   return (
     <p>
@@ -1430,7 +1435,7 @@ export function RefinementPanel({
                               .map(([key, value]) => (
                                 <div key={key}>
                                   <dt>{labels[key]}</dt>
-                                  <dd>{String(value)}</dd>
+                                  <dd><AIContent>{String(value)}</AIContent></dd>
                                 </div>
                               ))}
                           </dl>
@@ -1557,7 +1562,7 @@ export function RefinementPanel({
                 {session.captureDistillation.display.context && (
                   <div>
                     <h4>{text.captureContext}</h4>
-                    <p>{session.captureDistillation.display.context}</p>
+                    <AIContent>{session.captureDistillation.display.context}</AIContent>
                   </div>
                 )}
                 {session.captureDistillation.display.explicitRequests.length >
@@ -1579,7 +1584,7 @@ export function RefinementPanel({
                     <strong>
                       {session.captureDistillation.proposal.title}
                     </strong>
-                    <p>{session.captureDistillation.proposal.content}</p>
+                    <AIContent>{session.captureDistillation.proposal.content}</AIContent>
                   </div>
                 )}
                 {session.captureDistillation.distillation?.retryAllowed && (
@@ -1660,6 +1665,7 @@ export function RefinementPanel({
                   </strong>
                   <RefinementMessage
                     body={item.body}
+                    assistant={item.role === "assistant"}
                     reveal={revealingMessageIds.has(item.id)}
                   />
                   {(item.images ?? (item.image ? [item.image] : [])).map(

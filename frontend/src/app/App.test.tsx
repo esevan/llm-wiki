@@ -7,7 +7,7 @@ describe('React shell behavior', () => {
     render(<App />);
 
     expect(screen.getByRole('heading', { name: 'Your workbench' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Search vault' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Wiki' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Your Compass' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'AI setup' })).toBeInTheDocument();
   });
@@ -24,7 +24,7 @@ describe('React shell behavior', () => {
     render(<App />);
 
     expect(document.querySelector<HTMLInputElement>('#provider-key')?.type).toBe('password');
-    expect(document.querySelectorAll('[data-advanced-task]')).toHaveLength(13);
+    expect(document.querySelectorAll('[data-advanced-task]')).toHaveLength(14);
     expect(screen.getByText(/never in the vault or app database/i)).toBeInTheDocument();
   });
 

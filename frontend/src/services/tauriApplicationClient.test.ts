@@ -2,10 +2,23 @@ import { invoke } from '@tauri-apps/api/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TauriApplicationClient } from './tauriApplicationClient';
 
-vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), Channel: class { onmessage?: (value:unknown)=>void; } }));
 
 describe('Tauri domain command adapter', () => {
   beforeEach(() => vi.mocked(invoke).mockReset());
+
+  it('routes Wiki turns through a progress channel and sends events to the caller',async()=>{
+    const onProgress=vi.fn();
+    vi.mocked(invoke).mockImplementation(async (_command,args)=>{
+      if(_command==='wiki_chat_command') (args as {progress:{onmessage:(event:unknown)=>void}}).progress.onmessage({stage:'tool_call',tool:'search_wiki'});
+      return {status:200,body:{id:'turn'}};
+    });
+    const request={sessionId:'s',turnId:'t',message:'question',mode:'ask'};
+    const result=await new TauriApplicationClient().request({path:'/wiki/turn',method:'POST',body:JSON.stringify(request),onProgress});
+    expect(await result.json()).toEqual({id:'turn'});
+    expect(onProgress).toHaveBeenCalledWith({stage:'tool_call',tool:'search_wiki'});
+    expect(invoke).toHaveBeenCalledWith('wiki_chat_command',{operation:{name:'wiki.turn',input:{...request,locale:'en'}},progress:expect.anything()});
+  });
 
   it('routes Notepad saves to the native workflow without a provider',async()=>{
     vi.mocked(invoke).mockResolvedValue({status:200,body:{title:'Test note'}});

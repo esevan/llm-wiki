@@ -1,3 +1,4 @@
+import { AIContent } from "../../components/AIContent";
 import { createPortal } from "react-dom";
 import { taskTitleLength, validTaskTitle } from "../../services/taskTitle";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -187,12 +188,13 @@ export function ReferenceAwarePreview(props: ReferenceAwarePreviewProps) {
                     />
                   ) : (
                     <ContentRevisionTransition
+                      as={key === "title" ? "span" : "div"}
                       entityKey={`${chosen.previewId}:${key}`}
                       revision={chosen.version}
                       variant="body"
                       cause={cause}
                       historical={isHistorical}
-                      renderContent={key === "completionCriteria" ? () => <ul className="preview-completion-list">{shownFields.completionCriteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul> : undefined}
+                      renderContent={key === "title" ? undefined : key === "completionCriteria" ? () => <ul className="preview-completion-list">{shownFields.completionCriteria.map((criterion, index) => <li key={index}><AIContent>{criterion}</AIContent></li>)}</ul> : content => <AIContent>{content}</AIContent>}
                     >
                       {(Array.isArray(shownFields[key])
                         ? shownFields[key].join("\n")
@@ -297,7 +299,7 @@ export function ReferenceAwarePreview(props: ReferenceAwarePreviewProps) {
                   key={finding.id ?? index}
                 >
                   <strong>{text.critical}</strong>
-                  <p>{finding.summary}</p>
+                  <AIContent>{finding.summary}</AIContent>
                 </div>
               ))}
           {shownFields.title === undefined && <p role="status">{text.legacyTitle}</p>}

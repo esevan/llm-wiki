@@ -1,0 +1,37 @@
+# Tool input contracts; the controller validates arguments before dispatch.
+- type: function
+  function:
+    name: search_wiki
+    description: Search the current Vault semantically with focused query phrases. Returns source IDs, excerpts, and available image IDs. When includeImages is true, also returns up to two relevant local visuals from matched sources in this same tool call.
+    parameters:
+      type: object
+      properties:
+        queries:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {type: string, minLength: 1, maxLength: 300}
+        includeImages: {type: boolean}
+      required: [queries]
+      additionalProperties: false
+- type: function
+  function:
+    name: read_document
+    description: Read another section of a previously retrieved source. Offset is a character offset, not a byte offset.
+    parameters:
+      type: object
+      properties:
+        sourceId: {type: string}
+        offset: {type: integer, minimum: 0, maximum: 10000000}
+      required: [sourceId, offset]
+      additionalProperties: false
+- type: function
+  function:
+    name: read_image
+    description: Retrieve a local image or database-backed screenshot listed by a previously retrieved source. The image will be returned as visual input.
+    parameters:
+      type: object
+      properties:
+        imageId: {type: string}
+      required: [imageId]
+      additionalProperties: false

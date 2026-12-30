@@ -4,7 +4,7 @@ import { CompassView } from "../features/compass/CompassView";
 import { OverlayLayer } from "../features/overlays/OverlayLayer";
 import { NotepadView } from "../features/notepad/NotepadView";
 import { ReportsView } from "../features/reports/ReportsView";
-import { SearchView } from "../features/search/SearchView";
+import { WikiView } from "../features/wiki/WikiView";
 import { SettingsView } from "../features/settings/SettingsView";
 import { WorkbenchView } from "../features/workbench/WorkbenchView";
 import { VaultSetupView } from "../features/vault-setup/VaultSetupView";
@@ -120,7 +120,7 @@ export function App() {
             onRetryKnowledgeArchive={taskClient.retryKnowledgeArchive}
             onRecoverKnowledgeArchive={taskClient.recoverKnowledgeArchive}
           />
-          <SearchView active={activeView === "search"} />
+          <WikiView active={activeView === "search"} />
           {reportsVisited&&<ReportsView active={activeView === "reports"} requestedReportId={reportTarget} clearRequestedReport={clearReportTarget} />}
           <NotepadView active={activeView === "notepad"} />
           <CompassView active={activeView === "compass"} />

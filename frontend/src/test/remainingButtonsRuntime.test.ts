@@ -271,6 +271,28 @@ describe('production Explore controls', () => {
       expect(request).toHaveBeenCalledTimes(2);
     } finally { visibility.mockRestore(); }
   });
+  it('delivers exact Markdown deltas to the shared renderer only after the legacy stream settles', async () => {
+    document.body.innerHTML = '<div id="chat-log"></div><form id="chat-form"><textarea id="chat-message"></textarea><button class="primary">Send</button></form>';
+    const markdown = '# Answer\n\n```mermaid\nflowchart LR\nA-->B\n```';
+    const request = vi.fn(async () => new Response('event: markdown_delta\ndata: '+JSON.stringify(markdown)+'\n\nevent: done\ndata: done\n\n'));
+    const rendered = vi.fn();
+    window.addEventListener('llm-wiki:chat-answer-render', rendered);
+    const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    try {
+      runModule(exploreSource.slice(exploreSource.indexOf("$('#chat-form').onsubmit=")), {
+        $, esc: String, chatTarget: { type: 'captures', id: 'c', mode: 'refine' },
+        applicationRequest: request, activeLocale: 'en', cleanChatText: String,
+        setTimeout: (callback: () => void) => callback(),
+      }, []);
+      const form = document.querySelector<HTMLFormElement>('#chat-form')!;
+      document.querySelector<HTMLTextAreaElement>('#chat-message')!.value = 'Show a diagram';
+      await form.onsubmit!(new Event('submit', { cancelable: true }) as SubmitEvent);
+      expect(rendered).toHaveBeenCalledTimes(1);
+      expect(rendered.mock.calls[0][0].detail.markdown).toBe(markdown);
+      expect(document.querySelector('#chat-log article:last-child [data-user-content]')?.textContent).toBe(markdown);
+      expect(form.dataset.sending).toBe('false');
+    } finally { visibility.mockRestore(); window.removeEventListener('llm-wiki:chat-answer-render', rendered); }
+  });
   it('clicks draft, tabs, apply, chat send, and preview retry through the rendered handlers', async () => {
     document.body.innerHTML = `
       <dialog id="chat-modal"><section class="modal"><button id="refinement-preview-warning" hidden>!</button><h2 id="chat-title"></h2><div id="chat-log"></div><form id="chat-form"><label></label><textarea id="chat-message"></textarea><button class="primary">Send</button></form></section></dialog>

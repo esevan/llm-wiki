@@ -1,0 +1,46 @@
+import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
+import {beforeEach,expect,it,vi} from 'vitest';
+import {WikiView} from './WikiView';
+import type {WikiTurn} from './wikiClient';
+
+const note={path:'policy.md',title:'Finance policy',readable:true,isMoc:false,managed:false,modifiedAt:1};
+const citation={id:'S1',path:note.path,title:note.title,revision:'r1',quote:'Written approval required.',images:[]};
+const chat=(id:string,user:string,add=false):WikiTurn=>({id,user,createdAt:'2026-12-30T15:00:00Z',savedPath:null,result:{answer:add?'I can propose a new note.':'Get written approval first [S1].',queries:['finance policy'],citations:[citation],graph:{nodes:[note,{path:'quote.md',title:'Quote'}],edges:[{from:'policy.md',to:'quote.md'}]},draft:add?{title:'Wait for approval',body:'I choose to wait.',links:[citation]}:null}});
+beforeEach(()=>{document.documentElement.lang='en';});
+it('keeps chat, cited graph, reader and explicit new-document approval in the real Wiki view',async()=>{
+ const sent:WikiTurn[]=[];
+ const request=vi.fn(async (input:{path:string;method?:string;body?:string})=>{
+   let body:unknown={};
+   if(input.path==='/wiki/chats')body={sessions:[]};
+   else if(input.path.startsWith('/wiki/chats?'))body={turns:sent};
+   else if(input.path==='/vault/browse')body={notes:[note,{...note,path:'quote.md',title:'Quote'}],folders:[]};
+   else if(input.path.startsWith('/knowledge?'))body={path:note.path,markdown:'# Finance policy\n\nWritten approval required.',source_hash:'r1',canonical_locale:'original',served_locale:'original',translated:false};
+   else if(input.path==='/wiki/turn'){const v=JSON.parse(input.body!);const t=chat(v.turnId,v.message,v.mode==='add');sent.push(t);body=t;}
+   else if(input.path==='/wiki/save'){const v=JSON.parse(input.body!);const t=sent.find(x=>x.id===v.turnId)!;body={path:'Knowledge/Wiki Chat/new.md',result:t.result,indexed:true};}
+   return {ok:true,status:200,json:async()=>body};
+ });
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ render(<WikiView active/>);
+ await screen.findByText('Talk to your Wiki');
+ const input=screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'});
+ fireEvent.change(input,{target:{value:'Can I book?'}});fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await screen.findByText(/Get written approval first/);
+ await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:expect.stringContaining('/knowledge?path=policy.md')})));
+ expect(screen.getByRole('button',{name:'Cited: Finance policy'})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Connected: Quote'}));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:expect.stringContaining('/knowledge?path=quote.md')})));
+ fireEvent.click(screen.getByRole('button',{name:'+ Add knowledge'}));fireEvent.change(input,{target:{value:'Add my decision: wait.'}});fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await screen.findAllByText('New knowledge · preview');
+ expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/save'}));
+ fireEvent.click(screen.getByRole('button',{name:'Add to Wiki'}));
+ await screen.findAllByText('Knowledge/Wiki Chat/new.md');
+ expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/save',body:expect.stringContaining('Wait for approval')}));
+ fireEvent.click(screen.getByRole('tab',{name:'Search'}));
+ expect(screen.getByRole('tab',{name:'Search'})).toHaveAttribute('aria-selected','true');
+ expect(screen.getByRole('textbox',{name:'Search vault'})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('tab',{name:'AI chat'}));
+ expect(screen.getByText(/Get written approval first/)).toBeInTheDocument();
+ const first=screen.getAllByRole('button',{name:'1 References ↗'})[0];fireEvent.click(first);
+ expect(first).toHaveAttribute('aria-pressed','true');
+ expect(within(screen.getByRole('group',{name:'Knowledge graph'})).getByRole('button',{name:'Cited: Finance policy'})).toBeInTheDocument();
+});

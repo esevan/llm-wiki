@@ -130,7 +130,7 @@
   "queue.description.report_writing": "Builds a separate report from selected task records.",
   "nav.label": "Main navigation",
   "nav.workbench": "Workbench",
-  "nav.search_vault": "Search vault",
+  "nav.search_vault": "Wiki",
   "nav.compass": "Compass",
   "nav.ai_setup": "AI setup",
   "common.okay": "Okay",

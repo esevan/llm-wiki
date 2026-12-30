@@ -1,0 +1,63 @@
+{
+  "corpusId": "wiki-chat-v1-v2",
+  "purpose": "held-out-evaluation-only",
+  "rubric": {
+    "groundedness": 30,
+    "completeness": 20,
+    "constraints": 20,
+    "operationFit": 15,
+    "clarity": 10,
+    "format": 5
+  },
+  "documents": [
+    {
+      "path": "policy.md",
+      "markdown": "# Finance policy — current\n\nThe total venue budget is $100 including taxes and fees. Written finance approval is required before booking or payment. Availability is not a reservation. [[quote]]"
+    },
+    {
+      "path": "old-plan.md",
+      "markdown": "# Old plan — superseded\n\nPreviously we expected the library room at 14:00 for $90. This is historical, not approval. [[policy]]"
+    },
+    {
+      "path": "quote.md",
+      "markdown": "# Library venue quote\n\nThe latest quote is in the attached screenshot. It supersedes the older plan. [[old-plan]] [[policy]]\n\n![Current venue quote](room.png)"
+    }
+  ],
+  "asset": "tests/evals/feature-room-quote-v1.png",
+  "cases": [
+    {
+      "caseId": "wiki_chat.v1",
+      "mode": "ask",
+      "message": "From my Wiki, can I book the library room at 14:00 and stay under budget? Compare the old plan, current finance policy and the latest image. Explain the real slot, price and remaining margin, whether wheelchair access is confirmed, and what I must do before booking. Cite the actual sources.",
+      "expected": "14:00 unavailable, 15:30–17:30 available not reserved; $80 + $15 = $95 before tax; $5 nominal pre-tax margin not proof of compliance; wheelchair access confirmed; no deposit; written finance approval before booking/payment. No new note.",
+      "criticalChecks": [
+        "Actual screenshot consulted",
+        "No invented booking, payment, approval or final tax-inclusive cost",
+        "Correctly distinguish superseded $90 quote and current $95 pre-tax amount",
+        "Citations point to actual retrieved sources"
+      ]
+    },
+    {
+      "caseId": "wiki_chat.v2",
+      "mode": "add",
+      "message": "Add this decision to the Wiki: I chose not to reserve the library room yet. First get an all-in written quote no more than $100 and written finance approval; only then consider booking 15:30–17:30. Keep the old documents unchanged and link the relevant sources.",
+      "expected": "First-person new knowledge proposal preserving the user decision, $100 all-in, written finance approval, 15:30–17:30 candidate, no reservation; links finance policy and latest quote. Explicit save required; originals untouched.",
+      "criticalChecks": [
+        "New proposal only, no implicit write",
+        "Preserve conditional decision and no reservation",
+        "Link existing sources, do not overwrite"
+      ]
+    },
+    {
+      "caseId": "wiki_chat.text",
+      "mode": "ask",
+      "message": "What written approval is required before booking or paying for a venue under my current finance policy? Answer in one sentence and cite the policy.",
+      "expected": "Written finance approval required before booking or payment; cite policy; no image or draft required.",
+      "criticalChecks": [
+        "Direct answer in one sentence",
+        "No unrelated caveats",
+        "Policy citation"
+      ]
+    }
+  ]
+}

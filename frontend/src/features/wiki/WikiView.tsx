@@ -1,0 +1,201 @@
+import {useCallback,useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import {SearchView,type VaultBrowseTab} from '../search/SearchView';
+import {VaultMarkdown} from '../search/VaultMarkdown';
+import {vaultClient,type VaultDocument,type VaultNote} from '../search/vaultClient';
+import {useVaultText} from '../search/vaultText';
+import {AIContent} from '../../components/AIContent';
+import {wikiClient,type WikiDraft,type WikiGraph,type WikiSession,type WikiTurn,type WikiProgress} from './wikiClient';
+import './wiki.css';
+
+type Mode='ask'|'add';
+const copy = {
+ ko:{chat:'AI 대화',search:'검색',moc:'MOC',folders:'폴더',history:'대화 기록',newChat:'+ 새 대화',empty:'Wiki와 대화해 보세요',hint:'이전 결정이나 기록을 질문하고 새로 발견한 지식을 연결하세요.',placeholder:'Wiki에 질문하거나 생각을 남겨보세요…',add:'+ 지식 추가',ask:'내 Wiki에서 검색',send:'보내기',busy:'질문을 분석하고 Wiki에서 근거를 찾는 중…',loading:'대화 불러오는 중…',refs:'참조 문서',graph:'지식 그래프',near:'현재 답변의 문서 관계',expand:'확대 보기',collapse:'축소',cited:'인용 문서',neighbor:'연결 문서',edge:'실제 연결',selected:'선택한 문서',close:'닫기',open:'원문 읽기',original:'원문 · 읽기 전용',changed:'원문이 갱신되었습니다. 아래 인용은 답변 당시 기록입니다.',query:'검색 키워드',nothing:'참조 문서가 여기에 표시됩니다.',proposal:'신규 지식 · 저장 전 미리보기',links:'연결할 기존 문서',noLinks:'연결할 문서 없이 새 지식으로 추가',preserve:'새 Markdown 문서 생성 · 기존 원문 수정 없음',edit:'내용 수정',save:'Wiki에 추가',saved:'Wiki에 추가됨',saving:'저장 중…',indexWarning:'문서는 저장됐지만 검색 인덱스 갱신에 실패했습니다. AI 설정에서 다시 인덱싱하세요.',retry:'다시 시도',error:'요청을 완료하지 못했습니다.',unavailable:'문서를 읽을 수 없습니다.',newTitle:'새 대화',pending:'추가 예정',citation:'답변 당시 인용',showGraph:'그래프 / 참조 문서',hideGraph:'대화로 돌아가기',noHistory:'아직 대화가 없습니다.',reasoning:'질문 분석 및 답변 준비',searching:'Vault 의미 검색 중',reading:'원문 읽는 중',image:'이미지 확인 중',found:'문서 발견',returning:'근거를 바탕으로 답변 생성',finalizing:'인용 확인 중'},
+ en:{chat:'AI chat',search:'Search',moc:'MOC',folders:'Folders',history:'History',newChat:'+ New chat',empty:'Talk to your Wiki',hint:'Ask about past decisions and add new discoveries as connected notes.',placeholder:'Ask your Wiki or add a thought…',add:'+ Add knowledge',ask:'Search my Wiki',send:'Send',busy:'Analyzing the question and retrieving Wiki evidence…',loading:'Loading conversations…',refs:'References',graph:'Knowledge graph',near:'Document links for this answer',expand:'Expand graph',collapse:'Collapse',cited:'Cited',neighbor:'Connected',edge:'Actual link',selected:'Selected document',close:'Close',open:'Read source',original:'Original · read only',changed:'The source changed. The quotation below is the recorded citation from this answer.',query:'Search keywords',nothing:'Referenced documents will appear here.',proposal:'New knowledge · preview',links:'Related documents',noLinks:'Add independently without related documents',preserve:'Create one Markdown note · never modify originals',edit:'Edit content',save:'Add to Wiki',saved:'Added to Wiki',saving:'Saving…',indexWarning:'Note saved, but indexing failed. Re-index in AI setup.',retry:'Retry',error:'The request failed.',unavailable:'Could not read the source.',newTitle:'New chat',pending:'Proposed',citation:'Recorded quotation',showGraph:'Graph / sources',hideGraph:'Back to chat',noHistory:'No conversations yet.',reasoning:'Analyzing the question',searching:'Searching the Vault',reading:'Reading the source',image:'Inspecting the image',found:'documents found',returning:'Synthesizing the evidence',finalizing:'Validating citations'},
+} as const;
+type Text=typeof copy.ko|typeof copy.en;
+const subscribe=(changed:()=>void)=>{const observer=new MutationObserver(changed);observer.observe(document.documentElement,{attributes:true,attributeFilter:['lang']});return()=>observer.disconnect();};
+function useCopy(){return copy[useSyncExternalStore<'ko'|'en'>(subscribe,()=>document.documentElement.lang.startsWith('ko')?'ko':'en',()=> 'en')];}
+
+export function WikiView({active}:{active:boolean}){
+  const t=useCopy();
+  const [tab,setTab]=useState<'chat'|VaultBrowseTab>('chat');
+  const [browseRevision,setBrowseRevision]=useState(0);
+  const tabs=['chat','search','moc','folders'] as const;
+  return <section id="search" className={'view wiki-view'+(active?' active':'')} aria-label="Wiki">
+    <header className="wiki-top">
+      <div><div className="vault-eyebrow">YOUR CONNECTED NOTES</div><h1>Wiki</h1></div>
+      <div role="tablist" className="vault-tabs wiki-tabs" aria-label="Wiki">
+        {tabs.map((v,i)=><button key={v} id={'wiki-tab-'+v} role="tab" aria-selected={tab===v} tabIndex={tab===v?0:-1} data-control={'wiki-tab-'+v} onClick={()=>setTab(v)} onKeyDown={e=>{
+          if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();
+          const next=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowRight'?1:tabs.length-1))%tabs.length;setTab(tabs[next]);document.getElementById('wiki-tab-'+tabs[next])?.focus();
+        }}>{t[v]}</button>)}
+      </div>
+    </header>
+    <div className="wiki-main">
+      <div hidden={tab!=='chat'} className="wiki-chat-host"><WikiChat active={active&&tab==='chat'} onKnowledgeSaved={()=>setBrowseRevision(v=>v+1)}/></div>
+      <div hidden={tab==='chat'} className="wiki-browse-host"><SearchView active={active&&tab!=='chat'} wikiTab={tab==='chat'?'search':tab} refreshRevision={browseRevision}/></div>
+    </div>
+  </section>;
+}
+
+function positions(graph:WikiGraph,cited:Set<string>,expanded:boolean){
+  const sorted=[...graph.nodes].sort((a,b)=>Number(cited.has(b.path))-Number(cited.has(a.path))||a.path.localeCompare(b.path));
+  const selected=sorted.slice(0,expanded?24:Math.max(12,cited.size));
+  const used=selected.filter(n=>cited.has(n.path)),other=selected.filter(n=>!cited.has(n.path));
+  const arrange=(list:typeof selected,rx:number,ry:number)=>list.map((n,i)=>{
+    const angle=-Math.PI/2+(2*Math.PI*i)/Math.max(1,list.length);
+    return {...n,x:240+rx*Math.cos(angle),y:140+ry*Math.sin(angle)};
+  });
+  return [...(used.length===1?[{...used[0],x:240,y:136}]:arrange(used,124,65)),...arrange(other,192,104)];
+}
+function KnowledgeGraph({graph,cited,selected,onSelect,text,expanded,onExpand,proposal}:{graph:WikiGraph;cited:Set<string>;selected:string|null;onSelect:(path:string)=>void;text:Text;expanded:boolean;onExpand:()=>void;proposal:WikiDraft|null}){
+  // A proposal gets a distinct ephemeral node; saved Markdown is a real node.
+  const paths=proposal?.links.map(link=>link.path)||[];
+  const data=proposal?{nodes:[...graph.nodes,{path:'proposal',title:proposal.title}],edges:[...graph.edges,...paths.map(to=>({from:'proposal',to}))]}:graph;
+  const nodes=positions(data,cited,expanded);
+  const mapped=new Map(nodes.map(n=>[n.path,n]));
+  return <section className={'wiki-graph'+(expanded?' expanded':'')} aria-label={text.graph}>
+    <div className="wiki-graph-head"><div><strong>{text.graph}</strong><small>{text.near}</small></div><button data-control="wiki-graph-expand" type="button" onClick={onExpand}>{expanded?text.collapse:text.expand} ↗</button></div>
+    {nodes.length?<svg viewBox="0 0 480 280" role="group" aria-label={text.graph}>
+      {data.edges.map((edge,i)=>{
+        const a=mapped.get(edge.from),b=mapped.get(edge.to);if(!a||!b)return null;
+        const active=cited.has(edge.from)&&cited.has(edge.to),proposed=edge.from==='proposal';
+        return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y} className={active?'wiki-edge active':proposed?'wiki-edge proposed':'wiki-edge'}/>;
+      })}
+      {nodes.map(n=>{
+        const lit=cited.has(n.path),proposalNode=n.path==='proposal',focused=selected===n.path;
+        return <g data-control="wiki-graph-node" key={n.path} tabIndex={0} role="button" aria-label={(proposalNode?text.pending:lit?text.cited:text.neighbor)+': '+n.title} aria-pressed={focused} className={'wiki-node'+(lit?' lit':'')+(focused?' selected':'')+(proposalNode?' proposed':'')} transform={'translate('+n.x+' '+n.y+')'} onClick={()=>onSelect(n.path)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();onSelect(n.path);}}}>
+          <title>{n.title}</title><circle className="wiki-halo" r={lit||proposalNode?20:12}/><circle className="wiki-node-core" r={lit||proposalNode?8:4}/>
+          {(lit||proposalNode)&&<path className="wiki-star" d="M 0 -12 L 3 -3 L 12 0 L 3 3 L 0 12 L -3 3 L -12 0 L -3 -3 Z"/>}
+          <text y={lit||proposalNode?27:17} textAnchor="middle">{n.title.length>18?n.title.slice(0,17)+'…':n.title}</text>
+        </g>;
+      })}
+    </svg>:<div className="wiki-graph-empty">{text.nothing}</div>}
+    <div className="wiki-legend"><span>✦ {text.cited}</span><span>● {text.neighbor}</span><span>━ {text.edge}</span></div>
+  </section>;
+}
+function Proposal({turn,draft,text,busy,onSave,onRead}:{turn:WikiTurn;draft:WikiDraft;text:Text;busy:boolean;onSave:(draft:WikiDraft)=>void;onRead:(path:string)=>void}){
+  const [editing,setEditing]=useState(false);
+  const [value,setValue]=useState(draft);
+  useEffect(()=>setValue(draft),[draft]);
+  return <section className="wiki-proposal">
+    <small>{turn.savedPath?text.saved:text.proposal}</small>
+    {editing?<><input data-control="wiki-draft-title" aria-label="Title" value={value.title} maxLength={200} onChange={e=>setValue(v=>({...v,title:e.target.value}))}/><textarea data-control="wiki-draft-body" aria-label="Knowledge body" value={value.body} maxLength={20000} onChange={e=>setValue(v=>({...v,body:e.target.value}))}/></>:<><h3>{value.title}</h3><AIContent>{value.body}</AIContent></>}
+    <strong>{text.links}</strong>
+    <div className="wiki-chips">{value.links.length?value.links.map(link=><button data-control="wiki-proposal-link" key={link.path} type="button" onClick={()=>onRead(link.path)}>↗ {link.title}</button>):<span>{text.noLinks}</span>}</div>
+    <div className="wiki-preserve">{turn.savedPath||text.preserve}</div>
+    {!turn.savedPath&&<footer><button data-control="wiki-draft-edit" onClick={()=>setEditing(v=>!v)} disabled={busy}>{editing?text.close:text.edit}</button><button data-control="wiki-draft-save" className="wiki-primary" disabled={busy||!value.title.trim()||!value.body.trim()} onClick={()=>onSave(value)}>{busy?text.saving:text.save}</button></footer>}
+  </section>;
+}
+function WikiChat({active,onKnowledgeSaved}:{active:boolean;onKnowledgeSaved:()=>void}){
+  const text=useCopy(),vaultText=useVaultText();
+  const [sessions,setSessions]=useState<WikiSession[]>([]),[session,setSession]=useState<string>(()=>crypto.randomUUID());
+  const [turns,setTurns]=useState<WikiTurn[]>([]),[focus,setFocus]=useState<string|null>(null),[input,setInput]=useState(''),[mode,setMode]=useState<Mode>('ask');
+  const [progress,setProgress]=useState<WikiProgress[]>([]);
+  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[saving,setSaving]=useState<string|null>(null),[error,setError]=useState(''),[history,setHistory]=useState(false);
+  const [selected,setSelected]=useState<string|null>(null),[document,setDocument]=useState<VaultDocument|null>(null),[docError,setDocError]=useState(false),[notes,setNotes]=useState<VaultNote[]>([]);
+  const [expanded,setExpanded]=useState(false),[mobileGraph,setMobileGraph]=useState(false);
+  const [initialized,setInitialized]=useState(false);const [retryId,setRetryId]=useState<string|null>(null);
+  const viewport=useRef<HTMLDivElement>(null);const sourcePane=useRef<HTMLDivElement>(null);
+  const current=turns.find(t=>t.id===focus)??turns.at(-1);
+  const citations=current?.result.citations??[];const selectedCitation=citations.find(ref=>ref.path===selected);
+  const cited=new Set(citations.map(c=>c.path));if(current?.savedPath)cited.add(current.savedPath);
+  const graph=current?.result.graph??{nodes:[],edges:[]};
+  const proposal=current?.savedPath?null:current?.result.draft??null;
+  const activate=useCallback((turn:WikiTurn|null,path?:string)=>{
+    setFocus(turn?.id??null);setSelected(path??(turn?.result.draft&&!turn.savedPath?'proposal':turn?.result.citations[0]?.path??null));
+  },[]);
+  const reloadSessions=useCallback(async()=>{const value=await wikiClient.sessions();setSessions(value.sessions);return value.sessions;},[]);
+  const openSession=useCallback(async(id:string)=>{
+    setLoading(true);setError('');setHistory(false);
+    try{const result=await wikiClient.turns(id);setSession(id);setTurns(result.turns);setInput('');setRetryId(null);activate(result.turns.at(-1)??null);}
+    catch(e){setError(String(e));}finally{setLoading(false);}
+  },[activate]);
+  useEffect(()=>{if(!active||initialized)return;setInitialized(true);setLoading(true);void reloadSessions().then(s=>s[0]?openSession(s[0].id):undefined).catch(e=>setError(String(e))).finally(()=>setLoading(false));void vaultClient.browse().then(v=>setNotes(v.notes)).catch(()=>{});},[active,initialized,openSession,reloadSessions]);
+  useEffect(()=>{
+    let cancelled=false;setDocument(null);setDocError(false);
+    if(!selected||selected==='proposal')return;
+    void vaultClient.read(selected).then(v=>{if(!cancelled)setDocument(v)}).catch(()=>{if(!cancelled)setDocError(true);});
+    return()=>{cancelled=true;};
+  },[selected]);
+  useEffect(()=>{viewport.current?.scrollTo?.({top:viewport.current.scrollHeight,behavior:'instant'});},[turns.length,busy,progress.length]);
+  useEffect(()=>{
+    if(!document||!selectedCitation?.quote)return;
+    const elements=sourcePane.current?.querySelectorAll<HTMLElement>('.vault-markdown p,.vault-markdown li,.vault-markdown blockquote,.vault-markdown pre');
+    for(const element of Array.from(elements??[]))element.classList.remove('wiki-quote-highlight');
+    const matching=Array.from(elements??[]).find(el=>el.textContent?.includes(selectedCitation.quote!));
+    if(matching){matching.classList.add('wiki-quote-highlight');matching.scrollIntoView?.({block:'nearest'});}
+  },[document,selectedCitation]);
+  function newChat(){setSession(crypto.randomUUID());setTurns([]);setInput('');setMode('ask');setError('');setHistory(false);setRetryId(null);activate(null);}
+  async function send(){
+    if(busy||loading||!input.trim())return;
+    const message=input.trim(),id=retryId??crypto.randomUUID();
+    setBusy(true);setProgress([]);setError('');setRetryId(id);
+    try{
+      const turn=await wikiClient.turn(session,id,message,mode,event=>setProgress(v=>[...v,event]));
+      setTurns(prev=>[...prev.filter(t=>t.id!==turn.id),turn]);setInput('');setRetryId(null);setMode('ask');activate(turn);
+      void reloadSessions().catch(()=>{});
+    }catch(e){setError(String(e));}finally{setBusy(false);}
+  }
+  async function save(turn:WikiTurn,draft:WikiDraft){
+    setSaving(turn.id);setError('');
+    try{
+      const result=await wikiClient.save(turn.id,draft);
+      const updated={...turn,result:result.result,savedPath:result.path};
+      setTurns(prev=>prev.map(t=>t.id===turn.id?updated:t));activate(updated,result.path);onKnowledgeSaved();if(!result.indexed)setError(text.indexWarning);
+      void vaultClient.browse().then(v=>setNotes(v.notes)).catch(()=>{});
+    }catch(e){setError(String(e));}finally{setSaving(null);}
+  }
+  const describeProgress=(event:WikiProgress)=>{
+    if(event.stage==='agent')return (event.round??0)>1?text.returning:text.reasoning;
+    if(event.stage==='final')return text.finalizing;
+    if(event.stage==='tool_result'&&event.tool==='search_wiki'&&event.summary?.documents!=null)return event.summary.documents+' '+text.found+(event.images?' · '+text.image+' ('+event.images+')':'');
+    if(event.stage==='tool_result')return null;
+    return event.tool==='search_wiki'?text.searching:event.tool==='read_image'?text.image:text.reading;
+  };
+  const steps=progress.map(describeProgress).filter((s):s is string=>!!s);
+  const title=sessions.find(s=>s.id===session)?.title??turns[0]?.user??text.newTitle;
+  const read=(path:string)=>{setSelected(path);setMobileGraph(true);setExpanded(false);};
+  return <div className={'wiki-workspace'+(mobileGraph?' wiki-show-context':'')+(expanded?' wiki-graph-expanded':'')}>
+    <section className="wiki-conversation">
+      <div className="wiki-conversation-head">
+        <div className="wiki-title"><strong>{title}</strong><small>{text.chat}</small></div>
+        <div className="wiki-actions"><button data-control="wiki-history" onClick={()=>setHistory(v=>!v)} aria-expanded={history} disabled={busy||loading||!!saving}>{text.history}</button><button data-control="wiki-new" onClick={newChat} disabled={busy||loading||!!saving}>{text.newChat}</button><button data-control="wiki-context-open" className="wiki-context-toggle" onClick={()=>setMobileGraph(true)}>{text.showGraph}</button></div>
+        {history&&<div className="wiki-history" role="list">{sessions.length?sessions.map(s=><button data-control="wiki-history-open" key={s.id} onClick={()=>void openSession(s.id)}>{s.title}<small>{s.updatedAt.slice(0,10)}</small></button>):<p>{text.noHistory}</p>}</div>}
+      </div>
+      <div className="wiki-messages" ref={viewport}>
+        {loading?<p role="status">{text.loading}</p>:!turns.length&&!busy&&<div className="wiki-empty"><span>✦</span><h2>{text.empty}</h2><p>{text.hint}</p></div>}
+        {turns.map(turn=><article key={turn.id} className={'wiki-turn'+(current?.id===turn.id?' active':'')}>
+          <div className="wiki-user">{turn.user}</div>
+          <div className="wiki-answer-head"><strong>✦ Wiki AI</strong><button data-control="wiki-answer-select" aria-pressed={current?.id===turn.id} onClick={()=>activate(turn)}>{turn.result.citations.length} {text.refs} ↗</button></div>
+          {turn.result.queries.length>0&&<details data-control="wiki-query-trace" className="wiki-query-trace"><summary>{text.query} · {turn.result.queries.length}</summary><div>{turn.result.queries.map(q=><span key={q}>{q}</span>)}</div></details>}
+          <AIContent citationIds={turn.result.citations.map(c=>c.id)} onCitation={id=>{const c=turn.result.citations.find(c=>c.id===id);if(c){activate(turn,c.path);setMobileGraph(true);}}}>{turn.result.answer}</AIContent>
+          {turn.result.citations.length>0&&<div className="wiki-citations"><small>{text.refs}</small><div className="wiki-chips">{turn.result.citations.map(c=><button data-control="wiki-citation-open" key={c.id} className={current?.id===turn.id&&selected===c.path?'selected':''} onClick={()=>{activate(turn,c.path);setMobileGraph(true);}}>{c.id} · {c.title}</button>)}</div></div>}
+          {turn.result.draft&&<Proposal turn={turn} draft={turn.result.draft} text={text} busy={!!saving||busy} onSave={d=>void save(turn,d)} onRead={path=>{activate(turn,path);setMobileGraph(true);}}/>}
+        </article>)}
+        {busy&&<div className="wiki-turn"><div className="wiki-user">{input}</div><div role="status" className="wiki-busy">{steps.length?<ol className="wiki-progress-steps">{steps.map((step,i)=><li key={i} className={i===steps.length-1?"current":""}>{i===steps.length-1?"✦":"✓"} {step}</li>)}</ol>:<p>✦ {text.busy}</p>}</div></div>}
+        {error&&<div className="wiki-error" role="alert"><strong>{text.error}</strong><p>{error}</p><button data-control="wiki-error-close" onClick={()=>setError('')}>{text.close}</button></div>}
+      </div>
+      <form className="wiki-composer" onSubmit={e=>{e.preventDefault();void send();}}>
+        <textarea data-control="wiki-input" aria-label={text.placeholder} placeholder={text.placeholder} value={input} disabled={busy||loading} maxLength={20000} onChange={e=>{setInput(e.target.value);setRetryId(null)}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();void send();}}}/>
+        <div><button data-control="wiki-mode" type="button" className={mode==='add'?'selected':''} aria-pressed={mode==='add'} onClick={()=>setMode(v=>v==='ask'?'add':'ask')} disabled={busy}>{text.add}</button><small>{text.ask}</small><button data-control="wiki-send" className="wiki-primary" type="submit" disabled={busy||loading||!input.trim()} aria-label={text.send}>↑</button></div>
+      </form>
+    </section>
+    <aside className="wiki-context">
+      <button data-control="wiki-context-back" className="wiki-mobile-back" onClick={()=>setMobileGraph(false)}>{text.hideGraph}</button>
+      <KnowledgeGraph graph={graph} cited={cited} selected={selected} onSelect={read} text={text} expanded={expanded} onExpand={()=>setExpanded(v=>!v)} proposal={proposal}/>
+      {selected&&<section className="wiki-source" ref={sourcePane}>
+        <header><strong>{selected==='proposal'?text.proposal:text.refs}</strong><button data-control="wiki-source-close" onClick={()=>{setSelected(null);setDocument(null);}} aria-label={text.close}>×</button></header>
+        {selected==='proposal'&&proposal?<><h2>{proposal.title}</h2><AIContent>{proposal.body}</AIContent><div className="wiki-chips">{proposal.links.map(l=><button data-control="wiki-draft-link" key={l.path} onClick={()=>read(l.path)}>↗ {l.title}</button>)}</div></>:<>
+          <small className="wiki-path">{selected}</small>
+          {selectedCitation?.quote&&<div className="wiki-quote"><small>{text.citation}</small><p>{selectedCitation.quote}</p></div>}
+          {docError?<p role="alert">{text.unavailable}</p>:document?<><small>{text.original}</small>
+            {selectedCitation&&document.source_hash&&selectedCitation.revision!==document.source_hash&&<p className="wiki-warning">{text.changed}</p>}
+            {selectedCitation?.images?.map(image=><VaultMarkdown key={image.id} path={selected} notes={notes} text={vaultText} onNavigate={read} markdown={'!['+image.alt.replaceAll('[','').replaceAll(']','')+']('+image.target+')'}/>)}
+            <VaultMarkdown markdown={document.markdown} path={selected} notes={notes} onNavigate={read} text={vaultText}/>
+          </>:<p role="status">{vaultText.loading}</p>}
+        </>}
+      </section>}
+    </aside>
+  </div>;
+}

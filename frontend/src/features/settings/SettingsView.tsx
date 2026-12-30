@@ -22,6 +22,7 @@ const advancedTasks = [
   ['completion_report', 'Completion report'],
   ['lineage_inference', 'Lineage interpretation'],
   ['problem_enrichment', 'Problem enrichment'],
+  ['wiki_chat', 'Wiki AI chat'],
 ] as const;
 
 export function SettingsView({ active }: { active: boolean }) {
@@ -159,7 +160,7 @@ export function SettingsView({ active }: { active: boolean }) {
               <summary title="Choose which AI tasks use the advanced model instead of the default model.">Advanced options <small>ⓘ</small></summary>
               <p className="meta">Enabled tasks use the advanced model. If it is blank, they safely use the default model.</p>
               <div id="advanced-task-options">
-                {advancedTasks.map(([task, label]) => <label key={task}><input type="checkbox" data-control={`provider-advanced-${task}`} data-advanced-task={task} /> {label}</label>)}
+                {advancedTasks.map(([task, label]) => <label key={task}><input type="checkbox" data-control={`provider-advanced-${task}`} data-advanced-task={task} /> {task === 'wiki_chat' && ko ? 'Wiki AI 대화' : label}</label>)}
               </div>
             </details>
           </fieldset>

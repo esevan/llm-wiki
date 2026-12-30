@@ -87,6 +87,9 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   if (method === 'PUT' && path === '/settings/profile') return { name: 'settings.profile.save', input: body };
   if (method === 'GET' && path === '/settings/codex-home') return { name: 'settings.codex_home.get', input: {} };
   if (method === 'PUT' && path === '/settings/codex-home') return { name: 'settings.codex_home.save', input: body };
+  if (method === 'GET' && path === '/wiki/chats') return { name: 'wiki.list', input: { sessionId: url.searchParams.get('sessionId') } };
+  if (method === 'POST' && path === '/wiki/turn') return { name: 'wiki.turn', input: { ...body, locale } };
+  if (method === 'POST' && path === '/wiki/save') return { name: 'wiki.save', input: body };
   if (method === 'GET' && path === '/vault/browse') return { name: 'vault.browse', input: {} };
   if (method === 'GET' && path === '/vault/image') return { name: 'vault.image', input: { path: url.searchParams.get('path') ?? '', source: url.searchParams.get('source') ?? '' } };
   if (method === 'GET' && path === '/search') return { name: 'vault.search', input: { query: url.searchParams.get('q') ?? '', limit: Number(url.searchParams.get('limit') ?? 20), offset: Number(url.searchParams.get('offset') ?? 0), semantic: url.searchParams.get('semantic') === 'true' } };
@@ -269,6 +272,12 @@ export class TauriApplicationClient implements ApplicationClient {
     const operation = operationFor(request);
     if (operation.name === 'conversation.stream') return this.streamConversation(operation, request.signal);
     if (operation.name === 'jobs.events') return this.streamJobEvents(request.signal);
+    if (operation.name === 'wiki.turn' && request.onProgress) {
+      const progress = new Channel<unknown>();
+      progress.onmessage = request.onProgress;
+      const response = await invoke<NativeResponse>('wiki_chat_command', { operation, progress });
+      return applicationResponse(response);
+    }
     const response = await invoke<NativeResponse>(commandFor(operation), { operation });
     if (request.signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError');
     return applicationResponse(response);

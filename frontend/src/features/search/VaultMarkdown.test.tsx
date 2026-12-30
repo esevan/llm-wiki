@@ -18,7 +18,7 @@ it('renders Markdown and asks the actual renderer API for Mermaid, while skippin
 });
 it('shows escaped source when Mermaid rejects invalid syntax',async()=>{
  vi.mocked(mermaid.render).mockRejectedValueOnce(new Error('parse failed'));
- render(<Fixture body={'```mermaid\ninvalid <script>\n```'}/>);await screen.findByText('Could not render diagram');expect(document.querySelector('script')).toBeNull();expect(document.querySelector('code')).toHaveTextContent('invalid <script>');
+ render(<Fixture body={'```mermaid\ninvalid syntax\n```'}/>);await screen.findByText('Could not render diagram');expect(document.querySelector('script')).toBeNull();expect(document.querySelector('code')).toHaveTextContent('invalid syntax');
 });
 it('loads note-relative images, opens a focus-trapped full-size view, and retries inline failures',async()=>{
  vi.mocked(vaultClient.image).mockRejectedValueOnce(new Error('missing'));

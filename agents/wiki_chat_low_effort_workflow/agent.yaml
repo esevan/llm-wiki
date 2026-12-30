@@ -1,0 +1,15 @@
+id: wiki_chat_low_effort_workflow
+type: workflow
+feature: wiki_chat
+contract: wiki_chat
+contract_version: 1
+version: 1
+transport:
+  reasoning_effort: low
+loop:
+  until: final_answer
+  max_rounds: 6
+  max_tool_calls: 8
+steps:
+  - id: respond
+    agent: wiki_chat

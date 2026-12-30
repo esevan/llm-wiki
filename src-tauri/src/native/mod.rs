@@ -34,6 +34,7 @@ pub(crate) mod task_journey;
 pub(crate) mod task_publication_status;
 pub(crate) mod vault;
 mod vault_navigation;
+mod wiki_chat;
 pub(crate) mod work_tracking;
 pub(crate) mod work_tracking_projector;
 mod workbench;
@@ -419,6 +420,12 @@ impl NativeApplication {
         }
     }
 
+    pub async fn execute_wiki_progress(&self, operation: NativeOperation, progress: &mut (dyn FnMut(Value)+Send)) -> NativeResponse {
+        if let Some(response)=self.recovery_block(){return response;}
+        if operation.name!="wiki.turn" {return NativeResponse{status:400,body:json!({"detail":"Unsupported progress operation"})};}
+        wiki_chat::execute_with_progress(self,&operation.name,&operation.input,progress).await
+    }
+
     pub async fn execute_workflow(&self, operation: NativeOperation) -> NativeResponse {
         if let Some(response) = self
             .recovery_block()
@@ -427,6 +434,7 @@ impl NativeApplication {
             return response;
         }
         match operation.name.as_str() {
+            "wiki.list" | "wiki.turn" | "wiki.save" => return wiki_chat::execute(self, &operation.name, &operation.input).await,
             "notepad.save" => return notepad::save(self, operation.input).await,
             "notepad.list" => return notepad::list(self, &operation.input),
             "notepad.open" => return notepad::open(self, &operation.input),

@@ -4308,3 +4308,64 @@ operations:
           - sections
           - reviewNotes
         additionalProperties: true
+  wiki_chat:
+    version: 1
+    input:
+      format: context
+      schema:
+        type: object
+        properties:
+          context:
+            type: object
+            properties:
+              message: {type: string, minLength: 1, maxLength: 20000}
+              mode: {type: string, enum: [ask, add]}
+              locale: {type: string}
+              history:
+                type: array
+                maxItems: 12
+                items:
+                  type: object
+                  properties:
+                    user: {type: string}
+                    answer: {type: string}
+                  required: [user, answer]
+                  additionalProperties: false
+            required: [message, mode, locale, history]
+            additionalProperties: false
+        required: [context]
+        additionalProperties: false
+    output:
+      format: json_object
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          answer: {type: string, minLength: 1, maxLength: 40000}
+          citations:
+            type: array
+            maxItems: 16
+            items:
+              type: object
+              properties:
+                sourceId: {type: string}
+                quote: {type: string, maxLength: 1000}
+                imageIds:
+                  type: array
+                  maxItems: 4
+                  items: {type: string}
+              required: [sourceId, quote, imageIds]
+              additionalProperties: false
+          draft:
+            type: object
+            properties:
+              title: {type: string, maxLength: 200}
+              body: {type: string, maxLength: 20000}
+              linkIds:
+                type: array
+                maxItems: 12
+                items: {type: string}
+            required: [title, body, linkIds]
+            additionalProperties: false
+        required: [answer, citations, draft]
+        additionalProperties: false

@@ -9,6 +9,9 @@ can become a Task directly; refinement and Problem approval are not mandatory ga
 Task details and refinement dialogs expand with the window, keeping outer gutters and scrollable content. Refinement uses separate preview and conversation panes on wide windows; narrow or short windows use a single scroll flow so the composer and actions remain reachable. Problem refinement also grows with the window, and proposal editing offers a wider reading and editing area. Small confirmation dialogs keep their compact size.
 
 
+
+Completed AI answers in refinement and Explore use the same Markdown reader as Knowledge and execution reports. It supports headings, lists, tables, code fences, Mermaid and safe static SVG. Diagrams can be enlarged by clicking them or the enlargement control, closed with another click, the close button or Escape, and inspected as escaped source. The in-progress answer remains plain text until the presentation completes; user messages and editable fields retain their original text.
+
 ## Images in Capture and refinement
 
 Capture and refinement messages accept multiple images per entry, using **Attach image** or pasting

@@ -1,0 +1,44 @@
+.ai-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.ai-content > :first-child { margin-top: 0; }
+.ai-content > :last-child { margin-bottom: 0; }
+.ai-content :is(h1,h2,h3,h4,h5,h6) { line-height: 1.35; margin: 1.25em 0 .5em; }
+.ai-content h1 { font-size: 1.5em; }
+.ai-content h2 { font-size: 1.25em; }
+.ai-content p { white-space: normal; font-size: inherit; line-height: inherit; }
+.ai-content :is(ul,ol) { padding-inline-start: var(--space-5); }
+.ai-content table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.ai-content :is(th,td) { padding: var(--space-2); border: var(--border-default); text-align: start; }
+.ai-content pre { max-width: 100%; overflow: auto; padding: var(--space-3); border-radius: var(--radius-control); background: var(--color-bg-muted); white-space: pre; font: 400 var(--font-size-sm)/1.55 var(--font-family-mono); }
+.ai-content code { font-family: var(--font-family-mono); }
+.ai-content :not(pre)>code { padding: 1px 4px; border-radius: 4px; background: var(--color-bg-neutral); }
+.ai-content blockquote { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border-inline-start: 3px solid var(--color-border-accent); color: var(--color-text-secondary); }
+.ai-content a { color: var(--color-accent-strong); text-decoration: underline; }
+.ai-content .vault-diagram { margin: var(--space-4) 0; }
+.ai-content .vault-diagram-scroll { padding: var(--space-3); min-height: 0; }
+.ai-content .vault-diagram-scroll svg { min-width: 320px; }
+.vault-diagram-scroll { cursor: zoom-in; }
+.vault-diagram-scroll img { display: block; max-width: 100%; height: auto; margin: auto; }
+.vault-diagram-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
+.vault-diagram figcaption.vault-diagram-actions { padding: 0; margin: 0; }
+.vault-diagram .vault-diagram-actions button { padding: var(--space-2) var(--space-3); border: var(--border-default); border-radius: var(--radius-control); background: var(--color-bg-surface); color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }
+.vault-diagram .vault-diagram-actions button:hover { background: var(--color-bg-neutral); }
+.vault-diagram .vault-diagram-actions button:focus-visible { outline: var(--focus-ring); }
+.vault-diagram details summary { position: static; padding: var(--space-2) 0; background: transparent; }
+.vault-diagram details pre { background: var(--color-bg-muted); color: var(--color-text-primary); }
+dialog.ai-diagram-dialog { width: fit-content; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow: auto; padding: var(--space-4); border: var(--border-default); border-radius: var(--radius-card); background: var(--color-bg-surface); color: var(--color-text-primary); }
+.ai-diagram-dialog::backdrop { background: var(--color-overlay-ink); }
+.ai-diagram-dialog button { display: block; margin: 0 0 var(--space-3) auto; }
+.ai-diagram-dialog img { display: block; max-width: none; min-width: min(480px, 78vw); width: auto; height: auto; margin: auto; cursor: zoom-out; }
+.refinement-panel .message .ai-content { margin-top: var(--space-2); }
+.refinement-panel .message .ai-content strong { display: inline; font-size: inherit; }
+.refinement-panel .message .ai-content p { white-space: normal; }
+#chat-log .ai-content strong { display: inline; font-size: inherit; }
+#chat-log .ai-content p { white-space: normal; }
+
+.reference-aware-fields dd .ai-content, .proposal-fields dd .ai-content { white-space: normal; }
+.work-log-execution-summary .knowledge-markdown, .work-log-image-summary .knowledge-markdown { padding: 0; }
+.ai-content .ai-inline-citation{display:inline;padding:1px 5px;border:1px solid #c5dedd;background:var(--color-accent-teal-subtle);color:var(--color-accent-teal);border-radius:5px;font:inherit;font-size:.85em;cursor:pointer;vertical-align:baseline}

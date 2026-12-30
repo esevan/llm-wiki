@@ -815,7 +815,7 @@ describe("Refinement panel", () => {
       expect(Array.from(document.querySelectorAll('.refinement-messages [aria-hidden="true"]')).some(element => element.textContent === answer)).toBe(false);
       await act(async () => { await vi.advanceTimersByTimeAsync(700); });
       await act(async () => { await vi.advanceTimersByTimeAsync(2_500); });
-      expect(Array.from(document.querySelectorAll('.refinement-messages [aria-hidden="true"]')).some(element => element.textContent === answer)).toBe(true);
+      expect(screen.getByText(answer).closest('.ai-content')).toBeVisible();
     } finally {
       vi.useRealTimers();
     }

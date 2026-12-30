@@ -245,6 +245,7 @@ const TASKS: &[(&str, bool)] = &[
     ("lineage_inference", true),
     ("problem_enrichment", false),
     ("knowledge_translation", false),
+    ("wiki_chat", true),
 ];
 
 fn read_disk(path: &Path) -> Result<AppSettings, String> {

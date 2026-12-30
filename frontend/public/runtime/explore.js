@@ -30,8 +30,9 @@ $('#chat-form').onsubmit=async event=>{
   log.insertAdjacentHTML('beforeend','<article class="result"><small>YOU</small><p>'+esc(message)+'</p></article><article class="result"><small>LLM WIKI</small><div class="thinking"><i></i><i></i><i></i><span>Thinking through this…</span></div><p></p></article>');
   const answerCard=log.lastElementChild,answer=answerCard.querySelector('p'),thinking=answerCard.querySelector('.thinking');
   log.scrollTop=log.scrollHeight;$('#chat-message').value='';send.disabled=true;$('#chat-form').dataset.sending='true';
-  const readyMessage='✅ Ready. Your AI refinement is ready to review.';let raw='',pending='',animating=false,chatSucceeded=false,readinessProbe='';
-  const reveal=()=>{if(!pending){animating=false;return}const pace=document.hidden?pending.length:pending.length>60?3:1;raw+=pending.slice(0,pace);pending=pending.slice(pace);answer.textContent=cleanChatText(raw);log.scrollTop=log.scrollHeight;setTimeout(reveal,18)};
+  const readyMessage='✅ Ready. Your AI refinement is ready to review.';let raw='',pending='',animating=false,chatSucceeded=false,readinessProbe='',rendered=false;
+  const finalize=()=>{if(!chatSucceeded||rendered||pending||animating||!raw||!answer.isConnected)return;rendered=true;const host=document.createElement('div');host.setAttribute('data-user-content','');host.textContent=raw;answer.replaceWith(host);window.dispatchEvent(new CustomEvent('llm-wiki:chat-answer-render',{detail:{host,markdown:raw}}));log.scrollTop=log.scrollHeight};
+  const reveal=()=>{if(!pending){animating=false;finalize();return}const pace=document.hidden?pending.length:pending.length>60?3:1;raw+=pending.slice(0,pace);pending=pending.slice(pace);answer.textContent=cleanChatText(raw);log.scrollTop=log.scrollHeight;setTimeout(reveal,18)};
   const queue=text=>{pending+=text;if(!animating){animating=true;reveal()}};
   const queueChatText=text=>{if(readinessProbe===null){queue(text);return}readinessProbe+=text;if(readyMessage.startsWith(readinessProbe)){if(readinessProbe===readyMessage)readinessProbe=null;return}queue(readinessProbe);readinessProbe=null};
   try{
@@ -48,7 +49,7 @@ $('#chat-form').onsubmit=async event=>{
         if(line.startsWith('data: ')){
           const value=line.slice(6);
           if(eventName==='error')streamError=value;
-          else if(eventName!=='done'){if(!started){thinking.remove();started=true}queueChatText(value)}
+          else if(eventName!=='done'){if(!started){thinking.remove();started=true}const delta=eventName==='markdown_delta'?JSON.parse(value):value;if(typeof delta!=='string')throw Error('Invalid conversation delta');queueChatText(delta)}
         }
         if(line==='')eventName='message';
       }
@@ -56,11 +57,11 @@ $('#chat-form').onsubmit=async event=>{
     if(streamError)throw Error(streamError);
     if(readinessProbe!==null&&readinessProbe)queue(readinessProbe);
     chatSucceeded=true;if(window.offerTrackedCheckpoint)window.offerTrackedCheckpoint(message,raw+pending,target);
-  }catch(error){thinking.remove();answer.textContent='Explore failed: '+error.message}
+  }catch(error){pending='';thinking.remove();answer.textContent='Explore failed: '+error.message}
   finally{
     if(thinking.isConnected)thinking.remove();
     if(readinessProbe===null&&!raw&&!pending)answerCard.remove();
     if(chatSucceeded&&((target.mode==='refine'&&(target.type==='problems'||target.type==='features'))||(target.mode==='next'&&(target.type==='captures'||target.type==='problems')))&&chatTargetMatches(target))void startBackgroundRefinement(target);
-    send.disabled=false;$('#chat-form').dataset.sending='false';log.scrollTop=log.scrollHeight;
+    finalize();send.disabled=false;$('#chat-form').dataset.sending='false';log.scrollTop=log.scrollHeight;
   }
 }

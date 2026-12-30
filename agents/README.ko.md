@@ -105,12 +105,36 @@ Knowledge 작성, 보고서 Task 작성·검증, 보고서 생성입니다.
 임의의 중첩/병렬 그래프 실행은 지원하지 않습니다.
 영속화 및 출처 규칙은 [Workflow Foundation](../docs/features/workflow-foundation.ko.md)을 참조하세요.
 
+### 제한된 Tool Loop
+
+Tool을 쓰는 Agent는 `agent.yaml`에 사용할 Tool 목록을 선언합니다.
+Tool 입력 계약은 [wiki-tool-contracts.yaml](../wiki-tool-contracts.yaml)에 있습니다.
+Controller가 인자를 검사하고 native Tool을 실행해 결과를 다시 Agent에
+전달하며, 최종 출력 계약을 검사합니다. 순환 없는 DAG와 별도로 Workflow의
+반복 한도를 선언합니다.
+
+```yaml
+loop:
+  until: final_answer
+  max_rounds: 6
+  max_tool_calls: 8
+transport:
+  reasoning_effort: low
+```
+
+최대 횟수이며 실제로 항상 반복하는 횟수는 아닙니다. 진행 상태는 실행된
+Tool 이벤트만 표시하며 내부 추론 내용은 표시하지 않습니다.
+기본 Wiki는 `wiki_chat_low_effort_workflow`를 사용합니다. 프로파일에서
+`wiki_chat: wiki_chat_workflow`로 변경하면 제공업체 기본 추론량을 사용합니다.
+모델 추론량과 Workflow 반복 한도는 별도 제어입니다. Wiki Tool은 읽기 전용이며
+새 문서 쓰기는 사용자 승인 후 native가 수행합니다.
+
 ## 라우팅 프로필
 
 [agents.conf](../agents.conf) 버전 4에서는 프로필마다 별도 파일을 import합니다.
-각 프로필은 사용자 관점의 AI 기능 13개를 선택하며 상속받는 프로필은 달라지는 기능만
+각 프로필은 사용자 관점의 AI 기능 14개를 선택하며 상속받는 프로필은 달라지는 기능만
 재정의할 수 있습니다. 기본 프로필은 모든 기능에 Workflow Agent를 연결합니다.
-내부 논리 작업 계약 53개는 구현 인터페이스이며 프로필 설정 키는 아닙니다.
+내부 논리 작업 계약 54개는 구현 인터페이스이며 프로필 설정 키는 아닙니다.
 공개 기능 밖의 native 보조 경로는 기존 내장 구현을 사용합니다.
 
 ```yaml

@@ -1,0 +1,22 @@
+export interface WikiReference { id:string; path:string; title:string; revision:string; quote?:string; images?:{id:string;target:string;alt:string}[] }
+export interface WikiGraph { nodes:{path:string;title:string}[]; edges:{from:string;to:string}[] }
+export interface WikiDraft { title:string; body:string; links:WikiReference[] }
+export interface WikiResult { answer:string; citations:WikiReference[]; queries:string[]; draft:WikiDraft|null; graph:WikiGraph }
+export interface WikiTurn { id:string; user:string; createdAt:string; result:WikiResult; savedPath:string|null }
+export interface WikiSession { id:string; title:string; updatedAt:string }
+export interface WikiProgress {stage:"agent"|"tool_call"|"tool_result"|"final";tool?:string;summary?:{documents?:number};images?:number;ok?:boolean;round?:number}
+async function request<T>(path:string,body?:unknown,onProgress?:(event:WikiProgress)=>void):Promise<T>{
+  const response=await window.llmWikiApplication.request({path,...(onProgress?{onProgress:(event:unknown)=>onProgress(event as WikiProgress)}:{}),...(body!==undefined?{method:'POST',body:JSON.stringify(body),headers:{'x-llm-wiki-locale':document.documentElement.lang.startsWith('ko')?'ko':'en'}}:{})});
+  if(!response.ok){
+    let detail='Wiki request failed';
+    try { detail=(await response.json<{detail?:string}>()).detail||detail; } catch { /* transport error */ }
+    throw new Error(detail);
+  }
+  return response.json<T>();
+}
+export const wikiClient={
+  sessions:()=>request<{sessions:WikiSession[]}>('/wiki/chats'),
+  turns:(sessionId:string)=>request<{turns:WikiTurn[]}>('/wiki/chats?sessionId='+encodeURIComponent(sessionId)),
+  turn:(sessionId:string,turnId:string,message:string,mode:'ask'|'add',onProgress?:(event:WikiProgress)=>void)=>request<WikiTurn>('/wiki/turn',{sessionId,turnId,message,mode},onProgress),
+  save:(turnId:string,draft:WikiDraft)=>request<{path:string;result:WikiResult;indexed:boolean}>('/wiki/save',{turnId,title:draft.title,body:draft.body}),
+};

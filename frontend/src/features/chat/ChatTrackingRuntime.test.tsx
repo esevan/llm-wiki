@@ -153,7 +153,7 @@ describe('actual Chat runtime and React decision integration',()=>{
     await waitFor(()=>expect(screen.getByRole('button',{name:'Review saved Knowledge draft'})).toBeVisible());
     fireEvent.click(screen.getByRole('button',{name:'Review saved Knowledge draft'}));
     await waitFor(()=>expect(screen.getByRole('heading',{name:'Exact Knowledge'})).toBeVisible());
-    expect(screen.getByText('# Exact approved body',{selector:'pre'})).toBeInTheDocument();
+    expect(screen.getByRole('heading',{name:'Exact approved body'})).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Publish exact draft'}));
     await waitFor(()=>expect(context.api.mock.calls.some(([path])=>path==='/work-tracking/knowledge/publish/review')).toBe(true));
     const reviewed=context.api.mock.calls.find(([path])=>path==='/work-tracking/knowledge/publish/review');

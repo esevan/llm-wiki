@@ -1,3 +1,5 @@
+import wikiView from '../features/wiki/WikiView.tsx?raw';
+import aiContent from '../components/AIContent.tsx?raw';
 import sidebar from '../app/Sidebar.tsx?raw';
 import chatTracking from '../features/chat/ChatTrackingSurface.tsx?raw';
 import trackingCards from '../features/chat/WorkTrackingCards.tsx?raw';
@@ -51,6 +53,8 @@ import { taskInteractiveManifest } from './interactionCoverageManifest';
 /** Every React source with a shipping control plus every runtime loaded by index.html. */
 export const productionInteractiveSources = new Map<string, string>([
   ['frontend/src/app/Sidebar.tsx', sidebar],
+  ['frontend/src/features/wiki/WikiView.tsx', wikiView],
+  ['frontend/src/components/AIContent.tsx', aiContent],
   ['frontend/src/features/chat/ChatTrackingSurface.tsx', chatTracking],
   ['frontend/src/features/chat/WorkTrackingCards.tsx', trackingCards],
   ['frontend/src/features/compass/CompassView.tsx', compass],

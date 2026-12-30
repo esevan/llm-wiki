@@ -21,6 +21,19 @@ pub(crate) struct TransportOptions {
     pub reasoning_effort: Option<ReasoningEffort>,
 }
 
+/// Repeated tool use is bounded separately from the acyclic step graph.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LoopPolicy {
+    pub until: LoopEnd,
+    pub max_rounds: usize,
+    pub max_tool_calls: usize,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum LoopEnd { FinalAnswer }
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Workflow {
@@ -37,6 +50,8 @@ pub(crate) struct Workflow {
     pub feature: Option<String>,
     #[serde(default)]
     pub transport: TransportOptions,
+    #[serde(default, rename = "loop")]
+    pub tool_loop: Option<LoopPolicy>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -95,14 +110,25 @@ impl Workflow {
         // feature-level transport settings. Reject compound/native workflows
         // rather than accepting a declaration that would be silently ignored.
         if workflow.transport.reasoning_effort.is_some()
-            && (contract.output.format != super::ResponseKind::JsonSchema
+            && ((contract.output.format != super::ResponseKind::JsonSchema && !(contract.output.format == super::ResponseKind::JsonObject && workflow.tool_loop.is_some()))
                 || workflow.steps.len() != 1
                 || !workflow.subworkflows.is_empty()
                 || !matches!(&workflow.steps[0].agent, Some(Some(_)))
                 || workflow.steps[0].when.is_some()
                 || !workflow.steps[0].depends_on.is_empty())
         {
-            return Err("unsupported_workflow_transport: requires a single typed JSON-schema agent".into());
+            return Err("unsupported_workflow_transport: requires a single typed JSON-schema agent or declared tool loop".into());
+        }
+        if let Some(policy) = workflow.tool_loop {
+            if !(2..=12).contains(&policy.max_rounds)
+                || !(1..=24).contains(&policy.max_tool_calls)
+                || contract.output.format != super::ResponseKind::JsonObject
+                || workflow.steps.len() != 1
+                || !workflow.subworkflows.is_empty()
+                || workflow.steps[0].when.is_some()
+                || !workflow.steps[0].depends_on.is_empty()
+                || !matches!(&workflow.steps[0].agent, Some(Some(_)))
+            { return Err("invalid_tool_loop: requires one JSON-object tool agent and bounded limits".into()); }
         }
         let mut ids = HashSet::new();
         for step in &workflow.steps {
@@ -278,6 +304,24 @@ mod tests {
         }
         let unchanged = Workflow::manifest(&graph.replace("transport:\n  reasoning_effort: low\n", "")).unwrap();
         assert_eq!(unchanged.transport, TransportOptions::default());
+    }
+
+    #[test]
+    fn bounded_tool_loop_is_distinct_from_dag_cycles() {
+        let graph=include_str!("../../../agents/wiki_chat_low_effort_workflow/agent.yaml");
+        let workflow=Workflow::manifest(graph).unwrap();
+        assert_eq!(workflow.tool_loop.unwrap().max_rounds,6);
+        assert_eq!(workflow.tool_loop.unwrap().max_tool_calls,8);
+        assert_eq!(workflow.transport.reasoning_effort,Some(ReasoningEffort::Low));
+        for invalid in [
+            graph.replace("max_rounds: 6","max_rounds: 0"),
+            graph.replace("max_tool_calls: 8","max_tool_calls: 999"),
+            graph.replace("until: final_answer","until: forever"),
+            graph.replace("agent: wiki_chat","agent: wiki_chat\n    depends_on: [respond]"),
+            graph.replace("agent: wiki_chat","agent: wiki_chat\n  - id: second\n    agent: wiki_chat"),
+        ] {
+            assert!(Workflow::manifest(&invalid).is_err());
+        }
     }
 
     #[test]

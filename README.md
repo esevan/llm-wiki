@@ -21,7 +21,7 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 
    ![Task Work Log with a manually added delivery confirmation and attached screenshot](docs/features/images/tour-lunch-work.en.jpg)
 4. **Complete the Task.** Record the confirmed delivery times in Review and mark the task complete.
-5. **Archive as Knowledge.** In Review, generate a private Knowledge draft from the completed task. Check how the draft describes the decision, what Codex reported, and what is still unconfirmed. Publish the reusable lunch ordering note. Open **Vault search → Folders** to find the published note linked to the completed Task.
+5. **Archive as Knowledge.** In Review, generate a private Knowledge draft from the completed task. Check how the draft describes the decision, what Codex reported, and what is still unconfirmed. Publish the reusable lunch ordering note. Open **Wiki → Folders** to find the published note linked to the completed Task.
 
    ![Published Knowledge in Review, with the decision, quote comparison, and an AI reply asking for missing dietary evidence](docs/features/images/tour-lunch-archive.en.jpg)
 
@@ -48,12 +48,14 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 | --- | --- |
 | **Workbench** | Capture an idea or register a Task. Open a Task to refine it, log work, manage sessions, and review completion. |
 | **Compass** | Set goals and browse the full completed Task history. |
-| **Search vault** | Search by keywords or meaning, browse folders or MOCs, and read Markdown. External web links open in the system browser. |
+| **Wiki** | Chat with your linked knowledge, open cited documents and their graph, add independent notes, or browse Search/MOC/Folders. |
 | **Notepad** | Save a quick memo with Enter, paste screenshots at the cursor, and find or edit recent notes by date. |
 | **Reports** | Select Tasks, set a reporting period and tone, then review the draft before sharing. |
 | **AI setup** | Choose the Vault, configure the provider and model routing, and manage scoped chat connections. |
 
 The interface supports English and Korean. A compact window keeps the same navigation as an icon rail.
+
+[Wiki chat, tools and linked knowledge](docs/features/wiki-chat.md) · Astra 6.3 final-default synthetic evaluation: text **6.16s**, linked knowledge addition **9.17s**, complex DB-image comparison **11.41s** (mean **8.91s**).
 
 ## Start the desktop app
 
@@ -65,7 +67,7 @@ npm run build:desktop
 npm run tauri -- dev
 ```
 
-On first run, finish or skip the white welcome and choose the folder where you want your Markdown Vault. To point a development run at an existing Vault, set `LLM_WIKI_VAULT`. In **AI setup**, configure an OpenAI-compatible endpoint and model. Vault search and manual work can remain local; AI features send the required context to your configured provider.
+On first run, finish or skip the white welcome and choose the folder where you want your Markdown Vault. To point a development run at an existing Vault, set `LLM_WIKI_VAULT`. In **AI setup**, configure an OpenAI-compatible endpoint and model. Wiki browsing and manual work can remain local; AI features send the required context to your configured provider.
 
 - [First-run Vault setup](docs/features/first-run-vault-setup.md)
 - [Application settings and API-key storage](docs/features/application-settings.md)

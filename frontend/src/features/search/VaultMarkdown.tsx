@@ -2,13 +2,15 @@ import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, use
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkFrontmatter from 'remark-frontmatter';
-import { safeDiagramSource, sanitizeDiagram } from './diagramSecurity';
+import { safeDiagramSource, sanitizeDiagram, sanitizeStandaloneSvg } from './diagramSecurity';
 import mermaid from 'mermaid';
 import { createPortal } from 'react-dom';
 import { useModalInteraction } from '../workbench/useModalInteraction';
 import { remarkVaultLinks, remarkMocRows, resolveNoteLink, vaultClient, type VaultNote } from './vaultClient';
 import { SystemBrowserLink } from '../../components/SystemBrowserLink';
 import type { VaultText } from './vaultText';
+import { isDiagramLanguage, remarkStandaloneSvg } from './diagramSource';
+import '../../components/AIContent.css';
 
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxTextSize: 50000, maxEdges: 500,
   theme: 'base', htmlLabels: false, flowchart: { htmlLabels: false, useMaxWidth: false, nodeSpacing: 36, rankSpacing: 44 },
@@ -16,24 +18,70 @@ mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorR
   secure: ['securityLevel', 'startOnLoad', 'maxTextSize', 'maxEdges', 'suppressErrorRendering', 'htmlLabels', 'themeCSS', 'themeVariables'],
 });
 // Mermaid has global configuration and a shared render queue; never bind generated callbacks.
-export function VaultDiagram({ source, text }: { source: string; text: VaultText }) {
+type DiagramKind = 'mermaid' | 'svg';
+
+function FullDiagram({ svg, label, close }: { svg: string; label: string; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const ko = document.documentElement.lang.startsWith('ko');
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const panel = dialog.current!;
+    if (typeof panel.showModal === 'function') panel.showModal();
+    else panel.open = true;
+    closeButton.current?.focus();
+    return () => {
+      if (typeof panel.close === 'function') panel.close();
+      else panel.open = false;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  return createPortal(<dialog ref={dialog} className="ai-diagram-dialog" aria-modal="true" aria-label={label}
+    onCancel={event => { event.preventDefault(); close(); }}
+    onClick={event => { if (event.target === dialog.current) close(); }}
+    onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
+    <button ref={closeButton} data-control="vault-diagram-close" type="button" onClick={close}>{ko ? '다이어그램 닫기' : 'Close diagram'} ✕</button>
+    <img src={svgDataUrl(svg)} alt={label} onClick={close} />
+  </dialog>, document.body);
+}
+
+const svgDataUrl = (svg: string) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+
+export function VaultDiagram({ source, text, kind = 'mermaid' }: { source: string; text: VaultText; kind?: DiagramKind }) {
   const id = useId().replace(/[^a-z\d]/gi, '');
-  const [svg, setSvg] = useState(''); const [error, setError] = useState(false);
+  const [result, setResult] = useState<{ source: string; svg: string }>();
+  const [open, setOpen] = useState(false);
+  const standalone = useMemo(() => kind === 'svg' ? sanitizeStandaloneSvg(source) : '', [kind, source]);
+  const svg = kind === 'svg' ? standalone : result?.source === source ? result.svg : '';
   const markup = useMemo(() => ({ __html: svg }), [svg]);
+  const allowed = kind === 'svg' ? Boolean(standalone) : safeDiagramSource(source);
+  const error = !allowed || (kind === 'mermaid' && result?.source === source && !svg);
+  const ko = text.diagram === 'Mermaid 다이어그램';
+  const label = kind === 'svg' ? (ko ? 'SVG 다이어그램' : 'SVG diagram') : text.diagram;
+  const hint = kind === 'svg'
+    ? (ko ? 'SVG 원본을 확인하세요. 안전한 정적 SVG만 그릴 수 있습니다.' : 'Check the SVG source. Only safe static SVG is supported.')
+    : text.diagramHint;
+  const expandLabel = ko ? '다이어그램 확대' : 'Enlarge diagram';
   useEffect(() => {
     let cancelled = false;
-    if (!safeDiagramSource(source)) return;
+    if (kind !== 'mermaid' || !allowed) return;
     void mermaid.render('vault-diagram-' + id, source).then(result => {
-      if (!cancelled) setSvg(sanitizeDiagram(result.svg));
-    }).catch(() => { if (!cancelled) setError(true); });
+      if (!cancelled) setResult({ source, svg: sanitizeDiagram(result.svg) });
+    }).catch(() => { if (!cancelled) setResult({ source, svg: '' }); });
     return () => { cancelled = true; };
-  }, [id, source]);
-  return <figure className="vault-diagram">
-    {error || !safeDiagramSource(source) ? <div className="vault-inline-error" role="status"><strong>{text.diagramError}</strong><p>{text.diagramHint}</p></div>
-      : svg ? <div className="vault-diagram-scroll" tabIndex={0} role="img" aria-label={text.diagram + ': ' + source.slice(0, 120)} title={text.diagramScroll} dangerouslySetInnerHTML={markup} />
+  }, [id, source, kind, allowed]);
+  return <figure className="vault-diagram" data-diagram-kind={kind}>
+    {error ? <div className="vault-inline-error" role="status"><strong>{text.diagramError}</strong><p>{hint}</p></div>
+      : svg ? kind === 'svg'
+        ? <div className="vault-diagram-scroll" onClick={() => setOpen(true)}><img src={svgDataUrl(svg)} alt={label} /></div>
+        : <div className="vault-diagram-scroll" tabIndex={0} role="img" aria-label={label + ': ' + source.slice(0, 120)} title={text.diagramScroll} onClick={() => { if (window.getSelection()?.isCollapsed !== false) setOpen(true); }} dangerouslySetInnerHTML={markup} />
         : <p role="status">{text.diagramLoading}</p>}
-    <figcaption title={text.diagramScroll}>{text.diagram}</figcaption>
+    <figcaption className="vault-diagram-actions">
+      <span title={text.diagramScroll}>{label}</span>
+      {svg && !error && <button type="button" data-control="vault-diagram-open" onClick={() => setOpen(true)}>{expandLabel} ↗</button>}
+    </figcaption>
     <details data-control="vault-diagram-details"><summary data-control="vault-diagram-source">{text.showSource}</summary><pre><code>{source}</code></pre></details>
+    {open && svg && !error && <FullDiagram svg={svg} label={label} close={() => setOpen(false)} />}
   </figure>;
 }
 function FullImage({ src, alt, close, text }: { src: string; alt: string; close: () => void; text: VaultText }) {
@@ -65,7 +113,7 @@ function VaultPre({ children }: ComponentProps<'pre'>) { return <>{children}</>;
 function VaultCode({ className, children }: ComponentProps<'code'>) {
   const { text } = useRenderContext();
   const source = String(children).trim();
-  return className === 'language-mermaid' ? <VaultDiagram key={source} source={source} text={text} />
+  return isDiagramLanguage(className) ? <VaultDiagram key={source} source={source} text={text} kind={className === 'language-svg' ? 'svg' : 'mermaid'} />
     : className ? <pre><code className={className}>{children}</code></pre> : <code>{children}</code>;
 }
 function VaultImageRenderer({ src, alt }: ComponentProps<'img'>) {
@@ -80,7 +128,7 @@ function VaultLink({ href, children }: ComponentProps<'a'>) {
     : <span className="vault-unresolved" title={text.unresolved}>{children} ↗</span>;
 }
 const components: Components = { pre: VaultPre, code: VaultCode, img: VaultImageRenderer, a: VaultLink };
-const plugins = [remarkGfm, remarkFrontmatter, remarkVaultLinks];
+const plugins = [remarkGfm, remarkFrontmatter, remarkVaultLinks, remarkStandaloneSvg];
 const mocPlugins = [...plugins, remarkMocRows];
 const transformUrl = (url: string, key: string) => key === 'src' && /^llm-wiki-image:[a-f0-9]{64}$/.test(url) ? url : defaultUrlTransform(url);
 const VaultMarkdownBody = memo(function VaultMarkdownBody({ markdown, isMoc }: { markdown: string; isMoc: boolean }) {

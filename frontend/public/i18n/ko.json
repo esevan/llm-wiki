@@ -130,7 +130,7 @@
   "queue.description.report_writing": "선택한 태스크 기록으로 별도의 보고서를 만듭니다.",
   "nav.label": "기본 탐색",
   "nav.workbench": "워크벤치",
-  "nav.search_vault": "Vault 검색",
+  "nav.search_vault": "Wiki",
   "nav.compass": "나침반",
   "nav.ai_setup": "AI 설정",
   "common.okay": "확인",

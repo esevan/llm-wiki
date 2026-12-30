@@ -977,7 +977,7 @@ export function TaskDetail({
               <section className="work-log-execution-summary">
               <p><strong>Codex · {status}</strong></p>
               <p><small>{text.executionModel}: {execution.model}</small></p>
-              {execution.reportExcerpt ? <section><h4>{text.executionModelReport}</h4><p>{execution.reportExcerpt}</p></section> : ["succeeded", "failed", "cancelled", "interrupted", "needs_attention"].includes(execution.status) && <p>{text.executionReportUnavailable}</p>}
+              {execution.reportExcerpt ? <section><h4>{text.executionModelReport}</h4><KnowledgeMarkdown fragment>{execution.reportExcerpt}</KnowledgeMarkdown></section> : ["succeeded", "failed", "cancelled", "interrupted", "needs_attention"].includes(execution.status) && <p>{text.executionReportUnavailable}</p>}
               </section>
               <p className="work-log-execution-sync"><strong>{text.executionWorkLogSync}:</strong> {execution.syncState === "synced" ? text.executionWorkLogSynced : execution.syncState === "failed" ? text.executionWorkLogFailed : text.executionWorkLogPending}</p>
               {execution.evidence.length > 0 && <section><h4>{text.executionObservedEvidence}</h4><ul>{execution.evidence.map((evidence) => <li key={evidence.id}>{evidence.label}: {evidence.summary}</li>)}</ul></section>}
@@ -1008,7 +1008,7 @@ export function TaskDetail({
             {(log.imageSummaryVersions?.[document.documentElement.lang.startsWith("ko") ? "ko" : "en"]?.image_summary || log.imageSummary) && (
               <section className="work-log-image-summary" aria-label={text.imageSummary}>
                 <small>{text.imageSummary}</small>
-                <p>{log.imageSummaryVersions?.[document.documentElement.lang.startsWith("ko") ? "ko" : "en"]?.image_summary || log.imageSummary}</p>
+                <KnowledgeMarkdown fragment>{log.imageSummaryVersions?.[document.documentElement.lang.startsWith("ko") ? "ko" : "en"]?.image_summary || log.imageSummary || ""}</KnowledgeMarkdown>
               </section>
             )}
             {log.attachment?.mediaType?.startsWith("image/") && log.attachment.data && (

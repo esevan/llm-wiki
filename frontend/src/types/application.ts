@@ -7,6 +7,7 @@ export interface ApplicationRequest {
   body?: string;
   signal?: AbortSignal;
   cache?: RequestCache;
+  onProgress?: (event: unknown) => void;
 }
 
 export interface ApplicationResponse {

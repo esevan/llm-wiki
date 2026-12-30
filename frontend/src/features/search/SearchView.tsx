@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { VaultMarkdown } from './VaultMarkdown';
 import { noteLinkTargets, resolveNoteLink, vaultClient, type VaultDocument, type VaultListing, type VaultResult } from './vaultClient';
 import { useVaultText } from './vaultText';
@@ -7,8 +7,9 @@ import { taskClient } from '../../services/taskClient';
 import '../workbench/task-workbench.css';
 import './vault-search.css';
 
-type Tab = 'search' | 'moc' | 'folders';
-export function SearchView({ active }: { active: boolean }) {
+export type VaultBrowseTab = 'search' | 'moc' | 'folders';
+type Tab = VaultBrowseTab;
+export function SearchView({ active, wikiTab, refreshRevision }: { active: boolean; wikiTab?: VaultBrowseTab; refreshRevision?: number }) {
   const text=useVaultText();
   const [taskId,setTaskId]=useState<string>();
   const taskDetail=useRef<TaskDetailHandle>(null);
@@ -24,8 +25,8 @@ export function SearchView({ active }: { active: boolean }) {
   const searchGeneration=useRef(0); const submitted=useRef({query:'',semantic:true});
   const reader=useRef<HTMLElement>(null); const list=useRef<HTMLDivElement>(null); const article=useRef<HTMLElement>(null); const readerScroll=useRef<Record<string,number>>({}); const listScroll=useRef<Partial<Record<Tab,number>>>({}); const heading=useRef(''); const restoring=useRef(false);
   const notes=listing?.notes??[]; const current=notes.find(note=>note.path===selected);
-  const loadListing=async()=>{setBrowseBusy(true);setBrowseError(false);try{setListing(await vaultClient.browse());}catch{setBrowseError(true);}finally{setBrowseBusy(false);}};
-  useEffect(()=>{if(active&&!listing&&!browseBusy&&!browseError)void loadListing();},[active,listing,browseBusy,browseError]);
+  const loadListing=useCallback(async()=>{setBrowseBusy(true);setBrowseError(false);try{setListing(await vaultClient.browse());}catch{setBrowseError(true);}finally{setBrowseBusy(false);}},[]);
+  useEffect(()=>{if(active&&!listing&&!browseBusy&&!browseError)void loadListing();},[active,listing,browseBusy,browseError,loadListing]);
   useEffect(()=>{
     if(!selected)return;
     let cancelled=false;setLoading(true);setError(false);setDocument(undefined);
@@ -52,7 +53,7 @@ export function SearchView({ active }: { active: boolean }) {
     if(path===selected&&section){const target=Array.from(article.current?.querySelectorAll('h1,h2,h3,h4,h5,h6')??[]).find(node=>node.textContent?.trim().toLowerCase()===section.toLowerCase());target?.scrollIntoView({block:'start'});}
     const parents=path.split('/').slice(0,-1);setExpanded(value=>new Set([...value,...parents.map((_,i)=>parents.slice(0,i+1).join('/'))]));
   };
-  const changeTab=(next:Tab)=>{if(list.current)listScroll.current[tab]=list.current.scrollTop;setTab(next);requestAnimationFrame(()=>{if(list.current)list.current.scrollTop=listScroll.current[next]??0;});};
+  const changeTab=useCallback((next:Tab)=>{if(list.current)listScroll.current[tab]=list.current.scrollTop;setTab(next);requestAnimationFrame(()=>{if(list.current)list.current.scrollTop=listScroll.current[next]??0;});},[tab]);
   const tabKeys=(event:KeyboardEvent<HTMLButtonElement>,value:Tab)=>{const tabs:Tab[]=['search','moc','folders'];let index=tabs.indexOf(value);if(event.key==='ArrowRight')index=(index+1)%3;else if(event.key==='ArrowLeft')index=(index+2)%3;else if(event.key==='Home')index=0;else if(event.key==='End')index=2;else return;event.preventDefault();changeTab(tabs[index]);globalThis.document.getElementById('vault-tab-'+tabs[index])?.focus();};
   const search=async(append=false)=>{
     if(append&&moreBusy)return;
@@ -63,6 +64,8 @@ export function SearchView({ active }: { active: boolean }) {
     catch{if(generation===searchGeneration.current)setSearchState('error');}
     finally{if(generation===searchGeneration.current)setMoreBusy(false);}
   };
+  useEffect(() => { if (wikiTab && wikiTab !== tab) changeTab(wikiTab); }, [wikiTab,tab,changeTab]);
+  useEffect(()=>{if(refreshRevision)void loadListing();},[refreshRevision,loadListing]);
   const filterValue=filter.trim().toLowerCase();
   const visibleNotes=notes.filter(note=>!filterValue||(note.title+' '+note.path).toLowerCase().includes(filterValue));
   const renderFolder=(path:string,depth=0):React.ReactNode=>{
@@ -80,15 +83,15 @@ export function SearchView({ active }: { active: boolean }) {
   };
   const back=()=>{if(reader.current&&selected)readerScroll.current[selected]=reader.current.scrollTop;setMobileReader(false);};
   const mocLinks=document?noteLinkTargets(document.markdown).map(target=>resolveNoteLink(selected,target,notes)).filter(Boolean):[];
-  return <section id="search" className={`view vault-search${active?' active':''}${mobileReader?' is-reading':''}`}>
+  return <section id={wikiTab?"wiki-browse":"search"} className={`view vault-search${active?' active':''}${mobileReader?' is-reading':''}`}>
     <aside className="vault-browser" aria-label={text.title}>
-      <header><div className="vault-eyebrow">{text.eyebrow}</div><h1 id="search-heading">{text.title}</h1></header>
-      <div className="vault-tabs" role="tablist" aria-label={text.title}>{(['search','moc','folders'] as Tab[]).map(value=><button data-control="vault-tab" type="button" role="tab" aria-selected={tab===value} aria-controls="vault-list" id={'vault-tab-'+value} tabIndex={tab===value?0:-1} key={value} onClick={()=>changeTab(value)} onKeyDown={event=>tabKeys(event,value)}>{text[value]}</button>)}</div>
-      <form id="search-form" data-react-vault="true" className={tab==='search'?'vault-query':'vault-query is-hidden'} onSubmit={event=>{event.preventDefault();void search();}}><input id="query" data-control="search-query" aria-labelledby="search-heading" data-i18n-placeholder="search.placeholder" placeholder={text.query} value={query} onChange={event=>setQuery(event.target.value)}/><div><label><input id="semantic" data-control="search-semantic" type="checkbox" checked={semantic} onChange={event=>setSemantic(event.target.checked)}/>{text.semantic}</label><button type="submit" data-control="search-submit" aria-label={text.submit}>⌕ {text.search}</button></div></form>
+      {!wikiTab && <header><div className="vault-eyebrow">{text.eyebrow}</div><h1 id="search-heading">{text.title}</h1></header>}
+      {!wikiTab && <div className="vault-tabs" role="tablist" aria-label={text.title}>{(['search','moc','folders'] as Tab[]).map(value=><button data-control="vault-tab" type="button" role="tab" aria-selected={tab===value} aria-controls="vault-list" id={'vault-tab-'+value} tabIndex={tab===value?0:-1} key={value} onClick={()=>changeTab(value)} onKeyDown={event=>tabKeys(event,value)}>{text[value]}</button>)}</div>}
+      <form id="search-form" data-react-vault="true" className={tab==='search'?'vault-query':'vault-query is-hidden'} onSubmit={event=>{event.preventDefault();void search();}}><input id="query" data-control="search-query" aria-labelledby={wikiTab?undefined:"search-heading"} aria-label={wikiTab?text.submit:undefined} data-i18n-placeholder="search.placeholder" placeholder={text.query} value={query} onChange={event=>setQuery(event.target.value)}/><div><label><input id="semantic" data-control="search-semantic" type="checkbox" checked={semantic} onChange={event=>setSemantic(event.target.checked)}/>{text.semantic}</label><button type="submit" data-control="search-submit" aria-label={text.submit}>⌕ {text.search}</button></div></form>
       {tab!=='search'&&<input data-control="vault-filter" className="vault-filter" aria-label={text.filterLabel} placeholder={text.filter} value={filter} onChange={event=>setFilter(event.target.value)}/>}
       <div className="vault-browser-meta"><span>{tab==='moc'?'MOC':text.vault}</span><span>{tab==='moc'?notes.filter(note=>note.isMoc).length:notes.length} {text.notes} <button data-control="vault-refresh" type="button" aria-label={text.refresh} disabled={browseBusy} onClick={()=>void loadListing()}>↻</button></span></div>
       {browseError&&<div className="vault-list-error" role="status"><span>{listing?text.refreshError:text.browseError}</span><button data-control="vault-browse-retry" onClick={()=>void loadListing()}>{text.retry}</button></div>}
-      <div className="vault-list" ref={list} id="vault-list" role="tabpanel" aria-labelledby={'vault-tab-'+tab}>
+      <div className="vault-list" ref={list} id="vault-list" role="tabpanel" aria-labelledby={(wikiTab?'wiki-tab-':'vault-tab-')+tab}>
         {tab==='folders'&&(listing?renderFolder('',-1):browseBusy?<p role="status">{text.loading}</p>:null)}
         {tab==='moc'&&<>{visibleNotes.filter(note=>note.isMoc).map(note=><button data-control="vault-moc-open" type="button" className={'vault-moc-row'+(selected===note.path?' is-selected':'')} key={note.path} aria-current={selected===note.path?'page':undefined} onClick={()=>navigate(note.path)}><strong>{note.title}</strong><small>{note.path}</small></button>)}{!notes.some(note=>note.isMoc)&&listing&&<div className="vault-list-state"><strong>{text.noMoc}</strong><p>{text.mocBody}</p></div>}</>}
         <section id="results" className={tab==='search'?'vault-results':'vault-results is-hidden'} aria-live="polite">
