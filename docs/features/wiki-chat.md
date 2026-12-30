@@ -10,7 +10,7 @@ Typing a question updates only its composer; the existing answer Markdown, citat
 
 ![Actual React Wiki chat with Mermaid, citations, and a relationship graph](images/wiki-chat.en.png)
 
-The image is a macOS WebKit rendering of the actual React UI using synthetic knowledge, not an installed-app capture. Cited documents glow in the graph; muted documents are connected neighbors. Only authored document links become edges. Select a star, citation number, or reference to read the original and its recorded excerpt. Selecting an older answer restores that answer's graph. Narrow windows switch between chat and the graph/source panel. Markdown, tables, code, Mermaid, and sanitized SVG use the shared content renderer.
+The image is a macOS WebKit rendering of the actual React UI using synthetic knowledge, not an installed-app capture. Cited documents glow in the graph; muted documents are connected neighbors. Only authored document links become edges. Select a star, citation number, or reference to read the original and its recorded excerpt. Selecting an older answer restores that answer's graph. Narrow windows switch between chat and the graph/source panel. Markdown, tables, code, Mermaid, and sanitized SVG use the shared content renderer. Ordinary Markdown prose uses font weight 400; headings and explicit emphasis retain 700.
 
 ## Chat from any view
 

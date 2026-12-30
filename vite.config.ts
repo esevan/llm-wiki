@@ -25,9 +25,9 @@ export default defineConfig(({ mode }) => ({
     },
   },
   test: {
-    // Preserve only this explicit raw stylesheet import for the reduced-motion
-    // CSSOM regression; ordinary component CSS remains stubbed in jsdom.
-    css: { include: [/task-sessions\.css\?raw$/] },
+    // Preserve explicit raw stylesheet imports for CSSOM regressions;
+    // ordinary component CSS remains stubbed in jsdom.
+    css: { include: [/(?:task-sessions|AIContent)\.css\?raw$/] },
     environment: 'jsdom',
     setupFiles: ['src/test/setup.ts'],
   },

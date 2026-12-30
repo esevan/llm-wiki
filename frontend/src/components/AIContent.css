@@ -2,9 +2,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
   line-height: 1.65;
+  font-weight: 400;
 }
 .ai-content > :first-child { margin-top: 0; }
 .ai-content > :last-child { margin-bottom: 0; }
+.ai-content :is(h1,h2,h3,h4,h5,h6,strong,b,th) { font-weight: 700; }
 .ai-content :is(h1,h2,h3,h4,h5,h6) { line-height: 1.35; margin: 1.25em 0 .5em; }
 .ai-content h1 { font-size: 1.5em; }
 .ai-content h2 { font-size: 1.25em; }

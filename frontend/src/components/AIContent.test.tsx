@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest';
 import mermaid from 'mermaid';
 import { AIContent } from './AIContent';
+import aiContentCss from './AIContent.css?raw';
 import { diagramPreviewWidth } from '../features/search/diagramSource';
 import { SessionAnswer } from '../features/workbench/SessionAnswer';
 
@@ -85,4 +86,16 @@ it('bounds wide and tall diagram previews without upscaling small diagrams',()=>
  expect(diagramPreviewWidth('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 600"/>')).toBe(584);
  expect(diagramPreviewWidth('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 2000"/>')).toBe(74);
  expect(diagramPreviewWidth('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80"/>')).toBe(224);
+});
+
+it('uses normal-weight prose rather than inheriting a heavy parent and preserves emphasis', () => {
+  const style = document.createElement('style');
+  style.textContent = aiContentCss;
+  document.head.append(style);
+  try {
+    const { container } = render(<div style={{fontWeight: 650}}><AIContent>{'# Heading\n\nOrdinary prose **bold emphasis**.\n\n- List item'}</AIContent></div>);
+    expect(getComputedStyle(container.querySelector('.ai-content')!).fontWeight).toBe('400');
+    expect(getComputedStyle(screen.getByRole('heading', {name:'Heading'})).fontWeight).toBe('700');
+    expect(getComputedStyle(screen.getByText('bold emphasis')).fontWeight).toBe('700');
+  } finally { style.remove(); }
 });
