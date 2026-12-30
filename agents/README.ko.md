@@ -122,11 +122,13 @@ transport:
   reasoning_effort: low
 ```
 
+최종 JSON 파싱 또는 도메인 증거 검증 실패 시 선언된 라운드 한도 내에서 한 번만 복구 요청합니다. 모든 스키마와 인용 검사는 유지합니다.
+
 최대 횟수이며 실제로 항상 반복하는 횟수는 아닙니다. 진행 상태는 실행된
 Tool 이벤트만 표시하며 내부 추론 내용은 표시하지 않습니다.
 기본 Wiki는 `wiki_chat_low_effort_workflow`를 사용합니다. 프로파일에서
 `wiki_chat: wiki_chat_workflow`로 변경하면 제공업체 기본 추론량을 사용합니다.
-모델 추론량과 Workflow 반복 한도는 별도 제어입니다. Wiki Tool은 읽기 전용이며
+모델 추론량과 Workflow 반복 한도는 별도 제어입니다. Wiki Tool은 읽기 전용입니다. `list_activity`는 날짜 범위의 태스크·작업로그 및 최근 수정 Vault 파일을 조회하고, `search_wiki`는 의미 검색에 사용합니다.
 새 문서 쓰기는 사용자 승인 후 native가 수행합니다.
 
 ## 라우팅 프로필

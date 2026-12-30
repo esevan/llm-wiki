@@ -145,12 +145,19 @@ transport:
   reasoning_effort: low
 ```
 
+For JSON-object tool loops, a complete outer JSON code fence is accepted. A
+malformed final response or domain evidence-validation failure gets at most
+one corrective retry within the declared round budget; all schema and domain
+checks still apply.
+
 The limit is a maximum, not a fixed number of calls. Progress is emitted
 from actual tool execution and never exposes hidden reasoning. The default
 Wiki route uses `wiki_chat_low_effort_workflow`. A profile can override
 `wiki_chat: wiki_chat_workflow` to use provider-default reasoning. Model
 reasoning effort and workflow tool budgets are separate controls.
-The Wiki tools are read-only; user-approved saving is a native operation.
+The Wiki tools are read-only; `list_activity` queries dated task records and
+recent Vault file modifications, while `search_wiki` serves semantic queries.
+User-approved saving is a native operation.
 
 ## Routing profiles
 

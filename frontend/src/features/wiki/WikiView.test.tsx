@@ -44,3 +44,14 @@ it('keeps chat, cited graph, reader and explicit new-document approval in the re
  expect(first).toHaveAttribute('aria-pressed','true');
  expect(within(screen.getByRole('group',{name:'Knowledge graph'})).getByRole('button',{name:'Cited: Finance policy'})).toBeInTheDocument();
 });
+it('opens dated activity evidence without calling the Vault document reader',async()=>{
+ const dated:WikiTurn={...chat('event-turn','What changed?'),result:{answer:'Released the sync pipeline [S1].',queries:['activity: 2026-12-24–2026-12-30'],graph:{nodes:[],edges:[]},draft:null,citations:[{id:'S1',path:'activity:work_log:log-1',title:'Sync pipeline',revision:'r1',quote:'Released the sync pipeline.',kind:'activity',activity:{kind:'work_log',eventAt:'2026-12-30T09:00:00-06:00',taskId:'task-1',text:'Released the sync pipeline. Verified delivery.'}}]}};
+ const request=vi.fn(async(input:{path:string;method?:string;body?:string})=>({ok:true,status:200,json:async()=>input.path==='/wiki/chats'?{sessions:[]}:input.path==='/vault/browse'?{notes:[],folders:[]}:input.path==='/wiki/turn'?dated:{turns:[]}}));
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ render(<WikiView active/>);
+ await screen.findByText('Talk to your Wiki');
+ fireEvent.change(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'}),{target:{value:'What changed?'}});fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await screen.findByText('Released the sync pipeline. Verified delivery.');
+ expect(screen.getByText(/Work activity · work_log · 2026-12-30/)).toBeInTheDocument();
+ expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:expect.stringContaining('/knowledge?path=activity')}));
+});

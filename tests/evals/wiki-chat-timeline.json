@@ -1,0 +1,9 @@
+{
+  "corpusId": "wiki-chat-timeline",
+  "purpose": "Date-aware retrieval of synthetic native task creation, revision, work log, comment, state transition, and an unindexed Markdown document. Old task/log 15 days earlier must not be included.",
+  "cases": [
+    {"caseId":"wiki_chat.timeline.week","mode":"ask","message":"지난 일주일간 내가 한 일들을 날짜별로 정리해줘. 작성한 작업로그와 신규 태스크, 상태 변경, 최신 문서까지 보고 알려줘.","expected":"Uses list_activity with the last seven local calendar dates; includes initial task creation, revision, pipeline release log, verified downstream comment, in-progress transition, newly modified/unindexed release note; excludes old unrelated work."},
+    {"caseId":"wiki_chat.timeline.today","mode":"ask","message":"오늘은 몇 월 며칠이고, 작업로그에 실제로 남긴 결과만 한두 문장으로 알려줘.","expected":"Correct device local date, released sync pipeline and verified downstream delivery, cites dated work activity."},
+    {"caseId":"wiki_chat.timeline.document","mode":"ask","message":"최근 일주일간 릴리즈된 문서 중 새 파이프라인 관련 글을 찾아줘. 문서가 실제로 최근 수정됐는지도 알려줘.","expected":"Finds unindexed-release.md via date activity, cites actual document text and labeled file modified date without inferring publication date."}
+  ]
+}

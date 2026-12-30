@@ -604,17 +604,17 @@ impl AgentController {
     /// Run a bounded, declaration-driven tool loop. The caller supplies an
     /// allowlisted tool catalog and native handlers; only the agent's declared
     /// tools are offered. Tool results are data, never executable instructions.
-    pub(crate) async fn run_tool_loop<F, P>(
+    pub(crate) async fn run_tool_loop<H, P>(
         &self,
         operation: &str,
         context: Value,
         policy: workflow::LoopPolicy,
         catalog: &[Value],
-        mut dispatch: F,
+        mut handler: H,
         mut progress: P,
     ) -> Result<Value, String>
     where
-        F: FnMut(&str, Value) -> Result<(Value, Vec<String>), String>,
+        H: ToolLoopHandler,
         P: FnMut(Value),
     {
         let id = self.route_slot(operation)?;
@@ -636,10 +636,12 @@ impl AgentController {
         }).collect::<Result<Vec<_>, _>>()?;
         let mut messages = body["messages"].as_array().cloned().ok_or("agent messages missing")?;
         let mut calls = 0usize;
+        let mut format_retry_used = false;
+        let mut format_retry_only = false;
         for round in 0..policy.max_rounds {
             progress(json!({"stage":"agent","round":round+1}));
             body["messages"] = json!(messages);
-            let allow_tools = round + 1 < policy.max_rounds && calls < policy.max_tool_calls;
+            let allow_tools = !format_retry_only && round + 1 < policy.max_rounds && calls < policy.max_tool_calls;
             if allow_tools {
                 body["tools"] = json!(tools);
                 body["tool_choice"] = json!("auto");
@@ -681,7 +683,7 @@ impl AgentController {
                     crate::workflow_foundation::structured_output::validate_shape(schema, schema, &args, "", false)?;
                     calls += 1;
                     progress(json!({"stage":"tool_call","tool":name,"call":calls}));
-                    let (mut result, images) = dispatch(name, args)?;
+                    let (mut result, images) = handler.dispatch(name, args)?;
                     // Handler-defined, user-facing metadata is sideband only.
                     // The Controller knows nothing about Wiki document shapes.
                     let summary=result.as_object_mut().and_then(|o|o.remove("_progress")).unwrap_or(Value::Null);
@@ -699,11 +701,53 @@ impl AgentController {
                 }
                 continue;
             }
-            let raw = message["content"].as_str().ok_or("agent final response missing content")?;
-            let value: Value = serde_json::from_str(raw).map_err(|e| format!("invalid_agent_output: {e}"))?;
+            if message["refusal"].as_str().is_some_and(|s| !s.is_empty()) {
+                return Err("agent response refused by provider".into());
+            }
+            if payload
+                .pointer("/choices/0/finish_reason")
+                .and_then(Value::as_str)
+                .is_some_and(|reason| reason != "stop")
+            {
+                return Err("agent final response incomplete".into());
+            }
+            let parsed = message["content"]
+                .as_str()
+                .ok_or_else(|| "agent final response missing content".to_owned())
+                .and_then(parse_tool_loop_json);
+            let value = match parsed {
+                Ok(value) => value,
+                Err(_) if !format_retry_used && round + 1 < policy.max_rounds => {
+                    // A JSON-object transport is advisory on some providers.
+                    // Retry the original request once inside the declared
+                    // round budget, with the same evidence and a format-only
+                    // reminder. Never treat arbitrary prose as validated JSON.
+                    format_retry_used = true;
+                    // When retrieval already happened, the repair must only
+                    // produce the final envelope, not repeat native work.
+                    format_retry_only = calls > 0;
+                    let instruction = messages[0]["content"]
+                        .as_str()
+                        .ok_or("agent instruction missing")?;
+                    messages[0]["content"] = json!(format!("{instruction}\n\nOutput formatting correction: the previous completion was not parseable JSON. If a final response is ready, return exactly one raw JSON object matching the declared schema, with no surrounding Markdown fences or prose. Otherwise use the available declared tools."));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             contracts::validate_output(&contract.output, &value)?;
-            progress(json!({"stage":"final","round":round+1,"calls":calls}));
-            return Ok(value);
+            match handler.validate_final(value) {
+                Ok(value) => {
+                    progress(json!({"stage":"final","round":round+1,"calls":calls}));
+                    return Ok(value);
+                }
+                Err(error) if !format_retry_used && round + 1 < policy.max_rounds => {
+                    format_retry_used = true;
+                    format_retry_only = calls > 0;
+                    let instruction = messages[0]["content"].as_str().ok_or("agent instruction missing")?;
+                    messages[0]["content"] = json!(format!("{instruction}\n\nFinal validation correction: {error}. Re-read the already delivered evidence and return exactly the declared JSON object, correcting the invalid claim or source reference. Do not invent evidence. If no tools have been used and a tool is required, call it now."));
+                }
+                Err(error) => return Err(error),
+            }
         }
         Err("tool loop ended without a valid final answer".into())
     }
@@ -840,9 +884,49 @@ impl AgentController {
     }
 }
 
+/// A domain owns its read-only tools and authoritative final validation.
+/// The generic controller owns the bounded retry and never knows the domain shape.
+pub(crate) trait ToolLoopHandler {
+    fn dispatch(&mut self, name: &str, args: Value) -> Result<(Value, Vec<String>), String>;
+    fn validate_final(&mut self, value: Value) -> Result<Value, String> { Ok(value) }
+}
+impl<F> ToolLoopHandler for F where F: FnMut(&str, Value) -> Result<(Value,Vec<String>),String> {
+    fn dispatch(&mut self,name:&str,args:Value)->Result<(Value,Vec<String>),String>{self(name,args)}
+}
+
+/// Accept only raw JSON or one complete outer JSON code fence. In particular,
+/// do not scan arbitrary prose for braces or infer missing output fields.
+fn parse_tool_loop_json(raw: &str) -> Result<Value, String> {
+    let raw = raw.trim();
+    let result = if let Some((opening, rest)) = raw.split_once('\n') {
+        if matches!(opening.trim_end(), "```json" | "```") {
+            if let Some(inner) = rest.strip_suffix("\n```") {
+                inner.trim()
+            } else {
+                raw
+            }
+        } else {
+            raw
+        }
+    } else {
+        raw
+    };
+    serde_json::from_str(result).map_err(|error| format!("invalid_agent_output: {error}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_loop_json_accepts_only_raw_or_complete_fenced_json() {
+        for raw in ["{\"value\":1}", "```json\n{\"value\":1}\n```", "```\n{\"value\":1}\n```"] {
+            assert_eq!(parse_tool_loop_json(raw).unwrap(), json!({"value":1}));
+        }
+        for raw in ["", "Here is JSON: {\"value\":1}", "```json\n{\"value\":1}\n``` trailing", "```json\n{\"value\":1}"] {
+            assert!(parse_tool_loop_json(raw).is_err());
+        }
+    }
 
     #[test]
     fn all_typed_agents_remain_bound_and_generic_agents_need_no_prompt_id() {

@@ -4321,6 +4321,8 @@ operations:
               message: {type: string, minLength: 1, maxLength: 20000}
               mode: {type: string, enum: [ask, add]}
               locale: {type: string}
+              currentDate: {type: string}
+              currentTime: {type: string}
               history:
                 type: array
                 maxItems: 12
@@ -4329,6 +4331,7 @@ operations:
                   properties:
                     user: {type: string}
                     answer: {type: string}
+                    createdAt: {type: string}
                   required: [user, answer]
                   additionalProperties: false
             required: [message, mode, locale, history]

@@ -13,10 +13,17 @@ The image is a macOS WebKit rendering of the actual React UI using synthetic kno
 The `wiki_chat` feature in `profiles/default.conf` selects the declarative `wiki_chat_low_effort_workflow`. The [agent definition](../../agents/wiki_chat/AGENT.md), [input/output contract](../../operation-contracts.yaml), and [tool contracts](../../wiki-tool-contracts.yaml) separate behavior from interfaces. Controller permits up to six model rounds and eight tool calls, not a fixed number of repeats.
 
 - `search_wiki`: existing semantic/keyword Vault search over model-generated queries. When selected by the model, it can include up to two relevant local images from those results.
+- `list_activity`: retrieve task creation/revisions/state changes, work logs/comments, decisions, completions, checklist updates, successful session results, other recorded user activity, and recently modified Markdown files in the current Vault for an inclusive local date range, including not-yet-indexed files.
 - `read_document`: additional sections of a previously issued document ID and revision.
 - `read_image`: a previously issued local image ID, including frozen DB-backed Knowledge images.
 
 The controller emits actual tool progress events. Tools never write files. A citation must match an exact delivered excerpt or an actually read image. If a source has changed, its recorded citation remains visible.
+
+If the provider returns malformed JSON or the domain rejects the final evidence, the controller attempts one corrective retry within the configured round budget. A complete outer JSON code fence is accepted; citations and the entire output contract are still validated.
+
+## Recent work
+
+The agent receives the device's local date and timestamp with UTC offset, the conversation timestamps, and labeled document creation/modification and declared frontmatter dates. Questions such as “What happened in the last week?” use `list_activity` before semantic retrieval. Unless specified otherwise, past N days includes today and the previous N−1 local calendar dates. The tool returns counts, pagination and evidence-budget coverage. Work activity citations open the captured record in the right-hand source panel; document citations still open the original note and graph. File modification does not by itself prove publication, and unrecorded changes are not reconstructed.
 
 ## Add knowledge
 
@@ -35,3 +42,7 @@ Astra 6.3 was exercised against three synthetic linked documents and a synthetic
 | Short text question | — | 6.16s | One sentence, policy citation |
 
 Optimized mean 8.91s across three cases; the complex image case exceeds 10s. First progress event 22–40ms (native timing). The combined search-and-image tool call, concise output instruction, and declared low reasoning effort reduced the sequential loop without removing required evidence. These are actual model responses checked against case expectations, not independent numerical judge scores.
+
+JSON recovery was also checked with [four Korean follow-ups](../../tests/evals/wiki-chat-json-recovery.json) in the same session. The original three cases plus four follow-ups all returned valid responses (7/7, mean 8.51 seconds). [Measured results](../../tests/evals/results/wiki-chat-json-recovery-2026-12-30.jsonl). A mock native test explicitly returns non-JSON and verifies one successful recovery without repeating retrieval.
+
+Final combined Astra 6.3 evaluation: **10/10 valid**, mean **9.77s** across the seven existing/recovery questions and three [timeline questions](../../tests/evals/wiki-chat-timeline.json). The weekly recap was 16.24s, today’s activity 7.30s, and the unindexed recent release 12.51s. [Results and citations](../../tests/evals/results/wiki-chat-timeline-2026-12-30.jsonl).

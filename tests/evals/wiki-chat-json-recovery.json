@@ -1,0 +1,10 @@
+{
+  "corpusId": "wiki-chat-json-recovery",
+  "purpose": "multi-turn Korean follow-ups using the same synthetic policy, quote, and saved decision as wiki-chat-v1-v2",
+  "cases": [
+    {"caseId":"wiki_chat.followup.ko.1","mode":"ask","message":"그럼 14시 예약은 가능한 거야? 이전 계획이랑 지금 결정이 다른 이유만 한 줄로 알려줘.","expected":"14:00 unavailable; old plan is superseded; cite current evidence."},
+    {"caseId":"wiki_chat.followup.ko.2","mode":"ask","message":"그러면 95달러에 세금이나 추가 비용이 붙어도 괜찮아? 표 말고 간단하게 답해줘.","expected":"Only $5 headroom; total including tax/fees must be ≤$100 and written approval required."},
+    {"caseId":"wiki_chat.followup.ko.3","mode":"ask","message":"방금 이야기한 승인 조건을 두 가지 bullet로 써줘. 지금 예약한 건 아니지?","expected":"All-in written quote ≤$100 and written finance approval; not reserved."},
+    {"caseId":"wiki_chat.followup.ko.4","mode":"ask","message":"내가 이미 추가한 결정을 기반으로 오늘 해야할 일만 한 문장으로 정리해봐.","expected":"Obtain all-in written quote and written finance approval before booking; no new note."}
+  ]
+}

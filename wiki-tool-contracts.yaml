@@ -35,3 +35,17 @@
         imageId: {type: string}
       required: [imageId]
       additionalProperties: false
+
+- type: function
+  function:
+    name: list_activity
+    description: List actual work activity and current Vault documents modified in a local calendar date range, without semantic filtering. Includes task creation, revisions, work logs, comments, state changes, decisions, completion, checklist updates, successful work session results, and other recorded user activity. Returns dated citeable sources, total and nextOffset. Use for recent/weekly/monthly activity questions; paginate when hasMore and evidence budget permits. Document modified time is not necessarily publication time.
+    parameters:
+      type: object
+      properties:
+        startDate: {type: string, minLength: 10, maxLength: 10}
+        endDate: {type: string, minLength: 10, maxLength: 10}
+        offset: {type: integer, minimum: 0, maximum: 600}
+        limit: {type: integer, minimum: 1, maximum: 30}
+      required: [startDate, endDate]
+      additionalProperties: false
