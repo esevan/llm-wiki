@@ -1013,6 +1013,7 @@ impl NativeApplication {
                     .get("unreadOnly")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                wiki_chat::root_key(&self.vault).ok().as_deref(),
             )?,
             "notifications.read" => {
                 jobs::update_notification(&self.db_path, id("notificationId")?, false)?

@@ -4,7 +4,7 @@ import {VaultMarkdown} from '../search/VaultMarkdown';
 import {vaultClient,type VaultDocument,type VaultNote} from '../search/vaultClient';
 import {useVaultText} from '../search/vaultText';
 import {AIContent} from '../../components/AIContent';
-import {wikiClient,type WikiDraft,type WikiGraph,type WikiSession,type WikiTurn,type WikiProgress,type WikiSearchScope} from './wikiClient';
+import {wikiClient,type WikiDraft,type WikiGraph,type WikiSession,type WikiTurn,type WikiProgress,type WikiSearchScope,type WikiOpenTarget} from './wikiClient';
 import './wiki.css';
 
 type Mode='ask'|'add';
@@ -20,6 +20,17 @@ export function WikiView({active}:{active:boolean}){
   const t=useCopy();
   const [tab,setTab]=useState<'chat'|VaultBrowseTab>('chat');
   const [browseRevision,setBrowseRevision]=useState(0);
+  const [target,setTarget]=useState<WikiOpenTarget|null>(null);
+  const clearTarget=useCallback(()=>setTarget(null),[]);
+  useEffect(()=>{
+    const open=(event:Event)=>{
+      const detail=(event as CustomEvent<WikiOpenTarget>).detail;
+      if(typeof detail?.sessionId!=='string'||typeof detail?.turnId!=='string')return;
+      setTab('chat');setTarget(detail);
+    };
+    window.addEventListener('llm-wiki:open-wiki-answer',open);
+    return()=>window.removeEventListener('llm-wiki:open-wiki-answer',open);
+  },[]);
   const tabs=['chat','search','moc','folders'] as const;
   return <section id="search" className={'view wiki-view'+(active?' active':'')} aria-label="Wiki">
     <header className="wiki-top">
@@ -32,7 +43,7 @@ export function WikiView({active}:{active:boolean}){
       </div>
     </header>
     <div className="wiki-main">
-      <div hidden={tab!=='chat'} className="wiki-chat-host"><WikiChat active={active&&tab==='chat'} onKnowledgeSaved={()=>setBrowseRevision(v=>v+1)}/></div>
+      <div hidden={tab!=='chat'} className="wiki-chat-host"><WikiChat active={active&&tab==='chat'} target={target} clearTarget={clearTarget} onKnowledgeSaved={()=>setBrowseRevision(v=>v+1)}/></div>
       <div hidden={tab==='chat'} className="wiki-browse-host"><SearchView active={active&&tab!=='chat'} wikiTab={tab==='chat'?'search':tab} refreshRevision={browseRevision}/></div>
     </div>
   </section>;
@@ -87,7 +98,7 @@ function Proposal({turn,draft,text,busy,onSave,onRead}:{turn:WikiTurn;draft:Wiki
     {!turn.savedPath&&<footer><button data-control="wiki-draft-edit" onClick={()=>setEditing(v=>!v)} disabled={busy}>{editing?text.close:text.edit}</button><button data-control="wiki-draft-save" className="wiki-primary" disabled={busy||!value.title.trim()||!value.body.trim()} onClick={()=>onSave(value)}>{busy?text.saving:text.save}</button></footer>}
   </section>;
 }
-function WikiChat({active,onKnowledgeSaved}:{active:boolean;onKnowledgeSaved:()=>void}){
+function WikiChat({active,target,clearTarget,onKnowledgeSaved}:{active:boolean;target:WikiOpenTarget|null;clearTarget:()=>void;onKnowledgeSaved:()=>void}){
   const text=useCopy(),vaultText=useVaultText();
   const [sessions,setSessions]=useState<WikiSession[]>([]),[session,setSession]=useState<string>(()=>crypto.randomUUID());
   const [turns,setTurns]=useState<WikiTurn[]>([]),[focus,setFocus]=useState<string|null>(null),[input,setInput]=useState(''),[mode,setMode]=useState<Mode>('ask');
@@ -97,6 +108,8 @@ function WikiChat({active,onKnowledgeSaved}:{active:boolean;onKnowledgeSaved:()=
   const [selected,setSelected]=useState<string|null>(null),[document,setDocument]=useState<VaultDocument|null>(null),[docError,setDocError]=useState(false),[notes,setNotes]=useState<VaultNote[]>([]);
   const [expanded,setExpanded]=useState(false),[mobileGraph,setMobileGraph]=useState(false);
   const [initialized,setInitialized]=useState(false);const [retryId,setRetryId]=useState<string|null>(null);
+  const activeRef=useRef(active);activeRef.current=active;
+  const [jumpTo,setJumpTo]=useState<string|null>(null);
   const viewport=useRef<HTMLDivElement>(null);const sourcePane=useRef<HTMLDivElement>(null);
   const current=turns.find(t=>t.id===focus)??turns.at(-1);
   const citations=current?.result.citations??[];const selectedCitation=citations.find(ref=>ref.path===selected);
@@ -107,19 +120,33 @@ function WikiChat({active,onKnowledgeSaved}:{active:boolean;onKnowledgeSaved:()=
     setFocus(turn?.id??null);setSelected(path??(turn?.result.draft&&!turn.savedPath?'proposal':turn?.result.citations[0]?.path??null));
   },[]);
   const reloadSessions=useCallback(async()=>{const value=await wikiClient.sessions();setSessions(value.sessions);return value.sessions;},[]);
-  const openSession=useCallback(async(id:string)=>{
+  const openSession=useCallback(async(id:string,turnId?:string)=>{
     setLoading(true);setError('');setHistory(false);
-    try{const result=await wikiClient.turns(id);setSession(id);setTurns(result.turns);setInput('');setRetryId(null);activate(result.turns.at(-1)??null);}
+    try{const result=await wikiClient.turns(id);setSession(id);setTurns(result.turns);setInput('');setRetryId(null);activate(result.turns.find(t=>t.id===turnId)??result.turns.at(-1)??null);if(turnId)setJumpTo(turnId);}
     catch(e){setError(String(e));}finally{setLoading(false);}
   },[activate]);
   useEffect(()=>{if(!active||initialized)return;setInitialized(true);setLoading(true);void reloadSessions().then(s=>s[0]?openSession(s[0].id):undefined).catch(e=>setError(String(e))).finally(()=>setLoading(false));void vaultClient.browse().then(v=>setNotes(v.notes)).catch(()=>{});},[active,initialized,openSession,reloadSessions]);
+  useEffect(()=>{
+    if(!active||!initialized||busy||loading||saving||!target)return;
+    setMobileGraph(false);setExpanded(false);
+    const found=session===target.sessionId?turns.find(t=>t.id===target.turnId):undefined;
+    if(found){activate(found);setJumpTo(found.id);}
+    else void openSession(target.sessionId,target.turnId);
+    clearTarget();
+  },[active,initialized,busy,loading,saving,target,session,turns,activate,openSession,clearTarget]);
   useEffect(()=>{
     let cancelled=false;setDocument(null);setDocError(false);
     if(!selected||selected==='proposal'||selected.startsWith('activity:'))return;
     void vaultClient.read(selected).then(v=>{if(!cancelled)setDocument(v)}).catch(()=>{if(!cancelled)setDocError(true);});
     return()=>{cancelled=true;};
   },[selected]);
-  useEffect(()=>{viewport.current?.scrollTo?.({top:viewport.current.scrollHeight,behavior:'instant'});},[turns.length,busy,progress.length]);
+  useEffect(()=>{if(active)viewport.current?.scrollTo?.({top:viewport.current.scrollHeight,behavior:'instant'});},[active,turns.length,busy,progress.length]);
+  useEffect(()=>{
+    if(!active||!jumpTo)return;
+    const element=Array.from(viewport.current?.querySelectorAll<HTMLElement>('[data-wiki-turn-id]')??[]).find(node=>node.dataset.wikiTurnId===jumpTo);
+    element?.scrollIntoView?.({block:'start'});
+    setJumpTo(null);
+  },[active,jumpTo]);
   useEffect(()=>{
     if(!document||!selectedCitation?.quote)return;
     const elements=sourcePane.current?.querySelectorAll<HTMLElement>('.vault-markdown p,.vault-markdown li,.vault-markdown blockquote,.vault-markdown pre');
@@ -136,6 +163,8 @@ function WikiChat({active,onKnowledgeSaved}:{active:boolean;onKnowledgeSaved:()=
       const turn=await wikiClient.turn(session,id,message,mode,event=>setProgress(v=>[...v,event]),scope);
       setTurns(prev=>[...prev.filter(t=>t.id!==turn.id),turn]);setInput('');setRetryId(null);setMode('ask');activate(turn);
       void reloadSessions().catch(()=>{});
+      if(turn.notificationId&&activeRef.current)await wikiClient.readNotification(turn.notificationId).catch(()=>{});
+      window.dispatchEvent(new Event('llm-wiki:notifications-changed'));
     }catch(e){setError(String(e));}finally{setBusy(false);}
   }
   async function save(turn:WikiTurn,draft:WikiDraft){
@@ -167,7 +196,7 @@ function WikiChat({active,onKnowledgeSaved}:{active:boolean;onKnowledgeSaved:()=
       </div>
       <div className="wiki-messages" ref={viewport}>
         {loading?<p role="status">{text.loading}</p>:!turns.length&&!busy&&<div className="wiki-empty"><span>✦</span><h2>{text.empty}</h2><p>{text.hint}</p></div>}
-        {turns.map(turn=><article key={turn.id} className={'wiki-turn'+(current?.id===turn.id?' active':'')}>
+        {turns.map(turn=><article key={turn.id} data-wiki-turn-id={turn.id} className={'wiki-turn'+(current?.id===turn.id?' active':'')}>
           <div className="wiki-user">{turn.user}</div>
           <div className="wiki-answer-head"><strong>✦ Wiki AI</strong><button data-control="wiki-answer-select" aria-pressed={current?.id===turn.id} onClick={()=>activate(turn)}>{turn.result.citations.length} {text.refs} ↗</button></div>
           {turn.result.queries.length>0&&<details data-control="wiki-query-trace" className="wiki-query-trace"><summary>{text.query} · {turn.result.queries.length}</summary><div>{turn.result.queries.map(q=><span key={q}>{q}</span>)}</div></details>}

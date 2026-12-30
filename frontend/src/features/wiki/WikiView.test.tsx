@@ -1,4 +1,4 @@
-import {fireEvent,render,screen,waitFor,within} from '@testing-library/react';
+import {act,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {beforeEach,expect,it,vi} from 'vitest';
 import {WikiView} from './WikiView';
 import type {WikiTurn} from './wikiClient';
@@ -65,4 +65,51 @@ it('sends the selected retrieval scopes, with at least one enabled',async()=>{
  fireEvent.click(wiki);expect(tasks).toBeDisabled();expect(wiki).toHaveAttribute('aria-pressed','false');
  fireEvent.change(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'}),{target:{value:'Question'}});fireEvent.click(screen.getByRole('button',{name:'Send'}));
  await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/turn',body:expect.stringContaining('"scope":{"wiki":false,"tasks":true}')})));
+});
+
+it('keeps a pending answer through both Wiki subtab and main navigation, then opens the exact notified turn',async()=>{
+ let release!:(value:WikiTurn)=>void;
+ const older=chat('older','Previous question');
+ const answer={...chat('answer','Background question'),notificationId:'notice'};
+ const latest=chat('latest','Later question');
+ let saved=[older];
+ const request=vi.fn(async(input:{path:string;method?:string;body?:string})=>{
+   let body:unknown={};
+   if(input.path==='/wiki/chats')body={sessions:[{id:'session',title:'Previous question',updatedAt:'2026-12-30'}]};
+   else if(input.path.startsWith('/wiki/chats?'))body={turns:saved};
+   else if(input.path==='/vault/browse')body={notes:[],folders:[]};
+   else if(input.path==='/wiki/turn'){body=await new Promise<WikiTurn>(resolve=>{release=resolve;});saved=[older,answer];}
+   return {ok:true,status:200,json:async()=>body};
+ });
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ const refresh=vi.fn();window.addEventListener('llm-wiki:notifications-changed',refresh);
+ try {
+   const view=render(<WikiView active/>);
+   await screen.findByText('Previous question',{selector:'.wiki-user'});
+   fireEvent.change(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'}),{target:{value:'Background question'}});
+   fireEvent.click(screen.getByRole('button',{name:'Send'}));
+   fireEvent.click(screen.getByRole('tab',{name:'Search'}));
+   view.rerender(<WikiView active={false}/>);
+   await act(async()=>release(answer));
+   expect(refresh).toHaveBeenCalledOnce();
+   expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/notifications/notice/read'}));
+   expect(document.querySelector('[data-wiki-turn-id="answer"]')).toBeInTheDocument();
+   // Reopening an older notification must focus the exact answer, not latest.
+   saved=[older,answer,latest];
+   view.rerender(<WikiView active/>);
+   act(()=>window.dispatchEvent(new CustomEvent('llm-wiki:open-wiki-answer',{detail:{sessionId:'other-session',turnId:'answer'}})));
+   await waitFor(()=>expect(document.querySelector('[data-wiki-turn-id="answer"]')).toHaveClass('active'));
+   await waitFor(()=>expect(document.querySelector('[data-wiki-turn-id="latest"]')).toBeInTheDocument());
+   expect(screen.getByRole('tab',{name:'AI chat'})).toHaveAttribute('aria-selected','true');
+   expect(document.querySelector('[data-wiki-turn-id="latest"]')).not.toHaveClass('active');
+ }finally{window.removeEventListener('llm-wiki:notifications-changed',refresh);}
+});
+it('marks a completed answer read when the user is still in AI chat',async()=>{
+ const answer={...chat('answer','Visible question'),notificationId:'notice'};
+ const request=vi.fn(async(input:{path:string})=>({ok:true,status:200,json:async()=>input.path==='/wiki/chats'?{sessions:[]}:input.path==='/vault/browse'?{notes:[],folders:[]}:input.path==='/wiki/turn'?answer:{}}));
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ render(<WikiView active/>);await screen.findByText('Talk to your Wiki');
+ fireEvent.change(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'}),{target:{value:'Visible question'}});
+ fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/notifications/notice/read',method:'POST'})));
 });

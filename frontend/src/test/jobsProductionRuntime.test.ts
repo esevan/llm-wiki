@@ -1,5 +1,5 @@
 import runtime from '../../public/runtime/jobs.js?raw';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 type Job = { id: string; status: string; task_kind: string; entity_type: string; entity_id: string; result_interface: string; error?: { message: string } };
 
@@ -7,13 +7,20 @@ function renderShell() {
   document.body.innerHTML = '<button id="queue-toggle"></button><section id="queue-panel" hidden><header><button></button></header></section><section id="queue-list"></section><button data-view="ai-setup"></button><button data-view="workbench"></button><aside id="queue-toast" hidden><button></button><strong id="queue-toast-title"></strong></aside><button id="alert-toggle"></button><section id="alert-panel" hidden><header><button></button></header></section><span id="alert-badge"></span><section id="alert-list"></section><span id="organize-status"></span>';
 }
 
+const notificationListeners:EventListener[]=[];
+afterEach(()=>{for(const listener of notificationListeners.splice(0))window.removeEventListener('llm-wiki:notifications-changed',listener);});
 function startRuntime(api: (path: string, options?: { method?: string }) => Promise<unknown>, options: { t?: (key: string) => string; showNotice?: ReturnType<typeof vi.fn>; onJobEvent?: (refresh: () => void) => void } = {}) {
   const $ = (selector: string) => document.querySelector(selector) as HTMLElement;
   const noop = vi.fn();
   window.llmWikiFormatSystemTime = () => 'now';
-  new Function('api', '$', 'esc', 't', 'preview', 'activeLocale', 'chatTarget', 'chatModal', 'itemDetailModal', 'applicationEvents', 'renderExploreWork', 'openSolutionDetail', 'loadBoard', 'showCompletionReviewResult', 'showConflictReviewResult', 'showNotice', 'searchArchivedDocument', 'loadWorkbenchContext', 'openCompletedWorkspace', 'setPreviewTab', runtime)(
+  const original=window.addEventListener;
+  const spy=vi.spyOn(window,'addEventListener').mockImplementation((type,listener,options)=>{
+    if(type==='llm-wiki:notifications-changed'&&typeof listener==='function')notificationListeners.push(listener);
+    original.call(window,type,listener,options);
+  });
+  try { new Function('api', '$', 'esc', 't', 'preview', 'activeLocale', 'chatTarget', 'chatModal', 'itemDetailModal', 'applicationEvents', 'renderExploreWork', 'openSolutionDetail', 'loadBoard', 'showCompletionReviewResult', 'showConflictReviewResult', 'showNotice', 'searchArchivedDocument', 'loadWorkbenchContext', 'openCompletedWorkspace', 'setPreviewTab', runtime)(
     api, $, (value: unknown) => String(value), options.t ?? ((key: string) => key), (value: string) => value, 'en', null, { open: false }, { open: false }, (_url: string, _type: string, refresh: () => void) => { options.onJobEvent?.(refresh); return { signal: new AbortController().signal }; }, noop, noop, noop, noop, noop, options.showNotice ?? noop, noop, noop, noop,
-  );
+  ); } finally { spy.mockRestore(); }
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -236,4 +243,30 @@ it('opens the exact Reports origin from a tracked cleanup without saving or retr
   row.querySelector<HTMLButtonElement>('[data-job-action="origin"]')!.click();
   expect(open).toHaveBeenCalledWith(expect.objectContaining({detail:'owner-report'}));
   expect(api.mock.calls.map(([path])=>path)).toEqual(['/jobs','/notifications']);
+});
+
+it('shows an unread Wiki answer toast and opens its exact conversation instead of a Queue job',async()=>{
+ renderShell();
+ let ready=false,read=false;
+ const api=vi.fn(async(path:string)=>{
+   if(path==='/jobs')return {jobs:[]};
+   if(path==='/notifications')return {unread_count:ready&&!read?1:0,notifications:ready?[{id:'wiki-notice',job_id:'wiki:turn',kind:'wiki_chat_ready',title:'Wiki answer ready · Question',target:{sessionId:'session',turnId:'turn'},read_at:read?'now':null}]:[]};
+   if(path==='/notifications/wiki-notice/read'){read=true;return {};}
+   return {};
+ });
+ startRuntime(api);await tick();
+ const open=vi.fn();window.addEventListener('llm-wiki:open-wiki-answer',open);
+ try {
+   ready=true;window.dispatchEvent(new Event('llm-wiki:notifications-changed'));await tick();
+   expect(document.querySelector('#alert-badge')).toHaveTextContent('1');
+   expect(document.querySelector('#queue-toast')).not.toHaveAttribute('hidden');
+   expect(document.querySelector('#queue-toast-title')).toHaveTextContent('Wiki answer ready');
+   document.querySelector<HTMLButtonElement>('#alert-toggle')!.click();await tick();
+   document.querySelector<HTMLButtonElement>('[data-notification-action="open"]')!.click();await tick();
+   expect(open).toHaveBeenCalledOnce();
+   expect(open.mock.calls[0][0].detail).toEqual({sessionId:'session',turnId:'turn'});
+   expect(document.querySelector('#alert-panel')).toHaveAttribute('hidden');
+   expect(document.querySelector('#alert-badge')).toHaveAttribute('hidden');
+   expect(api.mock.calls.some(([path])=>path.startsWith('/jobs/wiki:'))).toBe(false);
+ }finally{window.removeEventListener('llm-wiki:open-wiki-answer',open);}
 });

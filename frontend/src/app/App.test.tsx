@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { App } from './App';
 
@@ -38,6 +38,13 @@ describe('React shell behavior', () => {
     expect(document.querySelector('#search')).toHaveClass('active');
     expect(document.querySelector('#workbench')).not.toHaveClass('active');
     expect(searchNavigation).toHaveClass('active');
+  });
+
+  it('opens Wiki from the global answer notification', () => {
+    render(<App />);
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-view="notepad"]')!);
+    act(()=>window.dispatchEvent(new CustomEvent('llm-wiki:open-wiki-answer',{detail:{sessionId:'session',turnId:'turn'}})));
+    expect(document.querySelector('#search')).toHaveClass('active');
   });
 
   it('opens Notepad from the sidebar and focuses its one writing field', () => {

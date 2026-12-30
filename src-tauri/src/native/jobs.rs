@@ -159,15 +159,19 @@ pub fn conflict_review_status(db_path: &Path, identifier: &str) -> Result<Value,
     }))
 }
 
-pub fn notifications(db_path: &Path, unread_only: bool) -> Result<Value, String> {
+pub fn notifications(
+    db_path: &Path,
+    unread_only: bool,
+    vault_key: Option<&str>,
+) -> Result<Value, String> {
     let connection = database::open(db_path)?;
     let sql = if unread_only {
-        "SELECT id,job_id,kind,title,target_json,read_at,dismissed_at FROM notifications WHERE read_at IS NULL AND dismissed_at IS NULL ORDER BY created_at DESC"
+        "SELECT id,job_id,kind,title,target_json,read_at,dismissed_at FROM notifications WHERE read_at IS NULL AND dismissed_at IS NULL AND (kind != 'wiki_chat_ready' OR json_extract(target_json,'$.vaultKey') = ?) ORDER BY created_at DESC"
     } else {
-        "SELECT id,job_id,kind,title,target_json,read_at,dismissed_at FROM notifications WHERE dismissed_at IS NULL ORDER BY created_at DESC"
+        "SELECT id,job_id,kind,title,target_json,read_at,dismissed_at FROM notifications WHERE dismissed_at IS NULL AND (kind != 'wiki_chat_ready' OR json_extract(target_json,'$.vaultKey') = ?) ORDER BY created_at DESC"
     };
     let mut statement = connection.prepare(sql).map_err(|e| e.to_string())?;
-    let items = statement.query_map([], |row| { let raw:String=row.get(4)?; Ok(json!({"id":row.get::<_,String>(0)?,"job_id":row.get::<_,String>(1)?,"kind":row.get::<_,String>(2)?,"title":row.get::<_,String>(3)?,"target":serde_json::from_str::<Value>(&raw).unwrap_or(json!({})),"read_at":row.get::<_,Option<String>>(5)?,"dismissed_at":row.get::<_,Option<String>>(6)?})) }).map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
+    let items = statement.query_map([vault_key], |row| { let raw:String=row.get(4)?; Ok(json!({"id":row.get::<_,String>(0)?,"job_id":row.get::<_,String>(1)?,"kind":row.get::<_,String>(2)?,"title":row.get::<_,String>(3)?,"target":serde_json::from_str::<Value>(&raw).unwrap_or(json!({})),"read_at":row.get::<_,Option<String>>(5)?,"dismissed_at":row.get::<_,Option<String>>(6)?})) }).map_err(|e| e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())?;
     let unread_count = items
         .iter()
         .filter(|item| item["read_at"].is_null() && item["dismissed_at"].is_null())

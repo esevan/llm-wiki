@@ -45,7 +45,7 @@ fn byte_limited(mut s: String, max: usize) -> String {
     }
     s
 }
-fn root_key(root: &Path) -> Result<String, String> {
+pub(super) fn root_key(root: &Path) -> Result<String, String> {
     let path = root.canonicalize().map_err(|_| "Vault unavailable")?;
     Ok(format!(
         "{:x}",
@@ -861,9 +861,55 @@ async fn turn(
         .await?;
     result["scope"]=scope;
     let created = chrono::Utc::now().to_rfc3339();
-    let conn = database::open(&app.db_path)?;
-    conn.execute("INSERT INTO wiki_chat_turns(vault_key,session_id,turn_id,user_message,mode,created_at,result_json) VALUES(?,?,?,?,?,?,?)",params![key,session,turn_id,message,mode,created,result.to_string()]).map_err(|e|e.to_string())?;
-    Ok(json!({"id":turn_id,"user":message,"createdAt":created,"result":result,"savedPath":null}))
+    let notification_id = persist_answer(
+        app,
+        key,
+        AnswerRecord {
+            session: &session,
+            turn_id: &turn_id,
+            message,
+            mode,
+            created: &created,
+            result: &result,
+        },
+        locale,
+    )?;
+    Ok(json!({"id":turn_id,"user":message,"createdAt":created,"result":result,"savedPath":null,"notificationId":notification_id}))
+}
+
+struct AnswerRecord<'a> {
+    session: &'a str,
+    turn_id: &'a str,
+    message: &'a str,
+    mode: &'a str,
+    created: &'a str,
+    result: &'a Value,
+}
+fn persist_answer(
+    app: &NativeApplication,
+    key: &str,
+    record: AnswerRecord<'_>,
+    locale: &str,
+) -> Result<String, String> {
+    let AnswerRecord {
+        session, turn_id, message, mode, created, result,
+    } = record;
+    let mut conn = database::open(&app.db_path)?;
+    let tx = database::immediate_transaction(&mut conn)?;
+    tx.execute(
+        "INSERT INTO wiki_chat_turns(vault_key,session_id,turn_id,user_message,mode,created_at,result_json) VALUES(?,?,?,?,?,?,?)",
+        params![key,session,turn_id,message,mode,created,result.to_string()],
+    ).map_err(|e| e.to_string())?;
+    let notification_id = Uuid::new_v4().to_string();
+    let label = if locale == "ko" { "Wiki 답변 준비 완료" } else { "Wiki answer ready" };
+    let title = format!("{label} · {}", chars(message, 60));
+    let target = json!({"vaultKey":key,"sessionId":session,"turnId":turn_id});
+    tx.execute(
+        "INSERT INTO notifications(id,job_id,kind,title,target_json) VALUES(?,?,'wiki_chat_ready',?,?)",
+        params![notification_id,format!("wiki:{turn_id}"), title, target.to_string()],
+    ).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(notification_id)
 }
 fn safe_dir(root: &Path) -> Result<PathBuf, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -1032,6 +1078,29 @@ pub(super) async fn execute_with_progress(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn answer_notification_is_atomic_and_bound_to_vault_and_turn() {
+        let (_tmp, app, _) = fixture(None);
+        let key = root_key(&app.vault).unwrap();
+        let session = Uuid::new_v4().to_string();
+        let turn_id = Uuid::new_v4().to_string();
+        let result = json!({"answer":"Test answer","citations":[],"queries":[],"draft":null,"graph":{"nodes":[],"edges":[]}});
+        let record = || AnswerRecord { session: &session, turn_id: &turn_id, message: "Question", mode: "ask", created: "2026-12-30T19:00:00Z", result: &result };
+        let notice = persist_answer(&app, &key, record(), "ko").unwrap();
+        let rows = session_rows(&app, &key, Some(&session)).unwrap();
+        assert_eq!(rows["turns"][0]["id"], turn_id);
+        let notifications = super::super::jobs::notifications(&app.db_path, true, Some(&key)).unwrap();
+        assert_eq!(notifications["unread_count"], 1);
+        assert_eq!(notifications["notifications"][0]["id"], notice);
+        assert_eq!(notifications["notifications"][0]["target"]["turnId"], turn_id);
+        assert_eq!(notifications["notifications"][0]["target"]["sessionId"], session);
+        assert_eq!(super::super::jobs::notifications(&app.db_path, true, Some("other-vault")).unwrap()["unread_count"], 0);
+        assert!(persist_answer(&app, &key, record(), "ko").is_err());
+        assert_eq!(super::super::jobs::notifications(&app.db_path, true, Some(&key)).unwrap()["unread_count"], 1);
+        super::super::jobs::update_notification(&app.db_path, &notice, false).unwrap();
+        assert_eq!(super::super::jobs::notifications(&app.db_path, true, Some(&key)).unwrap()["unread_count"], 0);
+    }
+
     fn fixture(model: Option<&Path>) -> (tempfile::TempDir, NativeApplication, Value) {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("vault");

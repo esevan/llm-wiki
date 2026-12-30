@@ -38,8 +38,13 @@ export function App() {
       setReportsVisited(true);
       setActiveView("reports");
     };
+    const openWiki = () => setActiveView("search");
     window.addEventListener("llm-wiki:open-report", openReport);
-    return () => window.removeEventListener("llm-wiki:open-report", openReport);
+    window.addEventListener("llm-wiki:open-wiki-answer", openWiki);
+    return () => {
+      window.removeEventListener("llm-wiki:open-report", openReport);
+      window.removeEventListener("llm-wiki:open-wiki-answer", openWiki);
+    };
   }, []);
   const [taskApplication, setTaskApplication] = useState<TaskApplicationEvent>();
   const [vaultSetup, setVaultSetup] = useState<

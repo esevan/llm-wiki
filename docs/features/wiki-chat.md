@@ -4,6 +4,8 @@
 
 Choose AI chat, Search, MOC, or Folders in the Wiki sidebar. Chat explores linked notes in the current Vault and uses recent conversation context. Conversation history is persisted locally in SQLite, scoped to the Vault.
 
+You can switch to another app tab or Wiki subtab while an answer is being generated. The chat remains mounted and the completed answer is saved locally. If you are away when it completes, the existing notification bell shows an unread badge and a toast. **Open** takes you to the exact conversation and answer. An answer completed while you are viewing AI chat is marked read; notifications are scoped to the current Vault.
+
 ![Actual React Wiki chat with Mermaid, citations, and a relationship graph](images/wiki-chat.en.png)
 
 The image is a macOS WebKit rendering of the actual React UI using synthetic knowledge, not an installed-app capture. Cited documents glow in the graph; muted documents are connected neighbors. Only authored document links become edges. Select a star, citation number, or reference to read the original and its recorded excerpt. Selecting an older answer restores that answer's graph. Narrow windows switch between chat and the graph/source panel. Markdown, tables, code, Mermaid, and sanitized SVG use the shared content renderer.
