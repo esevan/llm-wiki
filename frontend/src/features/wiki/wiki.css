@@ -111,25 +111,70 @@
 .wiki-search-scope button{font-size:var(--font-size-sm);white-space:nowrap;min-height:30px}
 .wiki-search-scope button:focus-visible{outline:var(--focus-ring)}
 .wiki-search-scope button:disabled{opacity:.65;cursor:default}
-/* One mounted Chat surface moves between its Wiki host and the global modal. */
+/* One mounted Chat surface moves between its Wiki host and the dock. */
 .wiki-chat-surface,.wiki-chat-surface-inner{min-height:0;height:100%;display:grid;grid-template-rows:minmax(0,1fr);overflow:hidden}
 .wiki-chat-surface-inner>.wiki-workspace{height:100%}
-.wiki-popup{position:fixed!important;inset:0;z-index:calc(var(--layer-menu) + 50);display:grid!important;place-items:end end;padding:var(--space-5);background:var(--color-overlay-veil);color:var(--color-text-primary);font-family:var(--font-family-body)}
-.wiki-popup>.wiki-chat-surface-inner{width:min(590px,100%);height:min(820px,calc(100dvh - 2 * var(--space-5)));background:var(--color-bg-elevated);border:var(--border-default);border-radius:var(--radius-dialog);box-shadow:var(--shadow-dialog);grid-template-rows:auto minmax(0,1fr)}
-.wiki-popup-head{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-bottom:var(--border-default)}
-.wiki-popup-head strong{flex:1;color:var(--color-accent-teal)}
-.wiki-popup-head button{font-size:var(--font-size-sm)}
-.wiki-popup .wiki-workspace{grid-template-columns:minmax(0,1fr)}
-.wiki-popup .wiki-context{display:none}
-.wiki-popup .wiki-context-toggle,.wiki-popup .wiki-mobile-back{display:inline-block}
-.wiki-popup .wiki-show-context .wiki-conversation{display:none}
-.wiki-popup .wiki-show-context .wiki-context{display:flex}
-.wiki-launcher{margin:var(--space-3) 0;border:var(--border-default);border-radius:var(--radius-control);background:var(--color-accent-teal-subtle);color:var(--color-accent-teal);font-weight:700;cursor:pointer;padding:var(--space-3)}
-.task-detail-chat-actions{display:flex;align-items:center;gap:var(--space-2)}
-.wiki-task-context{background:var(--color-accent-teal-subtle);padding:4px 8px;border-radius:var(--radius-control);margin-bottom:6px}
+:root{--wiki-panel-width:clamp(320px,34vw,510px)}
+.wiki-side-panel{display:grid;position:fixed;inset:0 0 0 auto;z-index:2;width:var(--wiki-panel-width);min-width:0;min-height:0;background:var(--color-bg-primary);color:var(--color-text-primary);font-family:var(--font-family-body);border-left:var(--border-default);box-shadow:var(--shadow-raised);overflow:hidden}
+.wiki-side-panel>.wiki-chat-surface-inner{width:100%;height:100%;grid-template-rows:auto minmax(0,1fr)}
+.wiki-side-panel-head{display:flex;align-items:center;gap:var(--space-2);padding:var(--space-3) var(--space-4);border-bottom:var(--border-default);background:var(--color-bg-elevated)}
+.wiki-side-panel-head strong{flex:1;color:var(--color-accent-teal)}
+.wiki-side-panel-head button{font-size:var(--font-size-sm)}
+.wiki-side-panel .wiki-workspace{grid-template-columns:minmax(0,1fr)}
+.wiki-side-panel .wiki-context{display:none}
+.wiki-side-panel .wiki-context-toggle,.wiki-side-panel .wiki-mobile-back{display:inline-block}
+.wiki-side-panel .wiki-show-context .wiki-conversation{display:none}
+.wiki-side-panel .wiki-show-context .wiki-context{display:flex}
+.wiki-side-panel .wiki-messages{padding:16px}
+.wiki-side-panel .wiki-conversation-head{padding:12px 16px}
+.wiki-side-panel .wiki-composer{margin:10px 12px 14px}
+@media(min-width:780px){
+  .task-detail-modal-layer:has(>.wiki-side-panel){padding-right:calc(var(--wiki-panel-width) + var(--space-6))}
+}
+/* Narrow windows still have a dismissible dock instead of squeezing the Task. */
+@media(max-width:779px){.wiki-side-panel{width:min(430px,100vw)}}
+@media(max-width:580px){.wiki-side-panel{width:100vw}}
+.task-detail-chat-actions{display:flex;align-items:center;gap:var(--space-2);flex:none}
+.task-detail-chat-actions .task-wiki-chat-button{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;min-height:var(--control-height);padding:6px 12px;border:var(--border-default);border-radius:var(--radius-control);background:var(--color-accent-teal-subtle);color:var(--color-accent-teal);font:700 var(--font-size-sm) var(--font-family-body);cursor:pointer}
+.task-detail-chat-actions .task-wiki-chat-button:hover{border-color:var(--color-accent-teal)}
+.task-detail-chat-actions .task-wiki-chat-button[aria-expanded=true]{background:var(--color-accent-teal-subtle);border-color:var(--color-accent-teal);color:var(--color-accent-teal)}
+.task-detail-chat-actions [data-control="task-detail-close"]{border:0;border-radius:var(--radius-control);background:transparent;color:var(--color-text-primary);font-size:24px;min-width:36px;min-height:36px;cursor:pointer}
+.task-detail-chat-actions button:focus-visible{outline:var(--focus-ring);outline-offset:2px}
+.wiki-task-context{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;background:var(--color-accent-teal-subtle);padding:4px 8px;border-radius:var(--radius-control)}
 .wiki-task-context small{color:var(--color-accent-teal);font-weight:700;overflow-wrap:anywhere}
 .wiki-attachments{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0}
 .wiki-attachments span{display:flex;align-items:center;gap:5px;max-width:100%;overflow-wrap:anywhere;font-size:12px;background:var(--color-bg-muted);border-radius:var(--radius-control);padding:4px 6px}
 .wiki-attachments img{width:38px;height:38px;object-fit:cover;border-radius:4px}
 .wiki-attachments button{padding:2px 5px}
-@media(max-width:640px){.wiki-popup{padding:8px}.wiki-popup>.wiki-chat-surface-inner{height:calc(100dvh - 16px);width:100%}.wiki-popup .wiki-messages{padding:12px}.wiki-popup .wiki-composer{margin:8px}}
+@media(max-width:640px){.wiki-side-panel .wiki-messages{padding:12px}.wiki-side-panel .wiki-composer{margin:8px}}
+
+.wiki-task-selection{width:100%;display:flex!important;flex-direction:column;align-items:stretch!important;gap:6px;margin-bottom:6px}
+.wiki-task-chips{display:flex;align-items:center;flex-wrap:wrap;gap:6px;max-height:108px;overflow:auto}
+.wiki-task-context small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
+.wiki-task-context.muted{opacity:.6}
+.wiki-task-context button{border:0;background:transparent;padding:2px 5px;font-size:12px}
+.wiki-task-picker-toggle{font-size:12px;font-weight:700;color:var(--color-accent-teal)!important}
+.wiki-task-picker{display:grid;gap:6px;min-width:0;border:var(--border-default);border-radius:var(--radius-control);padding:8px;background:var(--color-bg-elevated)}
+.wiki-task-picker input[type=search]{width:100%;min-width:0;padding:6px 8px;border:var(--border-default);border-radius:var(--radius-control);font:inherit}
+.wiki-task-picker-list{max-height:150px;overflow:auto;display:grid;gap:2px}
+.wiki-task-picker-list label{display:flex;align-items:center;gap:6px;padding:5px;min-width:0;cursor:pointer}
+.wiki-task-picker-list label span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.wiki-task-picker>button{justify-self:end;font-size:12px}
+
+.wiki-side-panel .wiki-composer{max-height:55vh;overflow-y:auto}
+
+.wiki-message-attachments{display:grid;gap:8px;margin-top:8px;min-width:0;max-width:100%}
+.wiki-message-attachment{display:grid;gap:5px;min-width:0;max-width:100%;padding:6px;border:var(--border-default);border-radius:var(--radius-control);background:var(--color-bg-primary)}
+.wiki-message-attachment button{border:0;background:transparent;padding:0;display:block;max-width:100%;cursor:zoom-in}
+.wiki-message-attachment img{display:block;max-width:100%;width:auto;max-height:190px;object-fit:contain;border-radius:var(--radius-control);margin:auto}
+.wiki-message-attachment a{display:flex;justify-content:space-between;gap:6px;color:var(--color-accent-teal);font-weight:600;font-size:13px;overflow-wrap:anywhere;text-decoration:underline}
+.wiki-image-overlay{position:fixed;inset:0;z-index:calc(var(--layer-menu) + 100);display:grid;place-items:center;background:var(--color-overlay-veil);padding:20px}
+.wiki-image-dialog{position:relative;min-width:0;max-width:100%;max-height:100%;border-radius:var(--radius-dialog);background:var(--color-bg-primary);padding:12px;box-shadow:var(--shadow-dialog)}
+.wiki-image-close{position:absolute;right:12px;top:12px;z-index:1;border:var(--border-default);background:var(--color-bg-primary);border-radius:var(--radius-control);font-size:24px;cursor:pointer;padding:4px 10px}
+.wiki-image-full{display:block;max-width:100%;border:0;background:transparent;padding:0;cursor:zoom-out}
+.wiki-image-full img{display:block;max-width:calc(100vw - 64px);max-height:calc(100dvh - 64px);object-fit:contain}
+
+.wiki-side-panel{container-type:inline-size}
+.wiki-side-panel .wiki-conversation-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.wiki-side-panel .wiki-title small{white-space:nowrap}
+@container (max-width:420px){.wiki-side-panel .wiki-conversation-head{grid-template-columns:minmax(0,1fr)}.wiki-side-panel .wiki-title small{display:none}.wiki-side-panel .wiki-actions{gap:4px}.wiki-side-panel .wiki-actions button{padding:6px 9px}.wiki-side-panel .wiki-composer>div{gap:4px}}

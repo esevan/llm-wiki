@@ -9,7 +9,7 @@ import './vault-search.css';
 
 export type VaultBrowseTab = 'search' | 'moc' | 'folders';
 type Tab = VaultBrowseTab;
-export function SearchView({ active, wikiTab, refreshRevision }: { active: boolean; wikiTab?: VaultBrowseTab; refreshRevision?: number }) {
+export function SearchView({ active, wikiTab, refreshRevision, wikiPanelOpen=false }: { active: boolean; wikiPanelOpen?:boolean; wikiTab?: VaultBrowseTab; refreshRevision?: number }) {
   const text=useVaultText();
   const [taskId,setTaskId]=useState<string>();
   const taskDetail=useRef<TaskDetailHandle>(null);
@@ -120,6 +120,6 @@ export function SearchView({ active, wikiTab, refreshRevision }: { active: boole
         </>:<div className="vault-reader-state"><h2>{folder&&!notes.some(note=>note.path.startsWith(folder+'/'))?text.empty:text.choose}</h2><p>{folder&&!notes.some(note=>note.path.startsWith(folder+'/'))?text.emptyBody:text.chooseBody}</p></div>}
       </article>
     </section>
-    {taskId&&<TaskDetail key={taskId} ref={taskDetail} taskId={taskId} initialTab="work" sessions={taskSessions.current} onClose={closeTask} onChanged={()=>{setReload(value=>value+1);window.dispatchEvent(new Event('llm-wiki:task-workbench-refresh'));}} onOpenTask={id=>taskDetail.current?.requestLeave(()=>setTaskId(id))} onPrepareKnowledgeArchive={taskClient.prepareKnowledgeArchive} onOrganizeKnowledgeArchive={taskClient.organizeKnowledgeArchive} onPublishKnowledgeArchive={taskClient.publishKnowledgeArchive} onKnowledgeArchiveStatus={taskClient.knowledgeArchiveStatus} onRetryKnowledgeArchive={taskClient.retryKnowledgeArchive} onRecoverKnowledgeArchive={taskClient.recoverKnowledgeArchive}/>}
+    {taskId&&<TaskDetail key={taskId} ref={taskDetail} taskId={taskId} wikiPanelOpen={wikiPanelOpen} initialTab="work" sessions={taskSessions.current} onClose={closeTask} onChanged={()=>{setReload(value=>value+1);window.dispatchEvent(new Event('llm-wiki:task-workbench-refresh'));}} onOpenTask={id=>taskDetail.current?.requestLeave(()=>setTaskId(id))} onPrepareKnowledgeArchive={taskClient.prepareKnowledgeArchive} onOrganizeKnowledgeArchive={taskClient.organizeKnowledgeArchive} onPublishKnowledgeArchive={taskClient.publishKnowledgeArchive} onKnowledgeArchiveStatus={taskClient.knowledgeArchiveStatus} onRetryKnowledgeArchive={taskClient.retryKnowledgeArchive} onRecoverKnowledgeArchive={taskClient.recoverKnowledgeArchive}/>}
   </section>;
 }

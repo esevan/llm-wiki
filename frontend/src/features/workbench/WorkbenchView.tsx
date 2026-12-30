@@ -7,7 +7,7 @@ import { completedTasksNewestFirst } from "./completedTasks";
 import { InputImageAttachment } from "./InputImageAttachment";
 import { useInputImage } from "./useInputImage";
 import type { InputImage } from "../../types/taskWorkbench";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { workbenchSearchMatches } from "./workbenchSearch";
 import { taskClient } from "../../services/taskClient";
 import type {
@@ -27,8 +27,9 @@ import "./task-workbench.css";
 const itemTitle = (item: WorkbenchItem) => item.kind === "capture"
   ? item.captureDistillation?.display.title || item.text
   : item.title;
-export function WorkbenchView({ active, taskApplication, onTaskApplication, onPrepareKnowledgeArchive, onOrganizeKnowledgeArchive, onPublishKnowledgeArchive, onKnowledgeArchiveStatus, onRetryKnowledgeArchive, onRecoverKnowledgeArchive }: {
+export function WorkbenchView({ active, wikiPanelOpen=false, taskApplication, onTaskApplication, onPrepareKnowledgeArchive, onOrganizeKnowledgeArchive, onPublishKnowledgeArchive, onKnowledgeArchiveStatus, onRetryKnowledgeArchive, onRecoverKnowledgeArchive }: {
   active: boolean;
+  wikiPanelOpen?:boolean;
   taskApplication?: TaskApplicationEvent;
   onTaskApplication?: (application: TaskApplicationEvent) => void;
   onPrepareKnowledgeArchive?: (request: KnowledgeArchivePrepareRequest) => Promise<import("../../types/taskWorkbench").KnowledgeArchiveProposal>;
@@ -65,6 +66,21 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
   const refinementImages = useRef(new Map<string, InputImage[]>());
   const [movingTask, setMovingTask] = useState<string>();
   const [focusActive, setFocusActive] = useState(false);
+  const workbenchMainRef=useRef<HTMLDivElement>(null);
+  const [compactLanes,setCompactLanes]=useState(false);
+  // Measure the actual workspace, not the viewport: opening Wiki AI
+  // reserves space without resizing the application window.
+  useLayoutEffect(()=>{
+    const node=workbenchMainRef.current;
+    if(!active||!node)return;
+    const apply=(width:number)=>{if(width>0)setCompactLanes(width<1200);};
+    const measure=()=>apply(node.getBoundingClientRect().width);
+    measure();
+    const observer=typeof ResizeObserver==="undefined"?undefined:new ResizeObserver(entries=>{const entry=entries.find(item=>item.target===node);if(entry)apply(entry.contentRect.width);});
+    observer?.observe(node);
+    window.addEventListener("resize",measure);
+    return()=>{observer?.disconnect();window.removeEventListener("resize",measure);};
+  },[active,wikiPanelOpen]);
   const detailRef = useRef<TaskDetailHandle>(null);
   const refinementRef = useRef<RefinementPanelHandle>(null);
   const [detailRefresh, setDetailRefresh] = useState(0);
@@ -177,14 +193,9 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
     };
   }, [load]);
   useEffect(()=>{
-    const expand=()=>{
-      const proceed=()=>{setRefining(undefined);setDetail(undefined);window.dispatchEvent(new Event("llm-wiki:expand-wiki-chat"));};
-      if(detailRef.current)detailRef.current.requestLeave(proceed);else proceed();
-    };
     const refresh=()=>{void load();setDetailRefresh(v=>v+1);};
-    window.addEventListener("llm-wiki:request-wiki-expand",expand);
     window.addEventListener("llm-wiki:worklog-saved",refresh);
-    return()=>{window.removeEventListener("llm-wiki:request-wiki-expand",expand);window.removeEventListener("llm-wiki:worklog-saved",refresh);};
+    return()=>{window.removeEventListener("llm-wiki:worklog-saved",refresh);};
   },[load]);
   useEffect(() => {
     if (active) void load();
@@ -471,7 +482,7 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
         </div>
         <div className="status">{text.vaultStatus}</div>
       </header>
-      <div className="workbench-main">
+      <div className="workbench-main" ref={workbenchMainRef} data-compact-lanes={compactLanes}>
       <section className="task-capture">
         <form onSubmit={save}>
           <fieldset disabled={busy}>
@@ -585,7 +596,7 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
               </header>
               <div className="workbench-category-scroll">
               <div className="workbench-lanes">
-            {lanes.map(lane => ({ ...lane, items: lane.items.filter(belongs) })).map((lane) => (
+            {(compactLanes?[...lanes].reverse():lanes).map(lane => ({ ...lane, items: lane.items.filter(belongs) })).map((lane) => (
               <section className={`workbench-lane workbench-lane-${lane.id}`} data-lane={lane.id} aria-labelledby={`lane-${categoryIndex}-${lane.id}`} key={lane.id}>
                 <header className="workbench-lane-header">
                   <h3 id={`lane-${categoryIndex}-${lane.id}`}>{lane.title}</h3>
@@ -611,6 +622,7 @@ export function WorkbenchView({ active, taskApplication, onTaskApplication, onPr
           key={detail}
           ref={detailRef}
           taskId={detail}
+          wikiPanelOpen={wikiPanelOpen}
           onClose={() => {
             const leave = () => { setRefining(undefined); setDetail(undefined); setQueueAIOrigin(undefined); restoreDetailFocus(); };
             if (refinementRef.current) refinementRef.current.requestLeave(leave); else leave();

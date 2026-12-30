@@ -25,7 +25,7 @@ Start with [Product Spirit](../product-spirit.md), or use the
 
 ## Find and validate evidence
 
-- [Wiki chat and linked knowledge](wiki-chat.md) searches Vault notes and Task activity, cites linked documents, and continues across the full Wiki view and global popup. Review work-log and linked knowledge proposals before saving.
+- [Wiki chat and linked knowledge](wiki-chat.md) searches Vault notes and Task activity, cites linked documents, and continues across the full Wiki view and Task detail right-side panel. Review work-log and linked knowledge proposals before saving.
 - [Vault search, MOC and folders](fast-vault-search.md) find existing Knowledge and read Markdown, diagrams and local images in one white note reader.
 - [Evidence-rich Vault conflict review](vault-conflict-evidence.md) explains search coverage,
   citations, progress, and cautious result meanings.

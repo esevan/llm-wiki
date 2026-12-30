@@ -68,7 +68,7 @@
 - type: function
   function:
     name: propose_work_log
-    description: Prepare an unsaved work-log entry for explicit user review. Only use when the user asks to record completed work. Use the current Task ID or an exact taskId returned by Task search; never invent one.
+    description: Prepare an unsaved work-log entry for explicit user review. Only use when the user asks to record completed work. Use an explicitly selected Task ID or an exact taskId returned by Task search; never invent one.
     parameters:
       type: object
       properties:

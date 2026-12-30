@@ -4341,7 +4341,7 @@ operations:
                 type: object
                 properties:
                   view: {type: string}
-                  task:
+                  task: &wiki_task_context
                     type: object
                     properties:
                       id: {type: string}
@@ -4355,6 +4355,10 @@ operations:
                       recentWork: {type: string}
                     required: [id, title, revision, state, detail, outcome, scope, checklist, recentWork]
                     additionalProperties: false
+                  tasks:
+                    type: array
+                    maxItems: 8
+                    items: *wiki_task_context
                 required: [view]
                 additionalProperties: false
               attachments:

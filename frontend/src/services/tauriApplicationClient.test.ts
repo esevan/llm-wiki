@@ -20,6 +20,17 @@ describe('Tauri domain command adapter', () => {
     expect(invoke).toHaveBeenCalledWith('wiki_chat_command',{operation:{name:'wiki.turn',input:{...request,locale:'en'}},progress:expect.anything()});
   });
 
+  it('routes Work Log edits and comment deletion with URL-bound identities',async()=>{
+    vi.mocked(invoke).mockResolvedValue({status:200,body:{id:'entry'}});
+    const client=new TauriApplicationClient();
+    const input={operationId:'edit',expectedTaskRevision:2,expectedBody:'old',body:'**new**',taskId:'wrong',entryId:'wrong'};
+    await client.request({path:'/tasks/task/work-log/entry',method:'PUT',body:JSON.stringify(input)});
+    expect(invoke).toHaveBeenLastCalledWith('workflow_command',{operation:{name:'task.work-log.update',input:{...input,taskId:'task',entryId:'entry',locale:'en'}}});
+    const deletion={operationId:'delete',expectedTaskRevision:2,expectedBody:'comment'};
+    await client.request({path:'/tasks/task/work-log/entry/comments/comment',method:'DELETE',body:JSON.stringify(deletion)});
+    expect(invoke).toHaveBeenLastCalledWith('workflow_command',{operation:{name:'work-log.comment.delete',input:{...deletion,taskId:'task',entryId:'entry',commentId:'comment',locale:'en'}}});
+  });
+
   it('routes Notepad saves to the native workflow without a provider',async()=>{
     vi.mocked(invoke).mockResolvedValue({status:200,body:{title:'Test note'}});
     const note={operationId:'notepad-fixture',text:'Test note'};

@@ -7,7 +7,7 @@ import { TaskDetail, type TaskDetailHandle } from '../workbench/TaskDetail';
 import './compass-publication.css';
 import { IconButton } from '../../components/IconButton';
 
-export function CompassView({ active }: { active: boolean }) {
+export function CompassView({ active, wikiPanelOpen=false }: { active: boolean; wikiPanelOpen?:boolean }) {
   const text = useTaskWorkbenchText();
   const [tab, setTab] = useState<'direction' | 'completed'>('direction');
   const [tasks, setTasks] = useState<TaskCard[]>([]);
@@ -121,7 +121,7 @@ export function CompassView({ active }: { active: boolean }) {
           {choiceError && <p role="alert">{choiceError}</p>}
           <div className="compass-confirm-actions"><button type="button" data-control="compass-publication-cancel" disabled={savingChoice} onClick={closeConfirmation}>{tags.cancel}</button><button type="button" className="primary" data-control="compass-publication-confirm" disabled={savingChoice} onClick={() => void saveChoice(confirmation, true)}>{savingChoice ? tags.saving : tags.confirm}</button></div>
         </dialog>}
-        {selected && <TaskDetail key={selected} ref={detail} taskId={selected} initialTab="work"
+        {selected && <TaskDetail key={selected} ref={detail} taskId={selected} wikiPanelOpen={wikiPanelOpen} initialTab="work"
           onPrepareKnowledgeArchive={taskClient.prepareKnowledgeArchive}
           onOrganizeKnowledgeArchive={taskClient.organizeKnowledgeArchive}
           onPublishKnowledgeArchive={taskClient.publishKnowledgeArchive}

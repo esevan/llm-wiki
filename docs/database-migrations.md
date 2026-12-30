@@ -7,9 +7,9 @@ The native application owns one SQLite schema migration boundary in
 version. Application startup applies every later migration in ascending order before any domain
 command or legacy settings import can read the database.
 
-The current schema version is **34**. [`MIGRATIONS`](../src-tauri/src/native/migrations.rs) is the authoritative ordered history.
+The current schema version is **36**. [`MIGRATIONS`](../src-tauri/src/native/migrations.rs) is the authoritative ordered history.
 
-Recent migrations add standalone reports (30), bind cleanup previews (31), index Capture distillation and Knowledge generation (32–33), and track title-based report filenames (34).
+Recent migrations add standalone reports (30), bind cleanup previews (31), index Capture distillation and Knowledge generation (32–33), and track title-based report filenames (34), Vault-scoped Wiki chat history (35), and conversation-specific Task selections (36).
 
 ## Guarantees
 

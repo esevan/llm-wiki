@@ -54,9 +54,9 @@ See [Task work sessions](task-work-sessions.md) and
 
 ## 4. Ask AI while staying in your work
 
-Open **AI chat** from the sidebar or **Wiki AI** from Task detail. The popup shares the full Wiki conversation, including attachments, drafts and responses in progress. Ask for a next action, attach evidence, or request a Work Log proposal. Review and explicitly save the entry; chat itself does not write the record.
+Open **Wiki AI** from Task detail. The right-side panel shares the full Wiki conversation, including attachments, drafts and responses in progress. Ask for a next action, attach evidence, or request a Work Log proposal. Review and explicitly save the entry; chat itself does not write the record.
 
-![Task-context AI chat popup and reviewed work-log proposal](images/tour-lunch-popup.en.png)
+![Task detail and right-side Wiki AI chat](images/tour-lunch-panel.en.png)
 
 See [Wiki chat and linked knowledge](wiki-chat.md).
 
@@ -84,7 +84,7 @@ See [Evidence-bound Knowledge drafts](knowledge-distillation.md),
 
 ## 6. Ask Wiki AI and inspect its sources
 
-**Wiki → AI chat** searches linked Vault notes and Task activity within the selected scopes. Click a citation to read the source and highlight connected notes in the graph. Save new facts as independent linked add-ons after review. Open the same conversation in the popup from another screen.
+**Wiki → AI chat** searches linked Vault notes and Task activity within the selected scopes. Click a citation to read the source and highlight connected notes in the graph. Save new facts as independent linked add-ons after review. Continue the same conversation from the Task detail side panel.
 
 ![Wiki AI chat with cited lunch ordering knowledge and source graph](images/tour-lunch-chat.en.png)
 

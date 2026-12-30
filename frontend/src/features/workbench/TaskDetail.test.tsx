@@ -1,4 +1,6 @@
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {useEffect,useState} from "react";
+import {WikiView} from "../wiki/WikiView";
 import { describe, expect, it, vi } from "vitest";
 import { TaskDetail, type DetailSession } from "./TaskDetail";
 import { formatSystemTime } from "../../services/systemTime";
@@ -35,6 +37,64 @@ const response = (body: unknown) => ({
 });
 
 describe("Task detail", () => {
+  it("keeps the AI dock inside the Task workspace keyboard scope without blocking Work Log", async () => {
+    window.llmWikiApplication={request:vi.fn(async({path})=>response(path==='/wiki/chats'?{sessions:[]}:path==='/vault/browse'?{notes:[],folders:[]}:path==='/wiki/selection'?{selectedTasks:[{id:task.id,title:task.title}]}:task))} as never;
+    const onClose=vi.fn();
+    function Harness(){const [open,setOpen]=useState(false);useEffect(()=>{const toggle=()=>setOpen(v=>!v);window.addEventListener('llm-wiki:popup-task-chat',toggle);return()=>window.removeEventListener('llm-wiki:popup-task-chat',toggle);},[]);return <div className="app"><main><TaskDetail taskId={task.id} wikiPanelOpen={open} onClose={onClose} onChanged={()=>{}}/><WikiView active={false} popup={open} screenContext={{view:'workbench',taskId:task.id,taskTitle:task.title}} onClosePopup={()=>setOpen(false)}/></main></div>;}
+    render(<Harness/>);const toggle=await screen.findByRole('button',{name:'Wiki AI'});toggle.focus();fireEvent.click(toggle);
+    const dock=screen.getByRole('complementary',{name:'Wiki AI'});expect(dock.parentElement).toBe(document.querySelector('.task-detail-modal-layer'));
+    expect(toggle).toHaveAttribute('aria-expanded','true');const entry=screen.getByLabelText('Work Log entry');entry.focus();fireEvent.change(entry,{target:{value:'Still editing work log'}});expect(entry).toHaveValue('Still editing work log');expect(entry).toHaveFocus();
+    const input=screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'});await waitFor(()=>expect(input).toBeEnabled());input.focus();fireEvent.change(input,{target:{value:'Unsent chat question'}});expect(input).toHaveFocus();fireEvent.keyDown(input,{key:'Escape'});
+    expect(screen.queryByRole('complementary',{name:'Wiki AI'})).toBeNull();expect(onClose).not.toHaveBeenCalled();expect(entry).toHaveValue('Still editing work log');
+    fireEvent.click(toggle);expect(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'})).toBe(input);expect(input).toHaveValue('Unsent chat question');
+  });
+
+  it("renders Markdown, copies and edits raw text, and confirms log and comment deletion", async()=>{
+    const original="**Evidence**\n\n- First item";
+    let current={...task,workLog:[{id:"log-edit",body:original,comments:[{id:"comment-edit",body:"**Reply**"}]}]};
+    const copy=vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator,"clipboard",{value:{writeText:copy},configurable:true});
+    const request=vi.fn(async({path,method,body})=>{
+      if(path.includes("/work-log/log-edit")&&["PUT","DELETE"].includes(method)){
+        const input=JSON.parse(body!);
+        if(path.endsWith("/comments/comment-edit")){
+          current={...current,workLog:current.workLog.map(log=>({...log,comments:method==="DELETE"?[]:[{id:"comment-edit",body:input.body}]}))};
+        }else{current={...current,workLog:method==="DELETE"?[]:current.workLog.map(log=>({...log,body:input.body}))};}
+        return response({id:"log-edit"});
+      }
+      return response(current);
+    });
+    window.llmWikiApplication={request} as never;
+    render(<TaskDetail taskId={task.id} onClose={vi.fn()} onChanged={vi.fn()}/>);
+    expect(await screen.findByText("Evidence",{selector:"strong"})).toBeInTheDocument();
+    expect(screen.getByText("Reply",{selector:"strong"})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Copy work log"}));
+    await waitFor(()=>expect(copy).toHaveBeenCalledWith(original));
+    fireEvent.click(screen.getByRole("button",{name:"Edit work log"}));
+    const raw=screen.getByRole("textbox",{name:"Edit raw Markdown: work log"});
+    expect(raw).toHaveValue(original);
+    fireEvent.change(raw,{target:{value:"## New heading\n\n- New item"}});
+    fireEvent.click(screen.getByRole("button",{name:"Save changes"}));
+    expect(await screen.findByRole("heading",{name:"New heading"})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Edit comment"}));
+    const reply=screen.getByRole("textbox",{name:"Edit raw Markdown: comment"});
+    expect(reply).toHaveValue("**Reply**");
+    fireEvent.change(reply,{target:{value:"**Updated reply**"}});
+    fireEvent.click(screen.getByRole("button",{name:"Save changes"}));
+    expect(await screen.findByText("Updated reply",{selector:"strong"})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Delete comment"}));
+    expect(screen.getByText("Delete this comment?")).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole("group",{name:"Confirm deletion"})).getByRole("button",{name:"Cancel"}));
+    expect(screen.getByText("Updated reply")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Delete comment"}));
+    fireEvent.click(within(screen.getByRole("group",{name:"Confirm deletion"})).getByRole("button",{name:"Delete"}));
+    await waitFor(()=>expect(screen.queryByText("Updated reply")).toBeNull());
+    fireEvent.click(screen.getByRole("button",{name:"Delete work log"}));
+    fireEvent.click(within(screen.getByRole("group",{name:"Confirm deletion"})).getByRole("button",{name:"Delete"}));
+    await waitFor(()=>expect(screen.queryByRole("heading",{name:"New heading"})).toBeNull());
+    expect(request.mock.calls.some(([arg])=>arg.method==="DELETE"&&arg.path==="/tasks/task-1/work-log/log-edit")).toBe(true);
+  });
+
   it("reads the current task definition beside the checklist and Work Log without opening Refine", async () => {
     let current = {
       ...task,

@@ -158,7 +158,7 @@ struct Evidence<'a> {
     evidence_limit: usize,
     wiki_enabled: bool,
     task_enabled: bool,
-    current_task: Option<String>,
+    selected_tasks: BTreeSet<String>,
     proposed_log: Option<Value>,
     initial_visuals: Vec<String>,
 }
@@ -178,7 +178,7 @@ impl<'a> Evidence<'a> {
             evidence_limit: 40_000,
             wiki_enabled: true,
             task_enabled: true,
-            current_task: None,
+            selected_tasks: BTreeSet::new(),
             proposed_log: None,
             initial_visuals: vec![],
         }
@@ -503,7 +503,7 @@ impl<'a> Evidence<'a> {
     }
     fn propose_work_log(&mut self, args: Value) -> Result<Value,String> {
         let task_id=string(&args,"taskId")?;
-        if self.current_task.as_deref()!=Some(task_id) && !self.sources.iter().any(|s|s.activity.as_ref().is_some_and(|a|a["taskId"]==task_id)) {
+        if !self.selected_tasks.contains(task_id) && !self.sources.iter().any(|s|s.activity.as_ref().is_some_and(|a|a["taskId"]==task_id)) {
             return Err("Select a Task or retrieve the exact Task before proposing a work log".into());
         }
         let body=string(&args,"body")?.trim();
@@ -515,7 +515,7 @@ impl<'a> Evidence<'a> {
         Ok(json!({"proposed":true,"saved":false,"taskId":task_id,"taskTitle":task["title"],"body":body}))
     }
     fn finish(&self, value: Value) -> Result<Value, String> {
-        if !self.searched && self.current_task.is_none() && self.initial_visuals.is_empty() {
+        if !self.searched && self.selected_tasks.is_empty() && self.initial_visuals.is_empty() {
             return Err("Wiki agent must search the Vault before completing".into());
         }
         let mut citations = Vec::new();
@@ -779,6 +779,42 @@ fn graph(root: &Path, db: Option<&Path>, referenced: &[String]) -> Result<Value,
         json!({"nodes":nodes.iter().map(|p|json!({"path":p,"title":notes.get(p).map(String::as_str).unwrap_or(p)})).collect::<Vec<_>>(),"edges":edges.iter().map(|(from,to)|json!({"from":from,"to":to})).collect::<Vec<_>>() }),
     )
 }
+const MAX_SELECTED_TASKS: usize = 8;
+fn selected_task_ids(value: &Value) -> Result<Vec<String>,String> {
+    let items=value.as_array().ok_or("invalid_input: taskIds must be an array")?;
+    if items.len()>MAX_SELECTED_TASKS {return Err("Select up to eight Tasks".into());}
+    let mut seen=BTreeSet::new();let mut ids=Vec::new();
+    for item in items {
+        let id=item.as_str().filter(|id|!id.trim().is_empty()&&id.chars().count()<=200).ok_or("invalid_input: taskId")?;
+        if seen.insert(id.to_owned()){ids.push(id.to_owned());}
+    }
+    Ok(ids)
+}
+fn task_choices(conn:&rusqlite::Connection, ids:&[String])->Result<Vec<Value>,String>{
+    let mut result=Vec::new();
+    for id in ids {
+        if let Some(title)=conn.query_row("SELECT r.title FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=?",[id],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?{
+            result.push(json!({"id":id,"title":title}));
+        }
+    }
+    Ok(result)
+}
+fn task_catalog(app:&NativeApplication,input:&Value)->Result<Value,String>{
+    let conn=database::open(&app.db_path)?;
+    let query=chars(input["query"].as_str().unwrap_or(""),200);
+    let mut q=conn.prepare("SELECT t.id,r.title,t.state FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE instr(lower(r.title),lower(?))>0 ORDER BY t.last_user_activity_at DESC,t.id LIMIT 60").map_err(|e|e.to_string())?;
+    let rows=q.query_map([query],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?}))).map_err(|e|e.to_string())?;
+    Ok(json!({"tasks":rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?}))
+}
+fn save_selection(app:&NativeApplication,key:&str,input:&Value)->Result<Value,String>{
+    let session=id(input,"sessionId")?;
+    let ids=selected_task_ids(&input["taskIds"])?;
+    let conn=database::open(&app.db_path)?;
+    let tasks=task_choices(&conn,&ids)?;
+    if tasks.len()!=ids.len(){return Err("A selected Task no longer exists".into());}
+    conn.execute("INSERT INTO wiki_chat_task_selections(vault_key,session_id,task_ids_json) VALUES(?,?,?) ON CONFLICT(vault_key,session_id) DO UPDATE SET task_ids_json=excluded.task_ids_json",params![key,session,json!(ids).to_string()]).map_err(|e|e.to_string())?;
+    Ok(json!({"selectedTasks":tasks}))
+}
 fn session_rows(
     app: &NativeApplication,
     key: &str,
@@ -806,7 +842,12 @@ fn session_rows(
                 json!({"id":id,"user":user,"createdAt":created,"result":result,"savedPath":saved}),
             );
         }
-        Ok(json!({"turns":turns}))
+        let saved:Option<String>=conn.query_row("SELECT task_ids_json FROM wiki_chat_task_selections WHERE vault_key=? AND session_id=?",params![key,session],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+        let ids=if let Some(raw)=saved {selected_task_ids(&serde_json::from_str(&raw).map_err(|e|e.to_string())?)?}
+            else if let Some(last)=turns.last(){let screen=&last["result"]["screenContext"];
+                if screen["taskIds"].is_array(){selected_task_ids(&screen["taskIds"])?}else{screen["taskId"].as_str().map(|id|vec![id.to_owned()]).unwrap_or_default()}}
+            else{vec![]};
+        Ok(json!({"turns":turns,"selectedTasks":task_choices(&conn,&ids)?}))
     } else {
         let mut q=conn.prepare("SELECT session_id,MIN(created_at),MAX(created_at),(SELECT x.user_message FROM wiki_chat_turns x WHERE x.vault_key=t.vault_key AND x.session_id=t.session_id ORDER BY x.created_at,x.rowid LIMIT 1) FROM wiki_chat_turns t WHERE vault_key=? GROUP BY session_id ORDER BY MAX(created_at) DESC LIMIT 100").map_err(|e|e.to_string())?;
         let rows=q.query_map([key],|r|Ok(json!({"id":r.get::<_,String>(0)?,"createdAt":r.get::<_,String>(1)?,"updatedAt":r.get::<_,String>(2)?,"title":chars(&r.get::<_,String>(3)?,80)}))).map_err(|e|e.to_string())?;
@@ -844,26 +885,29 @@ fn chat_attachments(value:&Value) -> Result<(Vec<Value>,Vec<Value>,Vec<String>),
     Ok((stored,metadata,visuals))
 }
 
-fn screen_context(app:&NativeApplication,input:&Value,task_enabled:bool)->Result<(Value,Option<String>),String>{
+fn screen_context(app:&NativeApplication,input:&Value,task_enabled:bool)->Result<(Value,BTreeSet<String>),String>{
     let screen=&input["screenContext"];
-    if screen.is_null(){return Ok((Value::Null,None));}
+    if screen.is_null(){return Ok((Value::Null,BTreeSet::new()));}
     let view=string(screen,"view")?;
     if !matches!(view,"workbench"|"search"|"compass"|"reports"|"notepad"|"ai-setup"){return Err("invalid screen context".into());}
     let mut context=json!({"view":view});
-    let task_id=screen["taskId"].as_str().filter(|_|task_enabled&&view=="workbench");
-    if let Some(id)=task_id{
-        // Read just the current definition and bounded text projection, never
-        // load all historical binary attachments or run artifacts for each question.
-        let conn=database::open(&app.db_path)?;
-        let row=conn.query_row("SELECT t.current_revision,t.state,r.title,r.detail,r.outcome,r.scope FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=?",[id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).map_err(|e|e.to_string())?;
+    let legacy=!screen["taskIds"].is_array()&&screen.get("taskIds").is_none();
+    let ids=if !task_enabled {vec![]}else if legacy {screen["taskId"].as_str().filter(|_|view=="workbench").map(|id|vec![id.to_owned()]).unwrap_or_default()}else{selected_task_ids(&screen["taskIds"])?};
+    if ids.is_empty(){return Ok((context,BTreeSet::new()));}
+    let conn=database::open(&app.db_path)?;
+    let count=ids.len();
+    let mut projections=Vec::new();
+    for id in &ids {
+        let row=conn.query_row("SELECT t.current_revision,t.state,r.title,r.detail,r.outcome,r.scope FROM tasks t JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision WHERE t.id=?",[id],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,String>(3)?,r.get::<_,String>(4)?,r.get::<_,String>(5)?))).optional().map_err(|e|e.to_string())?.ok_or("A selected Task no longer exists; remove it from the conversation")?;
         let mut checklist=conn.prepare("SELECT checked,substr(body,1,800) FROM task_checklist_items WHERE task_id=? ORDER BY created_at,rowid LIMIT 40").map_err(|e|e.to_string())?;
         let checks=checklist.query_map([id],|r|Ok(format!("[{}] {}",if r.get::<_,i64>(0)?!=0{"x"}else{" "},r.get::<_,String>(1)?))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?.join("\n");
         let mut log=conn.prepare("SELECT created_at,substr(body,1,600),substr(image_summary,1,200) FROM task_work_log_entries WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 12").map_err(|e|e.to_string())?;
         let logs=log.query_map([id],|r|Ok(format!("{} {} {}",r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?.join("\n");
-        context["task"]=json!({"id":id,"title":chars(&row.2,200),"revision":row.0,"state":row.1,"detail":chars(&row.3,5000),"outcome":chars(&row.4,1500),"scope":chars(&row.5,1200),"checklist":chars(&checks,2000),"recentWork":chars(&logs,5000)});
-        return Ok((context,Some(id.to_owned())));
+        let limit=|n:usize| n/count;
+        projections.push(json!({"id":id,"title":chars(&row.2,200),"revision":row.0,"state":row.1,"detail":chars(&row.3,limit(5000)),"outcome":chars(&row.4,limit(1500)),"scope":chars(&row.5,limit(1200)),"checklist":chars(&checks,limit(2000)),"recentWork":chars(&logs,limit(5000))}));
     }
-    Ok((context,None))
+    if legacy {context["task"]=projections.remove(0);}else{context["tasks"]=json!(projections);}
+    Ok((context,ids.into_iter().collect()))
 }
 
 async fn turn(
@@ -904,7 +948,7 @@ async fn turn(
         }
         return Ok(existing.clone());
     }
-    let (screen,task_id)=screen_context(app,input,task_enabled)?;
+    let (screen,task_ids)=screen_context(app,input,task_enabled)?;
     // Follow-up turns can refer to the latest attachments in this same conversation.
     if stored_attachments.is_empty() {
         if let Some(previous_turn)=previous["turns"].as_array().into_iter().flatten().rev().find(|t|t["result"]["attachments"].as_array().is_some_and(|a|!a.is_empty())){
@@ -933,12 +977,12 @@ async fn turn(
     let mut evidence = Evidence::new(&app.db_path, &app.vault, &app.semantic);
     evidence.evidence_limit = (context_budget / 2).clamp(4000, 120000);
     evidence.wiki_enabled=wiki_enabled;evidence.task_enabled=task_enabled;
-    evidence.current_task=task_id;evidence.initial_visuals=visuals;
+    evidence.selected_tasks=task_ids;evidence.initial_visuals=visuals;
     if !attachment_context.is_empty() {evidence.searched=true;}
     let mut context=json!({"message":message,"mode":mode,"locale":locale,"history":history,"currentDate":chrono::Local::now().date_naive().to_string(),"currentTime":chrono::Local::now().to_rfc3339(),"scope":scope});
     if !screen.is_null(){context["screenContext"]=screen;}
     if !attachment_context.is_empty(){context["attachments"]=json!(attachment_context);}
-    if context.get("attachments").is_some() || context.get("screenContext").and_then(|v|v.get("task")).is_some(){
+    if context.get("attachments").is_some() || context.get("screenContext").and_then(|v|v.get("task").or_else(||v.get("tasks"))).is_some(){
         // Put the user's exact attachment contents ahead of older turns. Leave
         // room for tool results instead of silently truncating supplied files.
         while context.to_string().len()>context_budget.saturating_sub(4000) && context["history"].as_array().is_some_and(|h|!h.is_empty()){
@@ -1246,6 +1290,8 @@ pub(super) async fn execute_with_progress(
                 session_rows(app, &key, session.as_deref())
             }
             "wiki.turn" => turn(app, &key, input, progress).await,
+            "wiki.tasks" => task_catalog(app,input),
+            "wiki.selection.save" => save_selection(app,&key,input),
             "wiki.save" => save(app, &key, input),
             "wiki.log.save" => save_work_log(app,&key,input).await,
             _ => Err("unknown Wiki action".into()),
@@ -1495,6 +1541,51 @@ mod tests {
         today
     }
 
+    #[tokio::test]
+    async fn conversation_task_selections_are_vault_scoped_persistent_and_project_multiple_tasks() {
+        let (_tmp,app,_)=fixture(None);
+        seed_recent_activity(&app);
+        let session=Uuid::new_v4().to_string();let other=Uuid::new_v4().to_string();
+        let result=execute(&app,"wiki.selection.save",&json!({"sessionId":session,"taskIds":["timeline-task","old-task","timeline-task"]})).await;
+        assert_eq!(result.status,200,"{}",result.body);
+        assert_eq!(result.body["selectedTasks"].as_array().unwrap().len(),2);
+        let history=execute(&app,"wiki.list",&json!({"sessionId":session})).await;
+        assert_eq!(history.body["selectedTasks"][0]["title"],"Current task");
+        assert_eq!(history.body["selectedTasks"][1]["title"],"Outside range");
+        assert_eq!(execute(&app,"wiki.list",&json!({"sessionId":other})).await.body["selectedTasks"],json!([]));
+        let catalog=execute(&app,"wiki.tasks",&json!({"query":"Outside"})).await;
+        assert_eq!(catalog.body["tasks"][0]["id"],"old-task");
+        let input=json!({"screenContext":{"view":"reports","taskIds":["timeline-task","old-task"]}});
+        let (context,ids)=screen_context(&app,&input,true).unwrap();
+        assert_eq!(context["tasks"].as_array().unwrap().len(),2);
+        assert_eq!(context["tasks"][0]["revision"],2);
+        assert!(context["tasks"][0]["recentWork"].as_str().unwrap().contains("Released the sync pipeline"));
+        assert!(context["tasks"][1]["recentWork"].as_str().unwrap().contains("Old unrelated work"));
+        let (no_context,no_ids)=screen_context(&app,&input,false).unwrap();assert!(no_context.get("tasks").is_none()&&no_ids.is_empty());
+        let mut evidence=Evidence::new(&app.db_path,&app.vault,&app.semantic);evidence.selected_tasks=ids;
+        assert!(evidence.propose_work_log(json!({"taskId":"old-task","body":"I reviewed this task."})).is_ok());
+        assert!(evidence.propose_work_log(json!({"taskId":"missing","body":"Not authorized"})).is_err());
+        assert_ne!(execute(&app,"wiki.selection.save",&json!({"sessionId":session,"taskIds":["missing"]})).await.status,200);
+        assert_eq!(execute(&app,"wiki.selection.save",&json!({"sessionId":session,"taskIds":[]})).await.status,200);
+        assert_eq!(execute(&app,"wiki.list",&json!({"sessionId":session})).await.body["selectedTasks"],json!([]));
+    }
+
+    #[tokio::test]
+    async fn selected_tasks_reach_the_actual_agent_wire_from_other_views() {
+        let (_tmp,app,_)=fixture(None);seed_recent_activity(&app);
+        let (base,server)=mock_server(1,move |_,body|{
+            let text=body["messages"][1]["content"].as_str().map(str::to_owned).unwrap_or_else(||body["messages"][1]["content"][0]["text"].as_str().unwrap().to_owned());
+            let context:Value=serde_json::from_str(&text).unwrap();
+            assert_eq!(context["screenContext"]["view"],"notepad");
+            assert_eq!(context["screenContext"]["tasks"][0]["id"],"timeline-task");
+            assert_eq!(context["screenContext"]["tasks"][1]["id"],"old-task");
+            json!({"role":"assistant","content":json!({"answer":"Both selected tasks have recorded work.","citations":[],"draft":{"title":"","body":"","linkIds":[]}}).to_string()})
+        }).await;
+        super::super::settings::save_provider(&app.settings_path,&json!({"base_url":base,"model":"fixture","api_key":"fixture"})).unwrap();
+        let response=execute(&app,"wiki.turn",&json!({"sessionId":Uuid::new_v4().to_string(),"turnId":Uuid::new_v4().to_string(),"message":"Compare my selected Tasks","mode":"ask","screenContext":{"view":"notepad","taskIds":["timeline-task","old-task"]}})).await;
+        assert_eq!(response.status,200,"{}",response.body);assert_eq!(server.await.unwrap().len(),1);
+    }
+
     #[test]
     fn timeline_includes_unindexed_notes_and_dated_work_without_semantic_search() {
         let (_tmp,app,_)=fixture(None);
@@ -1574,7 +1665,7 @@ mod tests {
         assert!(chat_attachments(&json!([{"name":"data.bin","mediaType":"application/octet-stream","data":STANDARD.encode([0,255,0])}])).is_err());
         let mut evidence=Evidence::new(&app.db_path,&app.vault,&app.semantic);
         assert!(evidence.propose_work_log(json!({"taskId":"timeline-task","body":"Unbound"})).is_err());
-        evidence.current_task=Some("timeline-task".into());
+        evidence.selected_tasks.insert("timeline-task".into());
         assert!(evidence.propose_work_log(json!({"taskId":"old-task","body":"Wrong task"})).is_err());
     }
 

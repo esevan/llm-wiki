@@ -129,6 +129,10 @@ export function taskOperation(
     }
     if (p.length === 4 && p[2] === "knowledge" && p[3] === "review-notes" && method === "POST")
       return op("task-knowledge.review-note", ids);
+    if (p[2] === "work-log" && p.length === 4 && ["PUT","DELETE"].includes(method))
+      return op(method === "PUT" ? "task.work-log.update" : "task.work-log.delete", {...ids,entryId:p[3]});
+    if (p[2] === "work-log" && p.length === 6 && p[4] === "comments" && ["PUT","DELETE"].includes(method))
+      return op(method === "PUT" ? "work-log.comment.update" : "work-log.comment.delete", {...ids,entryId:p[3],commentId:p[5]});
     if (p.length === 4) {
       if (p[2] === "work-sessions" && method === "GET")
         return op("task.work-session.get", { ...ids, sessionId: p[3] });

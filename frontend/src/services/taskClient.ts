@@ -144,6 +144,8 @@ export const taskClient = {
       "POST",
       { expectedTaskRevision, body, attachment },
     ),
+  editWorkLog: (taskId:string, entryId:string, expectedTaskRevision:number, expectedBody:string, body:string|null, commentId?:string) =>
+    request(`/tasks/${encodeURIComponent(taskId)}/work-log/${encodeURIComponent(entryId)}${commentId?'/comments/'+encodeURIComponent(commentId):''}`,body===null?"DELETE":"PUT",{expectedTaskRevision,expectedBody,...(body===null?{}:{body})}),
   summarizeImage: (entryId: string) =>
     request(`/work-log/${encodeURIComponent(entryId)}/image-summary`, "POST", {}),
   comment: (entryId: string, body: string) =>

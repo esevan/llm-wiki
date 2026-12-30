@@ -51,6 +51,10 @@ impl TaskApplicationService {
             | "task.relationship.delete"
             | "task.readiness.decision"
             | "task.work-log.create"
+            | "task.work-log.update"
+            | "task.work-log.delete"
+            | "work-log.comment.update"
+            | "work-log.comment.delete"
             | "work-log.comment.create"
             | "task.checklist.create"
             | "task.checklist.update"
@@ -143,6 +147,8 @@ impl TaskApplicationService {
                 self.readiness_decision_tx(tx, req(input, "taskId")?, input, at)
             }
             "task.work-log.create" => self.work_log_create_tx(tx, req(input, "taskId")?, input, at),
+            "task.work-log.update" | "task.work-log.delete" | "work-log.comment.update" | "work-log.comment.delete" =>
+                self.edit_work_log_tx(tx, name, req(input,"taskId")?, req(input,"entryId")?, input, at),
             "work-log.comment.create" => self.comment_tx(tx, req(input, "entryId")?, input, at),
             "task.checklist.create" => self.checklist_tx(tx, req(input, "taskId")?, input, at),
             "task.checklist.update" => self.checklist_update_tx(
@@ -463,6 +469,58 @@ impl TaskApplicationService {
         .map_err(|e| e.to_string())?;
         self.record_task_activity(tx, &task, "work_log_comment", input, at)?;
         Ok(json!({"id":id,"entryId":entry,"taskId":task,"createdAt":at}))
+    }
+
+    fn edit_work_log_tx(
+        &self, tx: &Transaction<'_>, name: &str, task: &str, entry: &str,
+        input: &Value, at: &str,
+    ) -> Result<Value, String> {
+        self.expected(tx, task, input)?;
+        let old: String = tx.query_row(
+            "SELECT body FROM task_work_log_entries WHERE id=? AND task_id=?",
+            params![entry,task], |r| r.get(0),
+        ).optional().map_err(|e|e.to_string())?.ok_or("Work log entry not found")?;
+        let is_comment = name.starts_with("work-log.comment");
+        let deleting = name.ends_with(".delete");
+        let (id, previous) = if is_comment {
+            let id = req(input,"commentId")?;
+            let body:String=tx.query_row("SELECT body FROM task_work_log_comments WHERE id=? AND entry_id=?",
+                params![id,entry],|r|r.get(0)).optional().map_err(|e|e.to_string())?.ok_or("Work log comment not found")?;
+            (id,body)
+        } else {
+            let linked:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM task_work_session_runs WHERE work_log_entry_id=?) OR EXISTS(SELECT 1 FROM task_work_session_run_logs WHERE work_log_entry_id=?)",params![entry,entry],|r|r.get(0)).map_err(|e|e.to_string())?;
+            if linked { return Err("invalid_input: linked execution evidence is read-only".into()); }
+            (entry,old)
+        };
+        if input.get("expectedBody").and_then(Value::as_str)!=Some(previous.as_str()){
+            return Err("head_conflict: work log text changed; refresh before editing".into());
+        }
+        if deleting {
+            if is_comment {
+                tx.execute("DELETE FROM task_work_log_comments WHERE id=?",[id]).map_err(|e|e.to_string())?;
+            } else {
+                // Child records have explicit foreign keys; remove the user's
+                // attachments and comments atomically with the manual entry.
+                tx.execute("DELETE FROM task_work_log_comments WHERE entry_id=?",[entry]).map_err(|e|e.to_string())?;
+                tx.execute("DELETE FROM task_attachments WHERE entry_id=?",[entry]).map_err(|e|e.to_string())?;
+                tx.execute("DELETE FROM localized_content WHERE entity_type='task_work_log_entries' AND entity_id=?",[entry]).map_err(|e|e.to_string())?;
+                tx.execute("DELETE FROM task_work_log_entries WHERE id=?",[entry]).map_err(|e|e.to_string())?;
+            }
+        } else {
+            let body = input.get("body").and_then(Value::as_str).ok_or("invalid_input: body is required")?;
+            if body.trim().is_empty() && (is_comment || !tx.query_row("SELECT EXISTS(SELECT 1 FROM task_attachments WHERE entry_id=?) OR EXISTS(SELECT 1 FROM task_work_log_entries WHERE id=? AND image_data<>'')",params![entry,entry],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?) {
+                return Err("invalid_input: body must not be empty".into());
+            }
+            if is_comment {
+                tx.execute("UPDATE task_work_log_comments SET body=? WHERE id=?",params![body,id]).map_err(|e|e.to_string())?;
+            } else {
+                tx.execute("UPDATE task_work_log_entries SET body=? WHERE id=?",params![body,entry]).map_err(|e|e.to_string())?;
+                tx.execute("DELETE FROM localized_content WHERE entity_type='task_work_log_entries' AND entity_id=? AND field_name='body'",[entry]).map_err(|e|e.to_string())?;
+            }
+        }
+        crate::native::task_distillation::mark_task_changed(tx,task)?;
+        self.record_task_activity(tx,task,if is_comment {if deleting {"work_log_comment_deleted"} else {"work_log_comment_edited"}} else if deleting {"work_log_deleted"} else {"work_log_edited"},input,at)?;
+        Ok(json!({"id":id,"entryId":entry,"taskId":task,"deleted":deleting,"body":input.get("body")}))
     }
 
     fn checklist_tx(
@@ -1181,6 +1239,40 @@ mod tests {
     use super::*;
     use rusqlite::params;
     use tempfile::tempdir;
+
+    #[test]
+    fn manual_work_log_and_comments_can_be_edited_and_deleted() {
+        let root=tempdir().unwrap();
+        let db=root.path().join("worklog.db");
+        crate::native::database::initialize(&db).unwrap();
+        let service=TaskApplicationService::new(&db);
+        let task=service.execute("task.create",&json!({"operationId":"create","title":"Work","inputText":"Work"})).unwrap();
+        let id=task["id"].as_str().unwrap();
+        let log=service.execute("task.work-log.create",&json!({"operationId":"log","taskId":id,"expectedTaskRevision":1,"body":"**Old**","attachment":{"name":"notes.txt","mediaType":"text/plain","data":"dGVzdA=="}})).unwrap();
+        let entry=log["id"].as_str().unwrap();
+        let comment=service.execute("work-log.comment.create",&json!({"operationId":"comment","entryId":entry,"body":"Old comment"})).unwrap();
+        let cid=comment["id"].as_str().unwrap();
+        let edit=json!({"operationId":"edit","taskId":id,"entryId":entry,"expectedTaskRevision":1,"expectedBody":"**Old**","body":"# New
+
+- list"});
+        service.execute("task.work-log.update",&edit).unwrap();
+        assert!(service.execute("task.work-log.update",&json!({"operationId":"stale","taskId":id,"entryId":entry,"expectedTaskRevision":1,"expectedBody":"**Old**","body":"Wrong"})).is_err());
+        service.execute("work-log.comment.update",&json!({"operationId":"edit-comment","taskId":id,"entryId":entry,"commentId":cid,"expectedTaskRevision":1,"expectedBody":"Old comment","body":"**Edited**"})).unwrap();
+        let current=service.get(id).unwrap();
+        assert_eq!(current["workLog"][0]["body"],"# New
+
+- list");
+        assert_eq!(current["workLog"][0]["attachment"]["name"],"notes.txt");
+        assert_eq!(current["workLog"][0]["comments"][0]["body"],"**Edited**");
+        service.execute("work-log.comment.delete",&json!({"operationId":"delete-comment","taskId":id,"entryId":entry,"commentId":cid,"expectedTaskRevision":1,"expectedBody":"**Edited**"})).unwrap();
+        assert_eq!(service.get(id).unwrap()["workLog"][0]["comments"],json!([]));
+        service.execute("task.work-log.delete",&json!({"operationId":"delete-log","taskId":id,"entryId":entry,"expectedTaskRevision":1,"expectedBody":"# New
+
+- list"})).unwrap();
+        assert_eq!(service.get(id).unwrap()["workLog"],json!([]));
+        let c=crate::native::database::open(&db).unwrap();
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM task_attachments WHERE entry_id=?",[entry],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
 
     #[test]
     fn direct_task_keeps_its_initial_text_in_detail_and_workbench() {

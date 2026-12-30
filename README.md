@@ -17,9 +17,9 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 2. **Organize and refine.** After automatic organization produces a readable Capture, ask AI to add the headcount, two delivery times, and dietary requests to the completion criteria. Review the result and start work.
 
    ![Task preview with completion criteria, the refinement conversation, and Start work](docs/features/images/tour-lunch-refine.en.jpg)
-3. **Ask AI without leaving your Task.** Select **Wiki AI** from Task detail (or **AI chat** in the sidebar from any screen). Ask what to do next or attach a confirmation screenshot and request a Work Log entry. The popup uses the current Task context; review the proposed entry and select **Add to work log** to save it. Close the popup or open it in Wiki to continue the same conversation, including drafts, attachments and any answer in progress.
+3. **Ask AI without leaving your Task.** Select **Wiki AI** from Task detail to open the right-side panel beside your work. Opened Tasks accumulate in the same conversation; add or remove them with **Select Tasks**. Ask what to do next, attach an image or text file, or review a proposed Work Log entry before saving. Click an image to enlarge it or a filename to download it. Close the panel or open the full Wiki without losing the conversation.
 
-   ![AI chat popup showing the current workshop lunch Task, recommended next action and reviewable Work Log proposal](docs/features/images/tour-lunch-popup.en.png)
+   ![Task detail beside the Wiki AI conversation and selected Tasks](docs/features/images/tour-lunch-panel.en.png)
 4. **Record the work.** The organizer’s delivery confirmation and screenshot can also be added directly to Work Log. Use Codex from Sessions to compare two catering quotes without placing an order. The run leaves a linked Work Log entry you can inspect.
 
    ![Task Work Log with a manually added delivery confirmation and attached screenshot](docs/features/images/tour-lunch-work.en.jpg)
@@ -51,14 +51,13 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 | **Workbench** | Capture an idea or register a Task. Open a Task to refine it, log work, manage sessions, and review completion. |
 | **Compass** | Set goals and browse the full completed Task history. |
 | **Wiki** | Chat with your linked knowledge and Task activity, inspect citations and their graph, add independent notes, or browse Search/MOC/Folders. |
-| **AI chat (popup)** | Open the same Wiki chat anywhere; launch from a Task to ask about its current context and review proposed Work Log entries. |
 | **Notepad** | Save a quick memo with Enter, paste screenshots at the cursor, and find or edit recent notes by date. |
 | **Reports** | Select Tasks, set a reporting period and tone, then review the draft before sharing. |
 | **AI setup** | Choose the Vault, configure the provider and model routing, and manage scoped chat connections. |
 
 The interface supports English and Korean. A compact window keeps the same navigation as an icon rail.
 
-[Wiki chat, tools and linked knowledge](docs/features/wiki-chat.md) · global popup, Task-context work-log review, image/text attachments, selectable Wiki/Task search, date-aware activity retrieval and compact expandable diagrams · Astra 6.3 final-default synthetic evaluation: text **6.16s**, linked knowledge addition **9.17s**, complex DB-image comparison **11.41s** (mean **8.91s**).
+[Wiki chat, tools and linked knowledge](docs/features/wiki-chat.md) · Task detail side panel, multi-Task context, Task-context work-log review, image/text attachments, selectable Wiki/Task search, date-aware activity retrieval and compact expandable diagrams · Astra 6.3 final-default synthetic evaluation: text **6.16s**, linked knowledge addition **9.17s**, complex DB-image comparison **11.41s** (mean **8.91s**).
 
 ## Start the desktop app
 

@@ -434,7 +434,7 @@ impl NativeApplication {
             return response;
         }
         match operation.name.as_str() {
-            "wiki.list" | "wiki.turn" | "wiki.save" | "wiki.log.save" => return wiki_chat::execute(self, &operation.name, &operation.input).await,
+            "wiki.list" | "wiki.turn" | "wiki.save" | "wiki.log.save" | "wiki.tasks" | "wiki.selection.save" => return wiki_chat::execute(self, &operation.name, &operation.input).await,
             "notepad.save" => return notepad::save(self, operation.input).await,
             "notepad.list" => return notepad::list(self, &operation.input),
             "notepad.open" => return notepad::open(self, &operation.input),
@@ -714,7 +714,7 @@ impl NativeApplication {
 
         let derived = match name.as_str() {
             "capture.create" => None,
-            "task.work-log.create" => Some(("task_work_log_entries", "body")),
+            "task.work-log.create" | "task.work-log.update" => Some(("task_work_log_entries", "body")),
             "solution.progress.add" => Some(("solution_progress_entries", "body")),
             "solution.comment.add" => Some(("solution_progress_comments", "body")),
             "solution.checklist.add" => Some(("solution_checklist_items", "body")),
@@ -791,6 +791,10 @@ impl NativeApplication {
             | "task.readiness.decision"
             | "task.work-log.get"
             | "task.work-log.create"
+            | "task.work-log.update"
+            | "task.work-log.delete"
+            | "work-log.comment.update"
+            | "work-log.comment.delete"
             | "task.work-session.list"
             | "task.work-session.get"
             | "task.work-session.create"

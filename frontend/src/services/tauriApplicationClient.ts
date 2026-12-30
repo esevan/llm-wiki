@@ -88,6 +88,8 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   if (method === 'GET' && path === '/settings/codex-home') return { name: 'settings.codex_home.get', input: {} };
   if (method === 'PUT' && path === '/settings/codex-home') return { name: 'settings.codex_home.save', input: body };
   if (method === 'GET' && path === '/wiki/chats') return { name: 'wiki.list', input: { sessionId: url.searchParams.get('sessionId') } };
+  if (method === 'GET' && path === '/wiki/tasks') return { name: 'wiki.tasks', input: { query: url.searchParams.get('q') ?? '' } };
+  if (method === 'POST' && path === '/wiki/selection') return { name: 'wiki.selection.save', input: body };
   if (method === 'POST' && path === '/wiki/turn') return { name: 'wiki.turn', input: { ...body, locale } };
   if (method === 'POST' && path === '/wiki/log/save') return { name: 'wiki.log.save', input: { ...body, locale } };
   if (method === 'POST' && path === '/wiki/save') return { name: 'wiki.save', input: body };

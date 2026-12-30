@@ -24,7 +24,7 @@
 
 ## 근거를 찾고 검증하기
 
-- [Wiki 대화 및 연결 지식](wiki-chat.ko.md)은 Vault·Task 활동 검색과 원문 인용을 지원하며 전체 Wiki와 전역 팝업의 대화를 공유합니다. 작업로그와 추가 지식 제안은 검토 후 저장합니다.
+- [Wiki 대화 및 연결 지식](wiki-chat.ko.md)은 Vault·Task 활동 검색과 원문 인용을 지원하며 전체 Wiki와 Task 상세 사이드 패널의 대화를 공유합니다. 작업로그와 추가 지식 제안은 검토 후 저장합니다.
 - [Vault 검색·MOC·폴더 탐색](fast-vault-search.ko.md)은 기존 Knowledge를 찾고 흰 Markdown 리더에서 다이어그램과 이미지를 읽게 합니다.
 - [근거 중심 Vault 충돌 검토](vault-conflict-evidence.ko.md)는 검색 coverage, 인용, 진행률,
   보수적인 판정 의미를 설명합니다.

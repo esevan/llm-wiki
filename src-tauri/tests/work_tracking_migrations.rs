@@ -1,8 +1,8 @@
 use llm_wiki_desktop::NativeApplication;
 use tempfile::tempdir;
 
-// Migration 34 (a3b761f) adds title-based report paths.
-const CURRENT_SCHEMA_VERSION: i64 = 34;
+// Migration 36 adds Vault-scoped Wiki chat Task selections.
+const CURRENT_SCHEMA_VERSION: i64 = 36;
 
 #[test]
 fn work_tracking_schema_is_complete_and_idempotent() {
@@ -28,6 +28,8 @@ fn work_tracking_schema_is_complete_and_idempotent() {
         "task_completion_stops",
         "desktop_reports",
         "desktop_report_cleanup_previews",
+        "wiki_chat_turns",
+        "wiki_chat_task_selections",
     ] {
         let count: i64 = connection
             .query_row(
@@ -142,4 +144,28 @@ fn report_schema_preserves_tasks_and_existing_drafts_on_upgrade() {
             .unwrap();
         assert_eq!(violations, 0);
     }
+}
+
+#[test]
+fn wiki_task_selection_migration_preserves_existing_turns() {
+    let root = tempdir().unwrap();
+    let db = root.path().join("state.sqlite3");
+    let vault = root.path().join("vault");
+    NativeApplication::isolated(&vault, &db).unwrap();
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection.execute_batch(
+        "INSERT INTO wiki_chat_turns(vault_key,session_id,turn_id,user_message,mode,created_at,result_json)
+         VALUES ('vault','session','turn','Existing question','ask','2026-12-30','{}');
+         DROP TABLE wiki_chat_task_selections;
+         PRAGMA user_version=35;"
+    ).unwrap();
+    drop(connection);
+    NativeApplication::isolated(&vault, &db).unwrap();
+    NativeApplication::isolated(&vault, &db).unwrap();
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    let message: String = connection.query_row("SELECT user_message FROM wiki_chat_turns WHERE turn_id='turn'", [], |row| row.get(0)).unwrap();
+    assert_eq!(message, "Existing question");
+    let count: i64 = connection.query_row("SELECT COUNT(*) FROM wiki_chat_task_selections", [], |row| row.get(0)).unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), CURRENT_SCHEMA_VERSION);
 }

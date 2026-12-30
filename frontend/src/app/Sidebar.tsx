@@ -6,7 +6,6 @@ import type { ViewId } from './App';
 interface SidebarProps {
   activeView: ViewId;
   onSelectView: (view: ViewId) => void;
-  onOpenWikiChat?:()=>void;
 }
 
 const navigation = [
@@ -24,7 +23,7 @@ function subscribeLocale(changed: () => void) {
   return () => observer.disconnect();
 }
 
-export function Sidebar({ activeView, onSelectView, onOpenWikiChat }: SidebarProps) {
+export function Sidebar({ activeView, onSelectView }: SidebarProps) {
   const locale = useSyncExternalStore(subscribeLocale,
     () => document.documentElement.lang.startsWith('ko') ? 'ko' : 'en', () => 'en');
   const text = locale === 'ko' ? korean : english;
@@ -47,7 +46,6 @@ export function Sidebar({ activeView, onSelectView, onOpenWikiChat }: SidebarPro
           </button>
         ))}
       </nav>
-      {onOpenWikiChat&&<button className="wiki-launcher" data-control="wiki-popup-open" onClick={onOpenWikiChat} type="button">✦ {locale==="ko"?"AI 대화":"AI chat"}</button>}
       <label className="locale-switch">
         <span>{text['language.label']}</span>
         <select id="locale-select" data-control="locale-select" aria-label={text['language.label']} defaultValue={locale}>

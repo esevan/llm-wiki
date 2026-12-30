@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import { WorkbenchView } from "./WorkbenchView";
 
@@ -58,6 +58,27 @@ const response = (body: unknown, ok = true, status = ok ? 200 : 500) => ({
 });
 
 describe("Task Workbench", () => {
+  it("reorders narrow preparation lanes by importance and restores the wide board",async()=>{
+    let resize:ResizeObserverCallback|undefined;let target:Element|undefined;
+    vi.stubGlobal("ResizeObserver",class {constructor(callback:ResizeObserverCallback){resize=callback;}observe(node:Element){target=node;}disconnect(){}});
+    try{
+      window.llmWikiApplication={request:vi.fn().mockResolvedValue(response(snapshot))};
+      render(<WorkbenchView active/>);
+      await screen.findByText("Plan release");
+      const main=document.querySelector(".workbench-main")!;
+      const order=()=>Array.from(main.querySelectorAll("[data-lane]")).map(el=>el.getAttribute("data-lane"));
+      expect(order()).toEqual(["inbox","refining","tasks"]);
+      const measure=(width:number)=>act(()=>resize?.([{target,contentRect:{width}} as ResizeObserverEntry],{} as ResizeObserver));
+      measure(800);
+      expect(main).toHaveAttribute("data-compact-lanes","true");
+      expect(order()).toEqual(["tasks","refining","inbox"]);
+      expect(screen.getByText("Plan release")).toBeInTheDocument();
+      measure(1280);
+      expect(main).toHaveAttribute("data-compact-lanes","false");
+      expect(order()).toEqual(["inbox","refining","tasks"]);
+    }finally{vi.unstubAllGlobals();}
+  });
+
   it("searches every loaded card locally, including held, old completed and nested tasks", async () => {
     const items = [
       {kind:"task", id:"parent", taskRevision:1, state:"task", title:"Workshop"},

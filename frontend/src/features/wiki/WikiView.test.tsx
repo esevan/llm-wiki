@@ -181,26 +181,94 @@ it('moves the same draft and pending conversation between popup and full Wiki, a
  });
  window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
  const context={view:'workbench',taskId:'task-1',taskTitle:'Sync platform'};
- const view=render(<WikiView active={false} popup screenContext={context}/>);
+ const view=render(<><div data-task-detail-modal="true"/><WikiView active={false} popup screenContext={context}/></>);
  await screen.findByText('Talk to your Wiki');
  const input=screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'});
  fireEvent.change(input,{target:{value:'Record my review'}});
  const attachment=new File(['Test report'],'report.txt',{type:'text/plain'});
  fireEvent.change(document.querySelector('[data-control="wiki-attachment-input"]')!,{target:{files:[attachment]}});
  await screen.findByText('report.txt');
- view.rerender(<WikiView active popup={false} screenContext={context} expandRevision={1}/>);
+ view.rerender(<><div data-task-detail-modal="true"/><WikiView active popup={false} screenContext={context} expandRevision={1}/></>);
  expect(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'})).toBe(input);
  expect(input).toHaveValue('Record my review');
  fireEvent.click(screen.getByRole('button',{name:'Send'}));
- await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/turn',body:expect.stringContaining('"taskId":"task-1"')})));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/turn',body:expect.stringContaining('"taskIds":["task-1"]')})));
  const req=request.mock.calls.find(([x])=>x.path==='/wiki/turn')![0];
  const submitted=JSON.parse(req.body!);
  expect(submitted.attachments[0].data).toBe(btoa('Test report'));
- view.rerender(<WikiView active={false} popup screenContext={context} expandRevision={1}/>);
+ view.rerender(<><div data-task-detail-modal="true"/><WikiView active={false} popup screenContext={context} expandRevision={1}/></>);
  await act(async()=>release({...chat(submitted.turnId,'Record my review'),result:{...chat('','').result,workLog:proposal,attachments:submitted.attachments}}));
  await screen.findByText('Work log · preview');
  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/log/save'}));
  fireEvent.click(screen.getByRole('button',{name:'Add to work log'}));
  await screen.findByText('Saved to work log');
  expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/log/save',body:JSON.stringify({turnId:submitted.turnId})}));
+});
+
+it('accumulates opened Tasks in the current chat, preserves them after closing Tasks, and restores each session selection',async()=>{
+ const tasks=[{id:'a',title:'First Task'},{id:'b',title:'Second Task'},{id:'c',title:'Third Task'}];
+ const selections=new Map<string,string[]>([['old-chat',['c']]]);
+ const request=vi.fn(async(input:{path:string;body?:string})=>{
+   let body:unknown={};
+   if(input.path==='/wiki/chats')body={sessions:[{id:'old-chat',title:'Old chat',updatedAt:'2026-12-30'}]};
+   else if(input.path.startsWith('/wiki/chats?'))body={turns:[],selectedTasks:tasks.filter(t=>(selections.get('old-chat')??[]).includes(t.id))};
+   else if(input.path.startsWith('/wiki/tasks?'))body={tasks};
+   else if(input.path==='/wiki/selection'){const v=JSON.parse(input.body!);selections.set(v.sessionId,v.taskIds);body={selectedTasks:tasks.filter(t=>v.taskIds.includes(t.id))};}
+   else if(input.path==='/vault/browse')body={notes:[],folders:[]};
+   else if(input.path==='/wiki/turn'){const v=JSON.parse(input.body!);body=chat(v.turnId,v.message);}
+   return {ok:true,status:200,json:async()=>body};
+ });
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ const view=render(<div className="app"><div data-task-detail-modal="true"/><main><WikiView active={false} popup screenContext={{view:'workbench',taskId:'a',taskTitle:'First Task'}}/></main></div>);
+ await screen.findByText('Talk to your Wiki');
+ await screen.findByRole('button',{name:'Remove Task: First Task'});
+ expect(screen.getByRole('button',{name:'Remove Task: Third Task'})).toBeInTheDocument();
+ view.rerender(<div className="app"><div data-task-detail-modal="true"/><main><WikiView active={false} popup screenContext={{view:'workbench'}}/></main></div>);
+ expect(screen.getByRole('button',{name:'Remove Task: First Task'})).toBeInTheDocument();
+ view.rerender(<div className="app"><div data-task-detail-modal="true"/><main><WikiView active={false} popup screenContext={{view:'workbench',taskId:'b',taskTitle:'Second Task'}}/></main></div>);
+ await screen.findByRole('button',{name:'Remove Task: Second Task'});
+ fireEvent.click(screen.getByRole('button',{name:'Remove Task: Third Task'}));
+ fireEvent.click(screen.getByRole('button',{name:/Select Tasks/}));
+ const picker=await screen.findByRole('region',{name:'Choose Tasks'});
+ await within(picker).findByRole('checkbox',{name:'Third Task'});
+ fireEvent.click(within(picker).getByRole('checkbox',{name:'Third Task'}));
+ fireEvent.click(within(picker).getByRole('button',{name:'Done'}));
+ await waitFor(()=>expect(selections.get('old-chat')).toEqual(['a','b','c']));
+ fireEvent.change(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'}),{target:{value:'Compare these Tasks'}});
+ fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await screen.findByText(/Get written approval first/);
+ const sent=JSON.parse(request.mock.calls.find(([r])=>r.path==='/wiki/turn')![0].body!);
+ expect(sent.screenContext.taskIds).toEqual(['a','b','c']);
+ fireEvent.click(screen.getByRole('button',{name:'+ New chat'}));
+ expect(screen.getByRole('button',{name:'Remove Task: Second Task'})).toBeInTheDocument();
+ expect(screen.queryByRole('button',{name:'Remove Task: First Task'})).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'History'}));
+ fireEvent.click(screen.getByRole('button',{name:/Old chat/}));
+ await screen.findByRole('button',{name:'Remove Task: First Task'});
+ expect(screen.getByRole('button',{name:'Remove Task: Third Task'})).toBeInTheDocument();
+});
+
+it('renders image and file links in the pending and saved user message, and supports image preview',async()=>{
+ let release!:(value:WikiTurn)=>void;
+ const request=vi.fn(async(input:{path:string;body?:string})=>{
+  let body:unknown={};if(input.path==='/wiki/chats')body={sessions:[]};else if(input.path==='/vault/browse')body={notes:[],folders:[]};else if(input.path==='/wiki/turn')body=await new Promise<WikiTurn>(r=>release=r);
+  return {ok:true,status:200,json:async()=>body};
+ });
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ render(<WikiView active/>);await screen.findByText('Talk to your Wiki');
+ const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpd0AAAAASUVORK5CYII=';
+ const files=[new File([Uint8Array.from(atob(png),c=>c.charCodeAt(0))],'result.png',{type:'image/png'}),new File(['test result'],'result.txt',{type:'text/plain'})];
+ fireEvent.change(document.querySelector('[data-control="wiki-attachment-input"]')!,{target:{files}});
+ await screen.findByText('result.txt');fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ const link=await screen.findByRole('link',{name:'Download: result.txt'});
+ expect(link).toHaveAttribute('download','result.txt');expect(link).toHaveAttribute('href','data:text/plain;base64,'+btoa('test result'));
+ expect(screen.getByRole('img',{name:'result.png'})).toHaveAttribute('src','data:image/png;base64,'+png);
+ const image=screen.getByRole('button',{name:'Enlarge image: result.png'});fireEvent.click(image);
+ const dialog=screen.getByRole('dialog',{name:'result.png'});fireEvent.click(within(dialog).getByRole('button',{name:'Close enlarged image'}));
+ expect(screen.queryByRole('dialog',{name:'result.png'})).toBeNull();
+ const body=JSON.parse(request.mock.calls.find(([r])=>r.path==='/wiki/turn')![0].body!);
+ await act(async()=>release({...chat(body.turnId,body.message),result:{...chat('','').result,attachments:body.attachments}}));
+ await screen.findByText(/Get written approval first/);
+ expect(screen.getByRole('link',{name:'Download: result.png'})).toHaveAttribute('download','result.png');
+ expect(screen.getByRole('img',{name:'result.png'})).toHaveAttribute('src','data:image/png;base64,'+png);
 });

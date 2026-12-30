@@ -1795,3 +1795,63 @@ main:has(.task-workbench.active :is(.task-detail, .refinement-panel)) {
 @media (max-width: 640px) {
   .workbench-search { flex-basis: 100%; max-width: none; margin-left: 0; }
 }
+
+/* The Task header owns its Wiki AI action, including the active dock state. */
+.task-detail-header .task-detail-chat-actions > button.task-wiki-chat-button{color:var(--color-accent-teal);background:var(--color-accent-teal-subtle);border-color:var(--color-border-default);font-weight:700;min-height:36px;padding:8px 12px}
+.task-detail-header .task-detail-chat-actions > button.task-wiki-chat-button[aria-expanded="true"]{color:var(--color-accent-teal);background:var(--color-accent-teal-subtle);border-color:var(--color-accent-teal)}
+.task-detail-header .task-detail-chat-actions > button.task-wiki-chat-button[aria-expanded="true"]:hover{color:var(--color-accent-strong);background:var(--color-accent-teal-subtle);border-color:var(--color-accent-strong)}
+.task-detail-modal-layer:has(>.wiki-side-panel) .task-detail-back{display:none}
+
+/* Work Log and its comments share the same raw Markdown editing controls. */
+.work-log-text { min-width:0; }
+.work-log-text-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:4px; margin-bottom:var(--space-2); }
+.work-log-text-actions button { font-size:var(--font-size-sm); padding:4px 8px; min-height:28px; border:var(--border-default); border-radius:var(--radius-control); background:var(--color-bg-primary); color:var(--color-text-secondary); cursor:pointer; }
+.work-log-text-actions button:hover:not(:disabled) { color:var(--color-accent-teal); border-color:var(--color-accent-teal); }
+.work-log-text-actions button:disabled { opacity:.55; cursor:default; }
+.work-log-text > .knowledge-markdown { padding:0; max-width:100%; font-size:var(--font-size-md); overflow-wrap:anywhere; }
+.work-log-text-actions time { margin-inline-end:auto; font-size:var(--font-size-sm); color:var(--color-text-secondary); }
+.work-log-text > .knowledge-markdown > :last-child { margin-bottom:0; }
+.work-log-text > .knowledge-markdown :is(h1,h2,h3,h4,h5,h6) { font-size:1.1em; line-height:1.4; margin:.6em 0 .3em; }
+.work-log-text > .knowledge-markdown > :first-child { margin-top:0; }
+.task-detail .work-log-text > .knowledge-markdown p { white-space:pre-line; margin:.4em 0; }
+.work-log-text > .knowledge-markdown :is(ul,ol){ padding-inline-start:var(--space-5); margin:.4em 0; }
+.work-log-text > .knowledge-markdown :is(pre,table){ max-width:100%; overflow:auto; }
+.work-log-text-editor textarea { width:100%; min-height:100px; resize:vertical; font-family:var(--font-family-mono); font-size:var(--font-size-sm); }
+.work-log-text-editor .work-log-text-actions { margin-top:var(--space-1); }
+.work-log-text-confirm { margin-top:var(--space-2); padding:var(--space-2); border:var(--border-default); border-radius:var(--radius-control); background:var(--color-bg-primary); }
+.work-log-text-feedback { display:block; text-align:right; color:var(--color-text-secondary); overflow-wrap:anywhere; }
+.log-entry .comment { border-top:var(--border-default); padding-top:var(--space-2); }
+
+.log-entry .inline-form textarea { flex:1; min-width:0; resize:vertical; }
+
+
+/* Narrow workspaces prioritize prepared work; each lane preserves the
+   normal desktop card dimensions and scrolls horizontally by itself. */
+.workbench-main[data-compact-lanes="true"] .workbench-lanes {
+  grid-template-columns:minmax(0,1fr);
+}
+.workbench-main[data-compact-lanes="true"] .workbench-lanes .workbench-lane {padding:var(--space-3);}
+.workbench-main[data-compact-lanes="true"] .workbench-lanes .workbench-lane-hint {margin:var(--space-1) 0 var(--space-2);}
+.workbench-main[data-compact-lanes="true"] .workbench-lanes .workbench-lane-cards {
+  display:flex;
+  flex-wrap:nowrap;
+  align-items:flex-start;
+  gap:var(--space-3);
+  min-width:0;
+  max-width:100%;
+  max-height:none;
+  overflow-x:auto;
+  overflow-y:hidden;
+  scrollbar-gutter:auto;
+  overscroll-behavior-x:contain;
+  scroll-snap-type:x proximity;
+  scroll-padding-inline:var(--space-1);
+  padding:var(--space-1);
+}
+.workbench-main[data-compact-lanes="true"] .workbench-lanes .workbench-lane-cards > .canonical-card {
+  flex:0 0 min(var(--workbench-card-width),100%);
+  scroll-snap-align:start;
+}
+.workbench-main[data-compact-lanes="true"] .workbench-lanes .workbench-lane-cards > .region-empty {
+  flex:1 0 100%;
+}

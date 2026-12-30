@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 35;
+pub const CURRENT_SCHEMA_VERSION: i64 = 36;
 
 type MigrationFunction = for<'connection> fn(&Transaction<'connection>) -> Result<(), String>;
 type LegacyLocalizationRow = (String, String, String, String, String, String, String);
@@ -192,7 +192,16 @@ const MIGRATIONS: &[Migration] = &[
         name: "persist Vault-scoped Wiki chat turns",
         run: add_wiki_chat,
     },
+    Migration {
+        version: 36,
+        name: "persist Wiki conversation Task selections",
+        run: add_wiki_task_selections,
+    },
 ];
+
+fn add_wiki_task_selections(tx: &Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(include_str!("wiki_task_selection_schema.sql")).map_err(|e| e.to_string())
+}
 
 fn add_wiki_chat(tx: &Transaction<'_>) -> Result<(), String> {
     tx.execute_batch(include_str!("wiki_chat_schema.sql")).map_err(|e| e.to_string())

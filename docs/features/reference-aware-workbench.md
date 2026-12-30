@@ -117,9 +117,11 @@ If Knowledge correction is acknowledged but the subsequent read fails, the UI re
 
 Routine search decisions, empty search outcomes and technical diagnostics are available in collapsed **Reference search details**. Search diagnostics, including unverified retrieval, remain in collapsed details; actual partial-generation guidance and evidenced critical findings remain visible. Title validation appears beside an invalid current title; valid titles have no error guidance.
 
-Workbench cards stay 320 px wide on desktop and shrink only when the available lane is narrower. Lanes wrap to fit the workspace. Each lane has its own viewport-bounded, keyboard-focusable vertical card scroller; headings stay outside it, and the page scroll reaches other categories.
+Workbench cards stay 320 px wide on desktop and shrink only when the available lane is narrower. When the available Workbench content width is below 1,200 px, preparation lanes stack vertically in priority order: Refined Tasks, Refining, then Inbox. Each lane scrolls horizontally and keeps its fixed-size cards. Wider workspaces retain the left-to-right layout and keyboard-focusable vertical card scrollers; headings stay outside each scroller.
 
-Workbench cards use a fixed 320 × 240 px desktop size. Each lane uses its available width for additional card columns without stretching cards; the lane keeps its independent vertical scroll. Titles and original-content previews show at most two lines with ellipsis, and actions share a consistent bottom baseline. Full text remains available in Task detail or Capture refinement. The Subtasks button opens the parent Task detail, where its hierarchy can expand without changing board card size.
+![Narrow Workbench with priority-ordered horizontal card lanes](images/workbench-compact-lanes.en.png)
+
+Workbench cards use a fixed 320 × 240 px desktop size. Each lane uses its available width for additional card columns without stretching cards; wide lanes keep their independent vertical scroll and compact lanes use horizontal scroll. Titles and original-content previews show at most two lines with ellipsis, and actions share a consistent bottom baseline. Full text remains available in Task detail or Capture refinement. The Subtasks button opens the parent Task detail, where its hierarchy can expand without changing board card size.
 
 The preview starts with summary, goal and completion criteria. Scope, constraints
 and approach are expandable; editing and comparison retain all existing fields.
@@ -135,6 +137,12 @@ Preview keeps the main reading area and gives the existing chat/evidence rail a 
 ## Task lifecycle and completed history
 
 Opening Refine reads the existing session without reactivating an applied refinement. Preview generation and later refinement conversations have their own lifecycle: a Task with an applied refinement stays in Refined Tasks until an explicit Task lifecycle action changes its placement. A received Task can still enter the initial refining flow.
+
+Work Log entries and comments render Markdown, including headings, lists, tables, code and the shared compact diagram viewer. Use **Copy** to copy the original Markdown, **Edit** to change the raw text in a plain textarea, and **Delete** with confirmation. Manual Work Log deletion also removes its attachments and comments. A linked Codex execution's original evidence remains read-only, and completed Tasks must be explicitly reopened before editing existing records. Comments on active Tasks can be independently edited or deleted. Use Shift+Enter for a newline in the comment composer.
+
+![Rendered Work Log and comment](images/worklog-markdown.en.png)
+
+![Plain Markdown textarea for editing](images/worklog-edit.en.png)
 
 Completed Tasks expose past refinement, saved preview versions, comparisons, references and sessions for reading. They reject new refinement messages, preview generation, edits, restoration and application, including results that finish after completion. Task definitions, checklist state, decisions, links and existing Work Log evidence are read-only. Knowledge draft correction, review and publication remain separate and available. An explicit reopen preserves the original completion record before allowing new work.
 

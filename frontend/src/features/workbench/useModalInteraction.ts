@@ -67,6 +67,7 @@ export function useModalInteraction(root: RefObject<HTMLElement | null>, priorit
     const keydown = (event: KeyboardEvent) => {
       if (!ownsInput() || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+      if (event.key === "Escape" && priority === 10 && event.target instanceof Element && event.target.closest(".wiki-side-panel")) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();

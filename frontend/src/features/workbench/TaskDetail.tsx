@@ -13,6 +13,7 @@ import { KnowledgeMarkdown } from "../../components/KnowledgeMarkdown";
 import { KnowledgeReviewPanel, type KnowledgeArchiveOperation, type KnowledgeArchiveOrganizeRequest, type KnowledgeArchivePrepareRequest, type KnowledgeArchivePublishRequest, type KnowledgeArchiveRecoverRequest, type KnowledgeReviewPanelHandle } from "./KnowledgeReviewPanel";
 import { RefinementPanel, type RefinementPanelHandle } from "./RefinementPanel";
 import { TaskJourneyGraph } from "./TaskJourneyGraph";
+import { WorkLogText } from "./WorkLogText";
 import { WorkLogDistillation } from "./WorkLogDistillation";
 import { TaskWorkSessions, type WorkSessionDraft } from "./TaskWorkSessions";
 import { useTaskWorkbenchText } from "./taskWorkbenchText";
@@ -119,6 +120,7 @@ export type DetailSession = {
 
 export function TaskDetail({
   taskId,
+  wikiPanelOpen=false,
   onClose,
   onChanged,
   onRequestDelete,
@@ -145,6 +147,7 @@ export function TaskDetail({
   ref,
 }: {
   taskId: string;
+  wikiPanelOpen?:boolean;
   onOpenTask?: (id: string) => void;
   onClose: () => void;
   onChanged: () => void;
@@ -454,6 +457,14 @@ export function TaskDetail({
     if (closePrompt) { pendingLeave.current = undefined; setClosePrompt(false); }
     else requestLeave(onClose);
   });
+  useEffect(()=>{
+    const expand=()=>{
+      if(modalRef.current!==Array.from(document.querySelectorAll('[data-task-detail-modal="true"]')).at(-1))return;
+      requestLeave(()=>{onClose();window.dispatchEvent(new Event('llm-wiki:expand-wiki-chat'));});
+    };
+    window.addEventListener('llm-wiki:request-wiki-expand',expand);
+    return()=>window.removeEventListener('llm-wiki:request-wiki-expand',expand);
+  },[requestLeave,onClose]);
   const finishLeave = () => {
     const proceed = pendingLeave.current;
     pendingLeave.current = undefined;
@@ -530,13 +541,8 @@ export function TaskDetail({
   const logLocale = displayLocale || navigator.language;
   const logs = task?.workLog;
   const logTimeZone = logs?.length ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined;
-  const displayedWorkLogs = useMemo(() => {
-    if (!logs?.length) return [];
-    const formatter = new Intl.DateTimeFormat(logLocale, {
-      dateStyle: "medium", timeStyle: "short", timeZone: logTimeZone,
-    });
-    return orderedWorkLog(logs).map(log => ({ log, timestamp: workLogTimestamp(log.createdAt, formatter) }));
-  }, [logs, logLocale, logTimeZone]);
+  const workLogTimeFormatter=useMemo(()=>new Intl.DateTimeFormat(logLocale,{dateStyle:"medium",timeStyle:"short",timeZone:logTimeZone}),[logLocale,logTimeZone]);
+  const displayedWorkLogs = useMemo(() => orderedWorkLog(logs).map(log => ({log,timestamp:workLogTimestamp(log.createdAt,workLogTimeFormatter)})),[logs,workLogTimeFormatter]);
   const addWorkLog = () => {
     if (!task || (!entry.trim() && !attachment) || mutationBusyRef.current) return;
     void encodeAttachment()
@@ -596,8 +602,19 @@ export function TaskDetail({
       setMutationBusy(false);
     }
   };
+  // The currently opened Task is context for the current conversation even
+  // if the AI panel is closed. Closing it only releases the screen context.
+  const contextTaskId=task?.id,contextTaskTitle=task?.title;
+  useEffect(()=>{
+    if(!contextTaskId)return;
+    window.dispatchEvent(new CustomEvent("llm-wiki:task-context",{detail:{taskId:contextTaskId,taskTitle:contextTaskTitle,open:true}}));
+  },[contextTaskId,contextTaskTitle]);
+  useEffect(()=>{
+    if(!contextTaskId)return;
+    return()=>{window.dispatchEvent(new CustomEvent("llm-wiki:task-context",{detail:{taskId:contextTaskId,open:false}}));};
+  },[contextTaskId]);
   const modal = (content: ReactNode) => createPortal(
-    <div ref={modalRef} tabIndex={-1} className="task-detail-modal-layer" data-task-detail-modal="true">
+    <div ref={modalRef} tabIndex={-1} className="task-detail-modal-layer" data-task-detail-modal="true" data-task-detail-id={contextTaskId??taskId} role={wikiPanelOpen?"dialog":undefined} aria-modal={wikiPanelOpen?true:undefined} aria-label={wikiPanelOpen?(task?.title??text.taskDetails):undefined}>
       <div className="task-detail-modal-backdrop" aria-hidden="true" />
       {content}
     </div>,
@@ -605,7 +622,7 @@ export function TaskDetail({
   );
   if (!task)
     return modal(
-      <aside className="task-detail" role="dialog" aria-modal="true" aria-label={text.taskDetails} aria-live="polite">
+      <aside className="task-detail" role={wikiPanelOpen?"region":"dialog"} aria-modal={wikiPanelOpen?undefined:true} aria-label={text.taskDetails} aria-live="polite">
         <header><h2>{error || text.loading}</h2><button type="button" data-control="task-detail-close" aria-label={text.closeTaskDetail} onClick={onClose}>×</button></header>
         {error && <button type="button" data-control="task-detail-retry" onClick={() => void load()}>{text.retry}</button>}
       </aside>,
@@ -677,8 +694,8 @@ export function TaskDetail({
     <aside
       ref={panelRef}
       className="task-detail"
-      role="dialog"
-      aria-modal="true"
+      role={wikiPanelOpen?"region":"dialog"}
+      aria-modal={wikiPanelOpen?undefined:true}
       aria-label={task.title}
       data-task-state={task.state}
       data-task-revision={revision}
@@ -698,7 +715,7 @@ export function TaskDetail({
           <h2 ref={headingRef} tabIndex={-1} title={task.title}><ContentRevisionTransition as="span" cause={application?.taskId === task.id && application.revision === revision ? application.cause : undefined} entityKey={`task-detail:${task.id}`} revision={revision} variant="title">{task.title}</ContentRevisionTransition></h2>
           {tab !== "work" && <p className="task-goal" title={task.outcome}>{task.outcome || text.goalMissing}</p>}
         </div>
-        <div className="task-detail-chat-actions"><button type="button" data-control="task-wiki-chat" onClick={()=>window.dispatchEvent(new CustomEvent("llm-wiki:popup-task-chat",{detail:{taskId:task.id,taskTitle:task.title}}))}>✦ Wiki AI</button>
+        <div className="task-detail-chat-actions"><button type="button" className="task-wiki-chat-button" data-control="task-wiki-chat" aria-label="Wiki AI" aria-expanded={wikiPanelOpen} aria-controls={wikiPanelOpen?"wiki-ai-side-panel":undefined} onClick={()=>window.dispatchEvent(new CustomEvent("llm-wiki:popup-task-chat",{detail:{taskId:task.id,taskTitle:task.title}}))}>✦ Wiki AI</button>
         <button type="button" data-control="task-detail-close" aria-label={text.closeTaskDetail} onClick={() => requestLeave(onClose)}>
           <span aria-hidden="true">×</span><span className="task-detail-back">{text.back}</span>
         </button></div>
@@ -977,8 +994,7 @@ export function TaskDetail({
           }}>
         {displayedWorkLogs.map(({ log, timestamp }) => (
           <article className="log-entry" id={`work-log-${log.id}`} key={log.id} data-work-log-entry={log.id} tabIndex={-1}>
-            {log.createdAt && <time dateTime={log.createdAt}>{timestamp}</time>}
-            {!log.distillation && !log.execution && <p>{log.bodyVersions?.[document.documentElement.lang.startsWith("ko") ? "ko" : "en"]?.body || log.body}</p>}
+            <WorkLogText kind="worklog" dateTime={log.createdAt} timestamp={timestamp} body={log.execution?.reportExcerpt||log.body||""} displayBody={log.bodyVersions?.[document.documentElement.lang.startsWith("ko") ? "ko" : "en"]?.body || log.body || ""} renderBody={!log.distillation&&!log.execution} editable={task.state!=="completed"&&!log.execution} allowEmpty={!!log.attachment} busy={mutationBusy} onChange={(expected,body)=>update(async()=>{await taskClient.editWorkLog(task.id,log.id,task.taskRevision,expected,body);return task;})}/>
             <WorkLogDistillation projection={log.distillation} execution={log.execution} busy={mutationBusy} onRetry={() => { void update(async () => { await taskClient.repairDistillation(task.id, "retry failed Distillation", log.execution?.runId); return task; }).catch(() => undefined); }} onRepair={() => { void update(async () => { await taskClient.repairDistillation(task.id, "repair requested by user", log.execution?.runId); return task; }).catch(() => undefined); }} onOpenOriginal={() => { if (log.execution) { setExecutionFocus({ sessionId: log.execution.sessionId, runId: log.execution.runId }); focusInTab("sessions", "[data-control=task-execution-heading]"); } }} />
             {log.execution && <WorkLogExecutionDetails
               summary={displayLocale.startsWith("ko") ? "원본 실행 기록과 증거" : "Original execution and evidence"}
@@ -1041,12 +1057,12 @@ export function TaskDetail({
               </div>
             )}
             {log.comments?.map((comment) => (
-              <p className="comment" key={comment.id}>
-                {comment.body}
-              </p>
+              <div className="comment" key={comment.id}>
+                <WorkLogText kind="comment" dateTime={comment.createdAt} timestamp={workLogTimestamp(comment.createdAt,workLogTimeFormatter)} body={comment.body} editable={task.state!=="completed"} busy={mutationBusy} onChange={(expected,body)=>update(async()=>{await taskClient.editWorkLog(task.id,log.id,task.taskRevision,expected,body,comment.id);return task;})}/>
+              </div>
             ))}
             <div className="inline-form">
-              <input
+              <textarea rows={2}
                 disabled={task.state === "completed"} data-control="task-comment-text"
                 data-record-id={log.id}
                 aria-label={`${text.comment} ${log.id}`}
@@ -1055,7 +1071,7 @@ export function TaskDetail({
                   setComments({ ...comments, [log.id]: event.target.value })
                 }
                 onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                     event.preventDefault();
                     (event.currentTarget.nextElementSibling as HTMLButtonElement | null)?.click();
                   }

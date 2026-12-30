@@ -7,9 +7,9 @@
 시 domain command나 기존 설정 import가 DB를 읽기 전에 이후 migration을 version 순서대로 모두
 실행합니다.
 
-현재 스키마 버전은 **34**입니다. 전체 변경 순서는 [마이그레이션 목록](../src-tauri/src/native/migrations.rs)의 `MIGRATIONS`에서 확인할 수 있습니다.
+현재 스키마 버전은 **36**입니다. 전체 변경 순서는 [마이그레이션 목록](../src-tauri/src/native/migrations.rs)의 `MIGRATIONS`에서 확인할 수 있습니다.
 
-최근 마이그레이션은 독립 보고서(30), 정리 미리보기 연결(31), Capture 정제 및 Knowledge 발행 인덱스(32–33), 제목 기반 보고서 파일명 추적(34)을 추가했습니다.
+최근 마이그레이션은 독립 보고서(30), 정리 미리보기 연결(31), Capture 정제 및 Knowledge 발행 인덱스(32–33), 제목 기반 보고서 파일명 추적(34), Vault별 Wiki 대화 이력(35), 대화별 Task 선택(36)을 추가했습니다.
 
 ## 보장 사항
 

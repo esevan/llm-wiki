@@ -58,12 +58,10 @@ and the Codex quote comparison, plus an example revision conversation
 that requests missing evidence rather than asserting it. The published
 body shown in `vault` matches the article in `archive`.
 
-## Reproduce the README Wiki chat and popup
+## Reproduce the README Wiki chat and side panel
 
-The `tour-lunch-chat.*.png` and `tour-lunch-popup.*.png` captures use the
-current React Wiki view with the lunch scenario in
-`frontend/src/test/wikiReview.fixture.tsx`. The former shows cited sources
-and the graph; the latter shows Task context and an unsaved work-log proposal.
+The `tour-lunch-chat.*.png` captures use the React Wiki view with the lunch scenario in
+`frontend/src/test/wikiReview.fixture.tsx` and show cited sources and the graph.
 No provider or native data is accessed. Bundle the isolated fixture and serve it:
 
 ```sh
@@ -78,5 +76,10 @@ python3 -m http.server 5194 --bind 127.0.0.1 --directory .tmp/wiki-tour
 
 Using the macOS renderer above, open `http://127.0.0.1:5194/?lang=en&lunch=1`
 (or `lang=ko`) at 1280 × 900 for the full chat. Add `&popup=1` and use
-1100 × 900 for the popup. Visually review the four screenshots before saving
-them under `docs/features/images/`.
+1100 × 900 for the historical compact fixture.
+
+For the current full-App `tour-lunch-panel.*.png` captures, use the server on port 5193 and the URL `/?lang=en&view=workbench&tour=panel` at 1440 × 900 (also Korean). The actual Task dialog and right-side panel are displayed together. Add `&files=1` to show the sent image and downloadable text file, or `&picker=1` at 1000 × 800 to show manual Task selection. Verify the two panels do not overlap.
+
+## Work Log Markdown and editing
+
+Use the full-App fixture at port 5193 with `/?lang=en&view=workbench&tour=log-markdown` (also Korean) at 1440 × 900. Add `&edit=1` to inspect the plain Markdown textarea. For the compact Workbench use `tour=compact-board` at 1000 × 1200 to inspect the priority-ordered lanes. No global chat panel is displayed. These use synthetic records and do not mutate native data.

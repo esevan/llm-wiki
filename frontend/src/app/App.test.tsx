@@ -1,6 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { App } from './App';
+// The real Task modal's focus repair is covered under TaskDetail tests;
+// jsdom cannot model the browser's inert/focus layout in the whole shell.
+vi.mock('../features/workbench/useModalInteraction',()=>({useModalInteraction:()=>{}}));
 
 describe('React shell behavior', () => {
   it('Given the app launches, when React renders, then each current workspace surface is available', () => {
@@ -38,6 +41,40 @@ describe('React shell behavior', () => {
     expect(document.querySelector('#search')).toHaveClass('active');
     expect(document.querySelector('#workbench')).not.toHaveClass('active');
     expect(searchNavigation).toHaveClass('active');
+  });
+
+  it('opens the AI panel only in Task detail and retains its draft when the Task closes', async()=>{
+    const task={id:'active-task',kind:'task',title:'Review deliverables',state:'in_progress',taskRevision:1,workLog:[],checklist:[],decisions:[],readinessEntries:[]};
+    const original=window.llmWikiApplication;
+    const request=vi.fn(async(input:{path:string})=>{
+      const body=input.path==='/workbench'?{revision:1,activeShortcuts:[],refiningShortcuts:[],categories:[{id:'general',label:'General',items:[task]}]}:input.path==='/tasks/active-task'?task:input.path==='/wiki/chats'?{sessions:[]}:input.path==='/vault/browse'?{notes:[],folders:[]}:input.path==='/wiki/selection'?{selectedTasks:[{id:task.id,title:task.title}]}:undefined;
+      if(body!==undefined)return {ok:true,status:200,json:async()=>body,text:async()=>JSON.stringify(body),body:null};
+      return original.request(input as never);
+    });
+    window.llmWikiApplication={request} as never;
+    try{
+      render(<App/>);
+      await screen.findByText('Review deliverables');
+      await waitFor(()=>expect(document.querySelector('.app')).not.toHaveAttribute('inert'));
+      expect(screen.queryByRole('button',{name:'AI chat'})).toBeNull();
+      act(()=>window.dispatchEvent(new CustomEvent('llm-wiki:popup-task-chat',{detail:{taskId:task.id}})));
+      expect(screen.queryByRole('complementary',{name:'Wiki AI'})).toBeNull();
+      fireEvent.click(screen.getByRole('button',{name:'Open Task'}));
+      const toggle=await screen.findByRole('button',{name:'Wiki AI'});
+      fireEvent.click(toggle);
+      const panel=await screen.findByRole('complementary',{name:'Wiki AI'});
+      expect(panel.parentElement).toBe(document.querySelector('.task-detail-modal-layer'));
+      const input=within(panel).getByRole('textbox',{name:'Ask your Wiki or add a thought…'});
+      await waitFor(()=>expect(input).toBeEnabled());
+      fireEvent.change(input,{target:{value:'Unsent draft'}});
+      expect(within(panel).getByRole('button',{name:'Remove Task: Review deliverables'})).toBeInTheDocument();
+      fireEvent.click(document.querySelector<HTMLButtonElement>('[data-control=task-detail-close]')!);
+      await waitFor(()=>expect(screen.queryByRole('complementary',{name:'Wiki AI'})).toBeNull());
+      fireEvent.click(screen.getByRole('button',{name:'Wiki'}));
+      expect(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'})).toBe(input);
+      expect(input).toHaveValue('Unsent draft');
+      expect(screen.getByRole('button',{name:'Remove Task: Review deliverables'})).toBeInTheDocument();
+    }finally{window.llmWikiApplication=original;}
   });
 
   it('opens Wiki from the global answer notification', () => {
