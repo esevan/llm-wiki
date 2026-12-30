@@ -92,7 +92,7 @@ that source used again; automatic generation or adoption does not undo it.
 
 ## Partial generated previews
 
-Absent optional strings and lists are completed locally. An omitted Task field keeps its saved canonical value on apply, including after restoring a preview; omission never means clearing an existing title, detail, scope, non-goals, or completion criteria. A missing description or goal can reuse the exact saved Task context. Capture text can supply an unrefined description; an unavailable goal remains incomplete.
+Absent optional strings and lists are completed locally. An omitted Task field keeps its saved canonical value on apply, including after restoring a preview. Omitted optional detail sections do not block explicitly supplied description or approach; if description is omitted, the exact saved detail is reused. A missing description or goal can reuse the exact saved Task context. Capture text can supply an unrefined description; an unavailable goal remains incomplete.
 
 An incomplete retrieval decision skips the lookup and marks reference coverage unchecked, rather than claiming no search was necessary. Missing optional investigation is skipped. Partial previews expose their diagnostics for user review. Explicit wrong types, invalid supplied references and unsupported source-backed assumption bindings remain errors. These repairs do not add a model request or retry: planning and finalization still use one request each.
 
@@ -104,7 +104,7 @@ Preview source bindings use request-local reference IDs. Search results and expl
 
 Refinement keeps the Task title separate from its description. Chat can request a title change; Edit preview also edits the title directly. New or changed Task titles must contain 1-70 Unicode scalar values, counted consistently by JSON Schema, Rust and the UI; this is not a 140-byte limit. Korean syllables and ordinary emoji each count as one; combining marks and joined emoji contain multiple values. Over-limit edits remain visible and cannot be saved or applied. Existing Task titles are preserved when other fields change. Historical previews without a title keep their original bytes and hash and display their full description as a compatibility title; shorten and save an over-limit legacy title before applying. No title enforcement call or automatic retry is added.
 
-Apply to Task commits the reviewed revision, records it as refined and completes the refinement session in one transaction. The Workbench closes refinement, refreshes the lanes and opens the acknowledged Task, including when a Capture becomes a Task. Existing Tasks keep their identity. Failed Apply retains the preview; a post-save refresh problem is not reported as a failed write. Reference, head, context and Task revision checks still apply.
+Apply to Task commits the reviewed revision, records it as refined and completes the refinement session in one transaction. The Workbench closes refinement, refreshes the lanes and opens the acknowledged Task, including when a Capture becomes a Task. Existing Tasks keep their identity. Failed Apply retains the preview; the acknowledged Task definition and checklist appear immediately in Work, even if the post-save refresh is delayed. Reference, head, context and Task revision checks still apply.
 
 General Task edits may retain an unchanged legacy title over 70 characters. Refinement Apply always requires a valid title, including a title recovered from an older preview or omitted AI output; explicitly edit and save a shorter title first.
 
@@ -124,11 +124,7 @@ Workbench cards use a fixed 320 × 240 px desktop size. Each lane uses its avail
 
 The preview starts with summary, goal and completion criteria. Scope, constraints
 and approach are expandable; editing and comparison retain all existing fields.
-New previews do not create completion criteria from missing context. Applying adds nonempty completion criteria as unchecked Task checklist items in the
-same transaction. Generating alone changes no Task. Content-based IDs prevent
-replay/reordering duplicates. Existing checked, manually edited and manually added
-items are never overwritten or deleted. Changed wording adds a new unchecked item
-and preserves the old one. Checking records user checklist state; it is not proof
+New previews do not create completion criteria from missing context. Applying synchronizes the explicit completion criteria with the Task checklist in the same transaction. Superseded unchecked, unedited AI-generated items are removed; checked, manually edited and manually added items remain. Unchanged criteria retain their IDs and check state, and new criteria are unchecked. Omitted criteria leave the checklist unchanged. Generating alone changes no Task. Checking records user checklist state; it is not proof
 of execution or evidence verification and does not complete or publish the Task.
 
 The wide Refinement screen keeps the preview in a large reading card on the left. The existing conversation is at the upper right, with short evidence titles and excerpts below it. Full source filters remain available in the evidence disclosure. The reading and support columns scroll independently; narrow windows stack the preview, conversation, then evidence.

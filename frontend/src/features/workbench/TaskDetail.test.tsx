@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { TaskDetail, type DetailSession } from "./TaskDetail";
 import { formatSystemTime } from "../../services/systemTime";
 
-vi.mock("./RefinementPanel", () => ({ RefinementPanel: ({taskDefinition}: {taskDefinition?: import("react").ReactNode}) => <section aria-label="Refinement fixture">{taskDefinition}</section> }));
+const appliedEvent = vi.hoisted(() => ({ current: undefined as import("../../types/taskWorkbench").TaskApplicationEvent | undefined }));
+vi.mock("./RefinementPanel", () => ({ RefinementPanel: ({taskDefinition, onApplied}: {taskDefinition?: import("react").ReactNode; onApplied?: (event: import("../../types/taskWorkbench").TaskApplicationEvent) => void}) => <section aria-label="Refinement fixture">{taskDefinition}{appliedEvent.current && <button onClick={() => onApplied?.(appliedEvent.current!)}>Apply saved preview</button>}</section> }));
 
 const execution = vi.hoisted(() => ({
   subscribe: vi.fn().mockResolvedValue({ runs: [], activeRunId: null, selectedRun: null }),
@@ -68,6 +69,24 @@ describe("Task detail", () => {
     expect(screen.getByRole("tab", { name: "Work" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("shows the acknowledged definition and checklist in Work even if the subsequent read is stale", async () => {
+    const current = { ...task, detail: "Old detail", checklist: [{id:"old", body:"Old criterion", checked:false}], workLog:[{id:"log",body:"Preserved log",comments:[]}] };
+    window.llmWikiApplication = { request: vi.fn(async () => response(current)) as never };
+    const next = { id: task.id, taskRevision: 3, title:"Adopted title", detail:"Adopted detail", outcome:"Adopted goal", scope:"Adopted scope", nonGoals:"Adopted non-goals", validationCriteria:"Adopted criterion", checklist:[{id:"new",body:"Adopted criterion",checked:false}] };
+    appliedEvent.current = {taskId:task.id, revision:3, cause:"preview_adopted", task:next};
+    try {
+      render(<TaskDetail taskId={task.id} onClose={vi.fn()} onChanged={vi.fn()} />);
+      await screen.findByRole("heading", {name:"Independent work"});
+      fireEvent.click(screen.getByRole("tab", {name:"Refine"}));
+      fireEvent.click(await screen.findByRole("button",{name:"Apply saved preview"}));
+      expect(await screen.findByRole("heading",{name:"Adopted title"})).toBeVisible();
+      expect(screen.getByRole("tab",{name:"Work"})).toHaveAttribute("aria-selected","true");
+      expect(screen.getByText("Adopted detail")).toBeVisible();
+      expect(screen.getByRole("checkbox",{name:"Adopted criterion"})).toBeVisible();
+      expect(screen.queryByRole("checkbox",{name:"Old criterion"})).not.toBeInTheDocument();
+      expect(screen.getByText("Preserved log")).toBeVisible();
+    } finally { appliedEvent.current = undefined; }
+  });
   it("renders saved task definition Markdown in Work without opening Refine, and blocks unsafe markup", async () => {
     const current = {
       ...task,

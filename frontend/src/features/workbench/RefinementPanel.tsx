@@ -1013,7 +1013,13 @@ export function RefinementPanel({
     // The write is acknowledged. Do not turn a later refresh failure into an
     // apparent Apply failure or rely on Capture sessions exposing taskId.
     if (onApplied) {
-      onApplied({ taskId: application.task.id, revision: application.task.taskRevision, cause: "preview_adopted" });
+      const task = application.task;
+      // Older receipts may contain only identity. In that case retain the
+      // existing refresh path rather than claiming an incomplete definition.
+      const hasDefinition = [task.title, task.detail, task.outcome, task.scope, task.nonGoals, task.validationCriteria]
+        .every(value => typeof value === "string");
+      onApplied({ taskId: task.id, revision: task.taskRevision, cause: "preview_adopted",
+        ...(hasDefinition ? { task } : {}) });
       return;
     }
     try {

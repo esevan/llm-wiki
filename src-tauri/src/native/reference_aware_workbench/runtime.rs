@@ -892,7 +892,9 @@ pub(super) fn preserve_omitted_task_fields(patch: &mut Value, omitted: &Value) {
             patch.remove(target);
         }
     }
-    // Detail combines these fields; absence cannot safely erase the prior prose.
+    // These fields form one canonical Detail. Omission of an optional section
+    // must not discard an explicitly supplied description or approach. The
+    // normalizer supplies the exact saved detail when description is omitted.
     if [
         "description",
         "background",
@@ -900,24 +902,58 @@ pub(super) fn preserve_omitted_task_fields(patch: &mut Value, omitted: &Value) {
         "initialApproach",
     ]
     .iter()
-    .any(|k| absent(k))
+    .all(|k| absent(k))
     {
         patch.remove("detail");
     }
 }
-// Applying a preview may add completion checks; generating it never mutates Tasks.
-// Content-based IDs survive reordering/replay. Existing checked or manually edited
-// items are never rewritten or deleted; a changed criterion is a new unchecked item.
+// Adopt current criteria instead of accumulating superseded AI items.
+// Preserve checked evidence and manual additions/edits. Only an unchecked
+// generated item with its original content-derived ID may be removed.
 pub(super) fn apply_completion_checklist(
     tx: &Transaction<'_>,
     task: &str,
     fields: &Value,
+    omitted: &Value,
 ) -> Result<(), String> {
     crate::adapters::sqlite::task_repository::ensure_task_mutable(tx, task)?;
-    for body in fields["completionCriteria"]
+    if omitted
         .as_array()
-        .into_iter()
-        .flatten()
+        .is_some_and(|keys| keys.iter().any(|k| k == "completionCriteria"))
+    {
+        return Ok(());
+    }
+    // Older previews without this field are not an explicit empty checklist.
+    let Some(values) = fields["completionCriteria"].as_array() else {
+        return Ok(());
+    };
+    let criteria: std::collections::HashSet<&str> = values
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut statement = tx.prepare(
+        "SELECT id,body FROM task_checklist_items WHERE task_id=? AND checked=0 AND id LIKE 'preview-criterion:%'"
+    ).map_err(|e| e.to_string())?;
+    let existing = statement
+        .query_map([task], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    drop(statement);
+    for (item, body) in existing {
+        let original_id = format!("preview-criterion:{}", hash(&json!([task, body.trim()])));
+        if item == original_id && !criteria.contains(body.trim()) {
+            tx.execute(
+                "DELETE FROM task_checklist_items WHERE id=? AND task_id=? AND checked=0",
+                params![item, task],
+            ).map_err(|e| e.to_string())?;
+        }
+    }
+    // Iterate the preview's original ordering, not the hash set.
+    for body in values
+        .iter()
         .filter_map(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -1593,7 +1629,7 @@ pub(crate) fn execute(
             } else {
                 patch
             };
-            let result = assistance::apply_proposal_tx(
+            let mut result = assistance::apply_proposal_tx(
                 &tx,
                 if task.is_some() {
                     "task_patch"
@@ -1605,7 +1641,18 @@ pub(crate) fn execute(
                 task.as_deref(),
                 &chrono::Utc::now().to_rfc3339(),
             )?;
-            apply_completion_checklist(&tx, string(&result, "id")?, &stored["fields"])?;
+            let applied_task_id = string(&result, "id")?.to_owned();
+            apply_completion_checklist(
+                &tx, &applied_task_id, &stored["fields"], &stored["omittedPreviewFields"],
+            )?;
+            // The write acknowledgement includes the same canonical checklist
+            // projection as task.get, so switching to Work never shows old data.
+            let mut checklist = tx.prepare("SELECT id,body,checked FROM task_checklist_items WHERE task_id=? ORDER BY created_at")
+                .map_err(|e| e.to_string())?;
+            let checks = checklist.query_map([&applied_task_id], |r| Ok(json!({"id":r.get::<_,String>(0)?,"body":r.get::<_,String>(1)?,"checked":r.get::<_,i64>(2)? != 0})))
+                .map_err(|e| e.to_string())?.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+            drop(checklist);
+            result["checklist"] = json!(checks);
             tx.execute("UPDATE refinement_sessions SET state='completed',updated_at=CURRENT_TIMESTAMP WHERE id=?", [session]).map_err(|e|e.to_string())?;
             // Capture sessions retain their source identity; the existing decision record
             // resolves their promoted Task on subsequent refinement turns.

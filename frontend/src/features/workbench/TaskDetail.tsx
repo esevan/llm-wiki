@@ -802,7 +802,18 @@ export function TaskDetail({
         taskDefinition={taskDefinition} taskDefinitionEditing={editing || Boolean(detailState.dirty.size)}
         messageDrafts={messageDrafts ?? refinementMessages.current} imageDrafts={imageDrafts ?? refinementImages.current}
         onClose={() => requestLeave(onClose)}
-        onApplied={(event) => { if (event) onTaskApplication?.(event); setTab("work"); onChanged(); void load(); }}
+        onApplied={(event) => {
+          if (event?.task) {
+            const applied = event.task;
+            ++loadSequence.current;
+            setDetailState(current => {
+              if (!current || applied.id !== taskId || applied.taskRevision <= current.persisted.taskRevision) return current;
+              return mergeSnapshot(current, { ...current.persisted, ...applied, contentVersions: undefined });
+            });
+          }
+          if (event) onTaskApplication?.(event);
+          setTab("work"); onChanged(); void load();
+        }}
       />}
 
       </div>

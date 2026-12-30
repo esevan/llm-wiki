@@ -500,7 +500,20 @@ export type CodexThreadList = { threads: CodexThreadSummary[]; nextCursor?: stri
 export type CodexThreadLinkResult = CodexThreadTranscript & { taskId: string; sessionId: string; threadId: string; linked: boolean };
 
 
+export type AppliedTaskDefinition = {
+  id: string;
+  taskRevision: number;
+  title: string;
+  detail: string;
+  outcome: string;
+  scope: string;
+  nonGoals: string;
+  validationCriteria: string;
+  checklist?: ChecklistItem[];
+};
+
 export type TaskApplicationEvent = {
+  task?: AppliedTaskDefinition;
   taskId: string;
   revision: number;
   cause: "preview_adopted";

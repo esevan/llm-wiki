@@ -1,6 +1,7 @@
 import type { KnowledgeRevisionConversation, KnowledgeRevisionReply } from "../types/taskWorkbench";
 import type { ApplicationResponse, HttpMethod } from "../types/application";
 import type {
+  AppliedTaskDefinition,
   InputImage,
   ConflictReview,
   ConflictReviewHistory,
@@ -290,7 +291,7 @@ export const taskClient = {
   restorePreview: (id: string, version: number, expectedCurrentPreviewVersion: number) =>
     request(`/refinement/${encodeURIComponent(id)}/preview-versions/${version}/restore`, "POST", { version, expectedCurrentPreviewVersion }),
   applyPreview: (id: string, version: number, expectedCurrentPreviewVersion: number, expectedContentHash: string, expectedTaskRevision?: number, editedFieldHashes?: Record<string, string>) =>
-    request<{ task: { id: string; taskRevision: number }; transitionCause: "preview_adopted"; version: number }>(`/refinement/${encodeURIComponent(id)}/preview-versions/${version}/apply`, "POST", { version, expectedCurrentPreviewVersion, expectedContentHash, expectedTaskRevision, editedFieldHashes }),
+    request<{ task: AppliedTaskDefinition; transitionCause: "preview_adopted"; version: number }>(`/refinement/${encodeURIComponent(id)}/preview-versions/${version}/apply`, "POST", { version, expectedCurrentPreviewVersion, expectedContentHash, expectedTaskRevision, editedFieldHashes }),
   proposalDecision: (
     id: string,
     proposalId: string,
