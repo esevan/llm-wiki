@@ -45,8 +45,9 @@ also submit. Send is
 unavailable while the current submission or response is being processed. Every provider turn includes
 the original Capture and ordered conversation history, even after a transient draft is cleared.
 
-The dialog keeps a stable reading height up to the available window height. Longer conversations keep their own
-scroll area while the composer stays at the bottom of the chat pane. Short conversations sit directly above
+On wide windows, the preview uses roughly 60% of the workspace and the chat uses 40%. The conversation
+occupies the height of its column, with its own scrolling history and an unchanged composer at the bottom.
+Linked evidence remains available by scrolling the support column. On narrow or short windows, the panes stack. Short conversations sit directly above
 the composer; new messages appear below earlier messages, moving the history upward. While a response is being prepared, the conversation shows
 an accessible localized status with an animated ellipsis. The current refinement endpoint returns a complete
 assistant message after polling; when that new message arrives, the panel reveals it progressively as a
