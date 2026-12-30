@@ -36,3 +36,15 @@ export function remarkStandaloneSvg() {
     }
   };
 }
+
+// Bound the inline preview by its intrinsic aspect ratio. Do not scale up
+// a small graph to fill the whole chat column; the original remains in zoom.
+export function diagramPreviewWidth(svg: string): number {
+  const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+  const box = root.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number);
+  const width = box?.length === 4 ? box[2] : Number.parseFloat(root.getAttribute('width') ?? '');
+  const height = box?.length === 4 ? box[3] : Number.parseFloat(root.getAttribute('height') ?? '');
+  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
+    ? Math.max(48, Math.min(width, 560, 250 * width / height)) + 24
+    : 584;
+}

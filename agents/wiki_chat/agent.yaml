@@ -6,6 +6,7 @@ version: 1
 model_task: wiki_chat
 tools:
   - search_wiki
+  - search_tasks
   - list_activity
   - read_document
   - read_image

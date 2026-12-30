@@ -128,7 +128,11 @@ transport:
 Tool 이벤트만 표시하며 내부 추론 내용은 표시하지 않습니다.
 기본 Wiki는 `wiki_chat_low_effort_workflow`를 사용합니다. 프로파일에서
 `wiki_chat: wiki_chat_workflow`로 변경하면 제공업체 기본 추론량을 사용합니다.
-모델 추론량과 Workflow 반복 한도는 별도 제어입니다. Wiki Tool은 읽기 전용입니다. `list_activity`는 날짜 범위의 태스크·작업로그 및 최근 수정 Vault 파일을 조회하고, `search_wiki`는 의미 검색에 사용합니다.
+모델 추론량과 Workflow 반복 한도는 별도 제어입니다. 각 Task의 지원 Tool 목록은 [operation-contracts.yaml](../operation-contracts.yaml)의 `supported_tools`에 Tool 이름과 검색 범위로 선언합니다. `agent.yaml`은 그중 필요한 Tool만 선택할 수 있으며, 필드가 없는 계약은 Tool을 지원하지 않습니다. Native는 실제 실행만 담당하고 Controller가 선택 범위와 지원 여부를 검증합니다.
+
+Controller는 실제 요청 전에 선언된 Wiki Tool 목록을 선택한 검색 범위와 교차시킵니다. Wiki는 `search_wiki`/`read_image`, Task는 `search_tasks`, 공통으로 `list_activity`/`read_document`를 제공합니다. Native 조회도 선택 범위만 허용합니다.
+
+Wiki Tool은 읽기 전용입니다. `list_activity`는 날짜 범위의 태스크·작업로그 및 최근 수정 Vault 파일을 조회하고, `search_wiki`는 의미 검색에 사용합니다.
 새 문서 쓰기는 사용자 승인 후 native가 수행합니다.
 
 ## 라우팅 프로필

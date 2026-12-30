@@ -55,3 +55,14 @@ it('opens dated activity evidence without calling the Vault document reader',asy
  expect(screen.getByText(/Work activity · work_log · 2026-12-30/)).toBeInTheDocument();
  expect(request).not.toHaveBeenCalledWith(expect.objectContaining({path:expect.stringContaining('/knowledge?path=activity')}));
 });
+
+it('sends the selected retrieval scopes, with at least one enabled',async()=>{
+ const request=vi.fn(async(input:{path:string;method?:string;body?:string})=>({ok:true,status:200,json:async()=>input.path==='/wiki/chats'?{sessions:[]}:input.path==='/vault/browse'?{notes:[],folders:[]}:input.path==='/wiki/turn'?chat('scope-turn','Question'):{turns:[]}}));
+ window.llmWikiApplication={request} as unknown as typeof window.llmWikiApplication;
+ render(<WikiView active/>);await screen.findByText('Talk to your Wiki');
+ const wiki=screen.getByRole('button',{name:/Wiki search/}),tasks=screen.getByRole('button',{name:/Task search/});
+ expect(wiki).toHaveAttribute('aria-pressed','true');expect(tasks).toHaveAttribute('aria-pressed','true');
+ fireEvent.click(wiki);expect(tasks).toBeDisabled();expect(wiki).toHaveAttribute('aria-pressed','false');
+ fireEvent.change(screen.getByRole('textbox',{name:'Ask your Wiki or add a thought…'}),{target:{value:'Question'}});fireEvent.click(screen.getByRole('button',{name:'Send'}));
+ await waitFor(()=>expect(request).toHaveBeenCalledWith(expect.objectContaining({path:'/wiki/turn',body:expect.stringContaining('"scope":{"wiki":false,"tasks":true}')})));
+});

@@ -148,7 +148,7 @@ fn load_catalog() -> Result<HashMap<String, RegisteredAgent>, String> {
                 || !valid_id(directory)
                 || !valid_id(&manifest.model_task)
                 || manifest.version == 0
-                || manifest.tools.iter().any(|name| !valid_id(name))
+                || manifest.tools.iter().any(|name| !valid_id(name) || !contract.tool_available(name,None))
                 || manifest.tools.iter().collect::<std::collections::HashSet<_>>().len()!=manifest.tools.len()
                 || (!manifest.tools.is_empty() && contract.output.format != ResponseKind::JsonObject)
                 || contract.output.format == ResponseKind::NativeWorkflow
@@ -634,6 +634,9 @@ impl AgentController {
             catalog.iter().find(|spec| spec["function"]["name"] == *name)
                 .cloned().ok_or_else(|| format!("unknown declared tool: {name}"))
         }).collect::<Result<Vec<_>, _>>()?;
+        let enabled_scopes=handler.enabled_tool_scopes();
+        let tools:Vec<Value>=tools.into_iter().filter(|spec|spec["function"]["name"].as_str().is_some_and(|name|contract.tool_available(name,enabled_scopes.as_deref()))).collect();
+        if tools.is_empty() { return Err("no tools enabled for operation".into()); }
         let mut messages = body["messages"].as_array().cloned().ok_or("agent messages missing")?;
         let mut calls = 0usize;
         let mut format_retry_used = false;
@@ -673,6 +676,9 @@ impl AgentController {
                     let name = request["function"]["name"].as_str().ok_or("tool name missing")?;
                     if !definition.tools.iter().any(|v| v == name) || request["type"] != "function" {
                         return Err("agent requested undeclared tool".into());
+                    }
+                    if !tools.iter().any(|spec|spec["function"]["name"]==name) {
+                        return Err("agent requested disabled tool".into());
                     }
                     let raw = request["function"]["arguments"].as_str().filter(|s| s.len() <= 32768)
                         .ok_or("invalid tool arguments")?;
@@ -887,6 +893,7 @@ impl AgentController {
 /// A domain owns its read-only tools and authoritative final validation.
 /// The generic controller owns the bounded retry and never knows the domain shape.
 pub(crate) trait ToolLoopHandler {
+    fn enabled_tool_scopes(&self)->Option<Vec<&'static str>> {None}
     fn dispatch(&mut self, name: &str, args: Value) -> Result<(Value, Vec<String>), String>;
     fn validate_final(&mut self, value: Value) -> Result<Value, String> { Ok(value) }
 }
@@ -917,6 +924,19 @@ fn parse_tool_loop_json(raw: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn task_contract_declares_tool_capabilities_and_scopes() {
+        let contract=contracts::get("wiki_chat",1).unwrap();
+        assert_eq!(contract.supported_tools.len(),5);
+        assert!(contract.tool_available("search_wiki",Some(&["wiki"])));
+        assert!(!contract.tool_available("search_wiki",Some(&["tasks"])));
+        assert!(contract.tool_available("search_tasks",Some(&["tasks"])));
+        assert!(contract.tool_available("list_activity",Some(&["wiki"])));
+        assert!(contract.tool_available("list_activity",Some(&["tasks"])));
+        assert!(!contract.tool_available("unknown",None));
+        assert!(definition("wiki_chat").unwrap().tools.iter().all(|name|contract.tool_available(name,None)));
+    }
 
     #[test]
     fn tool_loop_json_accepts_only_raw_or_complete_fenced_json() {

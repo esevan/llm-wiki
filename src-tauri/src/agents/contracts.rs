@@ -27,6 +27,8 @@ pub(crate) struct OperationContract {
     pub input: InputSpec,
     pub output: OutputSpec,
     pub disabled_output: Option<Value>,
+    #[serde(default)]
+    pub supported_tools: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -55,6 +57,12 @@ pub(crate) struct OutputSpec {
     pub native_required: Vec<String>,
     #[serde(default)]
     pub schema_variants: BTreeMap<String, Value>,
+}
+
+impl OperationContract {
+    pub(crate) fn tool_available(&self,name:&str,scopes:Option<&[&str]>)->bool {
+        self.supported_tools.get(name).is_some_and(|allowed|scopes.is_none_or(|enabled| allowed.iter().any(|scope|enabled.contains(&scope.as_str()))))
+    }
 }
 
 fn required(schema: &Value) -> Vec<String> {
@@ -231,6 +239,8 @@ fn load() -> Result<BTreeMap<String, OperationContract>, String> {
                 .values()
                 .any(|schema| !schema_well_formed(schema, schema))
             || !valid_fields(&spec.output.native_required)
+            || (!spec.supported_tools.is_empty() && spec.output.format != ResponseKind::JsonObject)
+            || spec.supported_tools.iter().any(|(tool, scopes)| !super::valid_id(tool) || scopes.is_empty() || !scopes.iter().all(|scope|super::valid_id(scope)) || !valid_fields(scopes))
             || spec.disabled_output.as_ref().is_some_and(|value| {
                 spec.output.format != ResponseKind::JsonObject
                     || crate::workflow_foundation::structured_output::validate_shape(

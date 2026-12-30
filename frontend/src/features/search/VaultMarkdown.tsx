@@ -9,7 +9,7 @@ import { useModalInteraction } from '../workbench/useModalInteraction';
 import { remarkVaultLinks, remarkMocRows, resolveNoteLink, vaultClient, type VaultNote } from './vaultClient';
 import { SystemBrowserLink } from '../../components/SystemBrowserLink';
 import type { VaultText } from './vaultText';
-import { isDiagramLanguage, remarkStandaloneSvg } from './diagramSource';
+import { isDiagramLanguage, remarkStandaloneSvg, diagramPreviewWidth } from './diagramSource';
 import '../../components/AIContent.css';
 
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxTextSize: 50000, maxEdges: 500,
@@ -54,6 +54,7 @@ export function VaultDiagram({ source, text, kind = 'mermaid' }: { source: strin
   const standalone = useMemo(() => kind === 'svg' ? sanitizeStandaloneSvg(source) : '', [kind, source]);
   const svg = kind === 'svg' ? standalone : result?.source === source ? result.svg : '';
   const markup = useMemo(() => ({ __html: svg }), [svg]);
+  const previewWidth = useMemo(() => svg ? diagramPreviewWidth(svg) : 584, [svg]);
   const allowed = kind === 'svg' ? Boolean(standalone) : safeDiagramSource(source);
   const error = !allowed || (kind === 'mermaid' && result?.source === source && !svg);
   const ko = text.diagram === 'Mermaid 다이어그램';
@@ -73,8 +74,8 @@ export function VaultDiagram({ source, text, kind = 'mermaid' }: { source: strin
   return <figure className="vault-diagram" data-diagram-kind={kind}>
     {error ? <div className="vault-inline-error" role="status"><strong>{text.diagramError}</strong><p>{hint}</p></div>
       : svg ? kind === 'svg'
-        ? <div className="vault-diagram-scroll" onClick={() => setOpen(true)}><img src={svgDataUrl(svg)} alt={label} /></div>
-        : <div className="vault-diagram-scroll" tabIndex={0} role="img" aria-label={label + ': ' + source.slice(0, 120)} title={text.diagramScroll} onClick={() => { if (window.getSelection()?.isCollapsed !== false) setOpen(true); }} dangerouslySetInnerHTML={markup} />
+        ? <div className="vault-diagram-scroll" style={{width:previewWidth}} onClick={() => setOpen(true)}><img src={svgDataUrl(svg)} alt={label} /></div>
+        : <div className="vault-diagram-scroll" style={{width:previewWidth}} tabIndex={0} role="img" aria-label={label + ': ' + source.slice(0, 120)} title={text.diagramScroll} onClick={() => { if (window.getSelection()?.isCollapsed !== false) setOpen(true); }} dangerouslySetInnerHTML={markup} />
         : <p role="status">{text.diagramLoading}</p>}
     <figcaption className="vault-diagram-actions">
       <span title={text.diagramScroll}>{label}</span>

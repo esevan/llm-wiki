@@ -1,3 +1,4 @@
+export interface WikiSearchScope { wiki:boolean; tasks:boolean }
 export interface WikiReference { id:string; path:string; title:string; revision:string; quote?:string; kind?:"document"|"activity"; dates?:{modifiedAt?:string|null;fileCreatedAt?:string|null;declared?:Record<string,string>;eventAt?:string};activity?:{kind:string;eventAt:string;taskId?:string;text:string}|null; images?:{id:string;target:string;alt:string}[] }
 export interface WikiGraph { nodes:{path:string;title:string}[]; edges:{from:string;to:string}[] }
 export interface WikiDraft { title:string; body:string; links:WikiReference[] }
@@ -17,6 +18,6 @@ async function request<T>(path:string,body?:unknown,onProgress?:(event:WikiProgr
 export const wikiClient={
   sessions:()=>request<{sessions:WikiSession[]}>('/wiki/chats'),
   turns:(sessionId:string)=>request<{turns:WikiTurn[]}>('/wiki/chats?sessionId='+encodeURIComponent(sessionId)),
-  turn:(sessionId:string,turnId:string,message:string,mode:'ask'|'add',onProgress?:(event:WikiProgress)=>void)=>request<WikiTurn>('/wiki/turn',{sessionId,turnId,message,mode},onProgress),
+  turn:(sessionId:string,turnId:string,message:string,mode:'ask'|'add',onProgress?:(event:WikiProgress)=>void,scope:WikiSearchScope={wiki:true,tasks:true})=>request<WikiTurn>('/wiki/turn',{sessionId,turnId,message,mode,scope},onProgress),
   save:(turnId:string,draft:WikiDraft)=>request<{path:string;result:WikiResult;indexed:boolean}>('/wiki/save',{turnId,title:draft.title,body:draft.body}),
 };

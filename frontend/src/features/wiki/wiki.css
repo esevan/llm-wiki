@@ -104,3 +104,9 @@
 /* The legacy .view.active rule is loaded after feature styles. */
 #search.wiki-view.active{display:grid;grid-template-rows:auto minmax(0,1fr)}
 .wiki-node text{font-size:13px}.wiki-node.lit text{font-size:14px}
+
+.wiki-composer>div{flex-wrap:wrap;gap:var(--space-2)}
+.wiki-search-scope{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-1)}
+.wiki-search-scope button{font-size:var(--font-size-sm);white-space:nowrap;min-height:30px}
+.wiki-search-scope button:focus-visible{outline:var(--focus-ring)}
+.wiki-search-scope button:disabled{opacity:.65;cursor:default}

@@ -12,6 +12,7 @@ The image is a macOS WebKit rendering of the actual React UI using synthetic kno
 
 The `wiki_chat` feature in `profiles/default.conf` selects the declarative `wiki_chat_low_effort_workflow`. The [agent definition](../../agents/wiki_chat/AGENT.md), [input/output contract](../../operation-contracts.yaml), and [tool contracts](../../wiki-tool-contracts.yaml) separate behavior from interfaces. Controller permits up to six model rounds and eight tool calls, not a fixed number of repeats.
 
+- `search_tasks`: keyword search across current task definitions/status, work logs, comments, decisions and completions.
 - `search_wiki`: existing semantic/keyword Vault search over model-generated queries. When selected by the model, it can include up to two relevant local images from those results.
 - `list_activity`: retrieve task creation/revisions/state changes, work logs/comments, decisions, completions, checklist updates, successful session results, other recorded user activity, and recently modified Markdown files in the current Vault for an inclusive local date range, including not-yet-indexed files.
 - `read_document`: additional sections of a previously issued document ID and revision.
@@ -20,6 +21,10 @@ The `wiki_chat` feature in `profiles/default.conf` selects the declarative `wiki
 The controller emits actual tool progress events. Tools never write files. A citation must match an exact delivered excerpt or an actually read image. If a source has changed, its recorded citation remains visible.
 
 If the provider returns malformed JSON or the domain rejects the final evidence, the controller attempts one corrective retry within the configured round budget. A complete outer JSON code fence is accepted; citations and the entire output contract are still validated.
+
+## Search scopes and diagrams
+
+The **Wiki search / Task search** toggles in the chat composer control the retrieval scope for each new turn. Both are enabled by default; at least one is required. Disabled search tools are not offered to the model, and date-based retrieval honors the selected scopes. Mermaid/SVG diagrams use compact, proportional inline previews; click the diagram or its Enlarge button to view the original at full size.
 
 ## Recent work
 
@@ -46,3 +51,5 @@ Optimized mean 8.91s across three cases; the complex image case exceeds 10s. Fir
 JSON recovery was also checked with [four Korean follow-ups](../../tests/evals/wiki-chat-json-recovery.json) in the same session. The original three cases plus four follow-ups all returned valid responses (7/7, mean 8.51 seconds). [Measured results](../../tests/evals/results/wiki-chat-json-recovery-2026-12-30.jsonl). A mock native test explicitly returns non-JSON and verifies one successful recovery without repeating retrieval.
 
 Final combined Astra 6.3 evaluation: **10/10 valid**, mean **9.77s** across the seven existing/recovery questions and three [timeline questions](../../tests/evals/wiki-chat-timeline.json). The weekly recap was 16.24s, today’s activity 7.30s, and the unindexed recent release 12.51s. [Results and citations](../../tests/evals/results/wiki-chat-timeline-2026-12-30.jsonl).
+
+Astra 6.3 scope-only [evaluation](../../tests/evals/wiki-chat-scopes.json) verified Task-only 8.66s and Wiki-only 7.93s with exclusively selected source types. [Results](../../tests/evals/results/wiki-chat-scopes-2026-12-30.jsonl). Screenshots show the actual React view rendered with synthetic data in WebKit.

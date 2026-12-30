@@ -4310,6 +4310,12 @@ operations:
         additionalProperties: true
   wiki_chat:
     version: 1
+    supported_tools:
+      search_wiki: [wiki]
+      search_tasks: [tasks]
+      read_image: [wiki]
+      list_activity: [wiki, tasks]
+      read_document: [wiki, tasks]
     input:
       format: context
       schema:
@@ -4323,6 +4329,13 @@ operations:
               locale: {type: string}
               currentDate: {type: string}
               currentTime: {type: string}
+              scope:
+                type: object
+                properties:
+                  wiki: {type: boolean}
+                  tasks: {type: boolean}
+                required: [wiki, tasks]
+                additionalProperties: false
               history:
                 type: array
                 maxItems: 12

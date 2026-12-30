@@ -155,6 +155,10 @@ from actual tool execution and never exposes hidden reasoning. The default
 Wiki route uses `wiki_chat_low_effort_workflow`. A profile can override
 `wiki_chat: wiki_chat_workflow` to use provider-default reasoning. Model
 reasoning effort and workflow tool budgets are separate controls.
+Available tools are enumerated per operation in [operation-contracts.yaml](../operation-contracts.yaml) under `supported_tools` (tool name → allowed scopes). An atomic `agent.yaml` may select only a subset of those names. Contracts without this field support no tools. Native dispatch implements the tool; the controller validates the declared subset and current scope.
+
+The controller filters the declared Wiki tool catalog against the active search scopes before each request. Wiki scope enables `search_wiki`/`read_image`; Task scope enables `search_tasks`. Both enable `list_activity`/`read_document`, with native retrieval restricted to the selected sources. Disabled tools cannot be called.
+
 The Wiki tools are read-only; `list_activity` queries dated task records and
 recent Vault file modifications, while `search_wiki` serves semantic queries.
 User-approved saving is a native operation.

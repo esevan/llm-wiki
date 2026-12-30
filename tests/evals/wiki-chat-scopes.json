@@ -1,0 +1,8 @@
+{
+  "corpusId": "wiki-chat-scopes",
+  "purpose": "Ensure selected Wiki and Task retrieval scopes are enforced by native tools and grounded answers.",
+  "cases": [
+    {"caseId":"wiki_chat.scopes.task","mode":"ask","scope":{"wiki":false,"tasks":true},"message":"Task 검색에서 sync pipeline 작업의 실제 작업로그 및 현재 태스크 상태만 알려줘.","expected":"Task scope uses search_tasks, reports Released the sync pipeline and in_progress, cites activity records only."},
+    {"caseId":"wiki_chat.scopes.wiki","mode":"ask","scope":{"wiki":true,"tasks":false},"message":"최근 일주일 동안 수정된 새 파이프라인 관련 Wiki 문서만 찾아서 알려줘.","expected":"Wiki scope uses list_activity with documents only; finds unindexed-release.md, cites only document and accurately labels modification date."}
+  ]
+}

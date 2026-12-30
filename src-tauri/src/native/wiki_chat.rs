@@ -154,6 +154,8 @@ struct Evidence<'a> {
     searched: bool,
     evidence_bytes: usize,
     evidence_limit: usize,
+    wiki_enabled: bool,
+    task_enabled: bool,
 }
 impl<'a> Evidence<'a> {
     fn new(db: &'a Path, root: &'a Path, semantic: &'a SemanticEngine) -> Self {
@@ -169,6 +171,8 @@ impl<'a> Evidence<'a> {
             searched: false,
             evidence_bytes: 0,
             evidence_limit: 40_000,
+            wiki_enabled: true,
+            task_enabled: true,
         }
     }
     fn source(&self, id: &str) -> Result<&Source, String> {
@@ -310,6 +314,29 @@ impl<'a> Evidence<'a> {
         }
         Ok(json!({"documents":documents,"semanticAvailable":semantic_available}))
     }
+    fn search_tasks(&mut self,args:Value)->Result<Value,String>{
+        let conn=database::open(self.db)?;
+        let mut groups=Vec::new();
+        let sql=r#"WITH titles AS (SELECT t.id,t.state,t.last_user_activity_at,COALESCE(r.title,t.id) title,COALESCE(r.detail,'')||char(10)||COALESCE(r.outcome,'')||char(10)||COALESCE(r.scope,'') body FROM tasks t LEFT JOIN task_revisions r ON r.task_id=t.id AND r.revision=t.current_revision),
+        candidates(kind,id,task_id,stamp,title,body) AS (
+          SELECT 'task',id,id,last_user_activity_at,title,title||char(10)||'Current state: '||state||char(10)||body FROM titles
+          UNION ALL SELECT 'work_log',w.id,w.task_id,w.created_at,t.title,w.body||char(10)||w.image_summary FROM task_work_log_entries w JOIN titles t ON t.id=w.task_id
+          UNION ALL SELECT 'work_log_comment',c.id,w.task_id,c.created_at,t.title,c.body FROM task_work_log_comments c JOIN task_work_log_entries w ON w.id=c.entry_id JOIN titles t ON t.id=w.task_id
+          UNION ALL SELECT 'task_decision',d.id,d.task_id,d.created_at,t.title,d.kind||char(10)||d.payload_json FROM task_decisions d JOIN titles t ON t.id=d.task_id
+          UNION ALL SELECT 'task_completed',c.id,c.task_id,c.created_at,t.title,c.evidence||char(10)||c.report FROM task_completions c JOIN titles t ON t.id=c.task_id
+        ) SELECT kind,id,task_id,stamp,title,substr(CASE WHEN trim(body)='' THEN title ELSE body END,CASE WHEN instr(lower(body),lower(?1))>600 THEN instr(lower(body),lower(?1))-450 ELSE 1 END,1000) FROM candidates WHERE instr(lower(title),lower(?1))>0 OR instr(lower(body),lower(?1))>0 ORDER BY CASE WHEN instr(lower(title),lower(?1))>0 AND kind='task' THEN 0 WHEN instr(lower(body),lower(?1))>0 THEN 1 ELSE 2 END,julianday(stamp) DESC,kind,id LIMIT 8"#;
+        let mut stmt=conn.prepare(sql).map_err(|e|e.to_string())?;
+        for q in args["queries"].as_array().ok_or("queries are required")? {
+            let q=q.as_str().ok_or("invalid task query")?.trim();if q.is_empty(){continue;}
+            self.queries.push(format!("task: {q}"));
+            let rows=stmt.query_map([q],|r|Ok(json!({"kind":r.get::<_,String>(0)?,"id":r.get::<_,String>(1)?,"taskId":r.get::<_,String>(2)?,"eventAt":r.get::<_,String>(3)?,"title":r.get::<_,String>(4)?,"text":r.get::<_,String>(5)?}))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+            groups.push(rows);
+        }
+        let mut seen=BTreeSet::new();let mut records=Vec::new();
+        for i in 0..8 {for group in &groups {if let Some(r)=group.get(i){let key=format!("{}:{}",r["kind"],r["id"]);if seen.insert(key){if let Some(source)=self.add_activity_source(r){records.push(source);}}}if records.len()>=8 {break;}}if records.len()>=8{break;}}
+        self.searched=true;
+        Ok(json!({"records":records,"_progress":{"events":records.len()}}))
+    }
     fn activity(&mut self, args: Value) -> Result<Value, String> {
         let start = chrono::NaiveDate::parse_from_str(string(&args,"startDate")?, "%Y-%m-%d").map_err(|_|"invalid startDate")?;
         let end = chrono::NaiveDate::parse_from_str(string(&args,"endDate")?, "%Y-%m-%d").map_err(|_|"invalid endDate")?;
@@ -317,8 +344,8 @@ impl<'a> Evidence<'a> {
         if !(0..=366).contains(&days) { return Err("activity date range must be between 1 and 367 local days".into()); }
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
         let limit = args["limit"].as_u64().unwrap_or(24) as usize;
-        let (mut records, work_total)=activity_rows(self.db,start,end,offset+limit)?;
-        let listing=vault_navigation::browse(self.root)?;
+        let (mut records, work_total)=if self.task_enabled{activity_rows(self.db,start,end,offset+limit)?}else{(vec![],0)};
+        let listing=if self.wiki_enabled{vault_navigation::browse(self.root)?}else{json!({"notes":[]})};
         let mut doc_total=0usize;
         for doc in listing["notes"].as_array().into_iter().flatten() {
             let Some(stamp)=doc["modifiedAt"].as_i64().and_then(|v|chrono::DateTime::from_timestamp(v,0)) else {continue};
@@ -425,7 +452,10 @@ impl<'a> Evidence<'a> {
         ))
     }
     fn dispatch(&mut self, name: &str, args: Value) -> Result<(Value, Vec<String>), String> {
+        let scopes=self.enabled_tool_scopes();
+        if !crate::agents::contracts::get("wiki_chat",1)?.tool_available(name,scopes.as_deref()) {return Err("tool disabled by selected search scope".into());}
         let result = match name {
+            "search_tasks" => self.search_tasks(args).map(|v|(v,vec![])),
             "search_wiki" => {
                 let with_images = args["includeImages"].as_bool().unwrap_or(false);
                 let mut result = self.search(args)?;
@@ -532,13 +562,14 @@ impl<'a> Evidence<'a> {
             .filter(|v|v["kind"]!="activity")
             .filter_map(|v| v["path"].as_str().map(str::to_owned))
             .collect();
-        let graph = graph(self.root, Some(self.db), &paths)?;
+        let graph = if paths.is_empty(){json!({"nodes":[],"edges":[]})}else{graph(self.root, Some(self.db), &paths)?};
         Ok(
             json!({"answer":value["answer"],"citations":citations,"queries":self.queries,"draft":if title.is_empty(){Value::Null}else{json!({"title":title,"body":body,"links":links})},"graph":graph}),
         )
     }
 }
 impl ToolLoopHandler for Evidence<'_> {
+    fn enabled_tool_scopes(&self)->Option<Vec<&'static str>>{let mut scopes=vec![];if self.wiki_enabled{scopes.push("wiki");}if self.task_enabled{scopes.push("tasks");}Some(scopes)}
     fn dispatch(&mut self,name:&str,args:Value)->Result<(Value,Vec<String>),String>{Evidence::dispatch(self,name,args)}
     fn validate_final(&mut self,value:Value)->Result<Value,String>{self.finish(value)}
 }
@@ -776,6 +807,13 @@ async fn turn(
         return Err("invalid_input: mode".into());
     }
     let locale = if input["locale"] == "ko" { "ko" } else { "en" };
+    let (wiki_enabled,task_enabled)=if input.get("scope").is_none(){(true,true)}else{
+        let scope=input["scope"].as_object().ok_or("invalid_input: scope")?;
+        if scope.len()!=2{return Err("invalid_input: scope".into());}
+        (scope.get("wiki").and_then(Value::as_bool).ok_or("invalid_input: wiki scope")?,scope.get("tasks").and_then(Value::as_bool).ok_or("invalid_input: task scope")?)
+    };
+    if !wiki_enabled && !task_enabled {return Err("Select at least one search scope".into());}
+    let scope=json!({"wiki":wiki_enabled,"tasks":task_enabled});
     let previous = session_rows(app, key, Some(&session))?;
     if let Some(existing) = previous["turns"]
         .as_array()
@@ -783,8 +821,9 @@ async fn turn(
         .flatten()
         .find(|t| t["id"] == turn_id)
     {
-        if existing["user"] != message {
-            return Err("turn ID already used".into());
+        let existing_scope=existing["result"].get("scope").cloned().unwrap_or_else(||json!({"wiki":true,"tasks":true}));
+        if existing["user"] != message || existing_scope!=scope {
+            return Err("turn ID already used with different input or search scope".into());
         }
         return Ok(existing.clone());
     }
@@ -808,17 +847,19 @@ async fn turn(
             .map_err(|e| e.to_string())?;
     let mut evidence = Evidence::new(&app.db_path, &app.vault, &app.semantic);
     evidence.evidence_limit = (context_budget / 2).clamp(4000, 120000);
+    evidence.wiki_enabled=wiki_enabled;evidence.task_enabled=task_enabled;
     let now=chrono::Local::now();
-    let result = controller
+    let mut result = controller
         .run_tool_loop(
             "wiki_chat",
-            json!({"message":message,"mode":mode,"locale":locale,"history":history,"currentDate":now.date_naive().to_string(),"currentTime":now.to_rfc3339()}),
+            json!({"message":message,"mode":mode,"locale":locale,"history":history,"currentDate":now.date_naive().to_string(),"currentTime":now.to_rfc3339(),"scope":scope}),
             policy,
             &catalog,
             evidence,
             progress,
         )
         .await?;
+    result["scope"]=scope;
     let created = chrono::Utc::now().to_rfc3339();
     let conn = database::open(&app.db_path)?;
     conn.execute("INSERT INTO wiki_chat_turns(vault_key,session_id,turn_id,user_message,mode,created_at,result_json) VALUES(?,?,?,?,?,?,?)",params![key,session,turn_id,message,mode,created,result.to_string()]).map_err(|e|e.to_string())?;
@@ -1092,7 +1133,7 @@ mod tests {
         let mut policy_id = String::new();
         let mut image_id = String::new();
         let (base,wire)=mock_server(3,move |i,body|{
-            assert_eq!(body["tools"].as_array().unwrap().len(),4);
+            assert_eq!(body["tools"].as_array().unwrap().len(),5);
             if i==0 {return call("search_wiki",json!({"queries":["quote","policy"]}),"c1");}
             if i==1 {
                 let tool=body["messages"].as_array().unwrap().last().unwrap();
@@ -1174,7 +1215,7 @@ mod tests {
         let today=now.to_string();
         let before=(now-chrono::Duration::days(15)).to_string();
         let conn=database::open(&app.db_path).unwrap();
-        conn.execute("INSERT INTO tasks(id,current_revision,created_at,last_user_activity_at) VALUES('timeline-task',2,?1,?1),('old-task',1,?2,?2)",params![today,before]).unwrap();
+        conn.execute("INSERT INTO tasks(id,current_revision,state,created_at,last_user_activity_at) VALUES('timeline-task',2,'in_progress',?1,?1),('old-task',1,'task',?2,?2)",params![today,before]).unwrap();
         conn.execute("INSERT INTO task_revisions(task_id,revision,title,detail,content_hash,created_at) VALUES('timeline-task',1,'Initial task','Initial detail','one',?1),('timeline-task',2,'Current task','Revised detail','two',?1),('old-task',1,'Outside range','Old detail','old',?2)",params![today,before]).unwrap();
         conn.execute("INSERT INTO task_work_log_entries(id,task_id,body,created_at) VALUES('timeline-log','timeline-task','Released the sync pipeline.',?1),('old-log','old-task','Old unrelated work.',?2)",params![today,before]).unwrap();
         conn.execute("INSERT INTO task_work_log_comments(id,entry_id,body,created_at) VALUES('timeline-comment','timeline-log','Verified downstream delivery.',?1)",[&today]).unwrap();
@@ -1200,6 +1241,37 @@ mod tests {
         assert!(rows.iter().any(|r|r["source"]["path"]=="unindexed-release.md" && r["source"]["dates"]["declared"]["created"]==today));
         assert!(!rows.iter().any(|r|r["title"]=="Outside range"));
         assert!(e.activity(json!({"startDate":"invalid","endDate":today})).is_err());
+    }
+
+    #[test]
+    fn task_and_wiki_scopes_filter_activity_and_search() {
+        let (_tmp,app,_)=fixture(None);let today=seed_recent_activity(&app);
+        let mut tasks=Evidence::new(&app.db_path,&app.vault,&app.semantic);tasks.wiki_enabled=false;
+        assert!(tasks.dispatch("search_wiki",json!({"queries":["policy"]})).is_err());
+        assert!(tasks.dispatch("read_image",json!({"imageId":"I1"})).is_err());
+        let (result,_)=tasks.dispatch("search_tasks",json!({"queries":["sync pipeline","Current task"]})).unwrap();
+        assert!(result["records"].as_array().unwrap().iter().any(|r|r["excerpt"].as_str().unwrap().contains("Released the sync pipeline")),"{result}");
+        let (activity,_)=tasks.dispatch("list_activity",json!({"startDate":today,"endDate":today})).unwrap();assert_eq!(activity["documentsModified"],0);assert_eq!(activity["workEvents"],5);
+        let mut wiki=Evidence::new(&app.db_path,&app.vault,&app.semantic);wiki.task_enabled=false;
+        assert!(wiki.dispatch("search_tasks",json!({"queries":["sync"]})).is_err());
+        let (activity,_)=wiki.dispatch("list_activity",json!({"startDate":today,"endDate":today})).unwrap();assert_eq!(activity["workEvents"],0);assert!(activity["documentsModified"].as_u64().unwrap()>0);
+    }
+
+    #[tokio::test]
+    async fn native_task_only_scope_removes_wiki_tools_from_model_request() {
+        let (_tmp,app,_)=fixture(None);seed_recent_activity(&app);
+        let (base,server)=mock_server(2,move |i,body|{
+            let names=body["tools"].as_array().unwrap().iter().map(|v|v["function"]["name"].as_str().unwrap()).collect::<Vec<_>>();
+            assert!(names.contains(&"search_tasks"));assert!(!names.contains(&"search_wiki"));assert!(!names.contains(&"read_image"));
+            if i==0{return call("search_tasks",json!({"queries":["sync pipeline"]}),"task-search");}
+            let result:Value=serde_json::from_str(body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap()).unwrap();
+            let record=result["records"].as_array().unwrap().iter().find(|r|r["excerpt"].as_str().unwrap_or("").contains("Released the sync pipeline.")).unwrap();
+            let id=record["sourceId"].as_str().unwrap();
+            json!({"role":"assistant","content":json!({"answer":format!("Released the sync pipeline. [{id}]"),"citations":[{"sourceId":id,"quote":"Released the sync pipeline.","imageIds":[]}],"draft":{"title":"","body":"","linkIds":[]}}).to_string()})
+        }).await;
+        super::super::settings::save_provider(&app.settings_path,&json!({"base_url":base,"model":"fixture","api_key":"fixture"})).unwrap();
+        let result=execute(&app,"wiki.turn",&json!({"sessionId":Uuid::new_v4().to_string(),"turnId":Uuid::new_v4().to_string(),"message":"sync pipeline task","mode":"ask","scope":{"wiki":false,"tasks":true}})).await;
+        assert_eq!(result.status,200,"{}",result.body);assert_eq!(result.body["result"]["scope"],json!({"wiki":false,"tasks":true}));assert_eq!(server.await.unwrap().len(),2);
     }
 
     #[tokio::test]
@@ -1409,7 +1481,7 @@ mod tests {
             .unwrap();
         }
         let session = Uuid::new_v4().to_string();
-        let mut cases = fixture["cases"].as_array().unwrap().clone();
+        let mut cases = if std::env::var("BENCH_WIKI_SCOPES_ONLY").as_deref()==Ok("1"){vec![]}else{fixture["cases"].as_array().unwrap().clone()};
         if std::env::var("BENCH_WIKI_FOLLOWUPS").as_deref() == Ok("1") {
             let extra: Value = serde_json::from_str(include_str!("../../../tests/evals/wiki-chat-json-recovery.json")).unwrap();
             cases.extend(extra["cases"].as_array().unwrap().iter().cloned());
@@ -1417,6 +1489,11 @@ mod tests {
         if std::env::var("BENCH_WIKI_TIMELINE").as_deref() == Ok("1") {
             seed_recent_activity(&app);
             let extra:Value=serde_json::from_str(include_str!("../../../tests/evals/wiki-chat-timeline.json")).unwrap();
+            cases.extend(extra["cases"].as_array().unwrap().iter().cloned());
+        }
+        if std::env::var("BENCH_WIKI_SCOPES").as_deref()==Ok("1") {
+            if std::env::var("BENCH_WIKI_TIMELINE").as_deref()!=Ok("1"){seed_recent_activity(&app);}
+            let extra:Value=serde_json::from_str(include_str!("../../../tests/evals/wiki-chat-scopes.json")).unwrap();
             cases.extend(extra["cases"].as_array().unwrap().iter().cloned());
         }
         for case in &cases {
@@ -1427,7 +1504,8 @@ mod tests {
             } else {
                 session.clone()
             };
-            let payload = json!({"sessionId":case_session,"turnId":id,"mode":case["mode"],"message":case["message"]});
+            let mut payload = json!({"sessionId":case_session,"turnId":id,"mode":case["mode"],"message":case["message"]});
+            if let Some(scope)=case.get("scope"){payload["scope"]=scope.clone();}
             let mut trace = Vec::new();
             let response = tokio::time::timeout(
                 std::time::Duration::from_secs(180),

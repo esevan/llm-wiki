@@ -19,9 +19,8 @@
 .ai-content a { color: var(--color-accent-strong); text-decoration: underline; }
 .ai-content .vault-diagram { margin: var(--space-4) 0; }
 .ai-content .vault-diagram-scroll { padding: var(--space-3); min-height: 0; }
-.ai-content .vault-diagram-scroll svg { min-width: 320px; }
-.vault-diagram-scroll { cursor: zoom-in; }
-.vault-diagram-scroll img { display: block; max-width: 100%; height: auto; margin: auto; }
+.vault-diagram .vault-diagram-scroll { cursor: zoom-in; min-height: 0; max-width: 100%; box-sizing: border-box; padding: var(--space-3); }
+.vault-diagram .vault-diagram-scroll :is(svg,img) { display: block; width: 100% !important; min-width: 0 !important; max-width: 100% !important; height: auto !important; max-height: 250px; margin: auto; object-fit: contain; }
 .vault-diagram-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2); }
 .vault-diagram figcaption.vault-diagram-actions { padding: 0; margin: 0; }
 .vault-diagram .vault-diagram-actions button { padding: var(--space-2) var(--space-3); border: var(--border-default); border-radius: var(--radius-control); background: var(--color-bg-surface); color: var(--color-text-secondary); font: inherit; font-size: var(--font-size-sm); cursor: pointer; }

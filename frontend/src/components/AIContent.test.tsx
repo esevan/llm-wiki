@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest';
 import mermaid from 'mermaid';
 import { AIContent } from './AIContent';
+import { diagramPreviewWidth } from '../features/search/diagramSource';
 import { SessionAnswer } from '../features/workbench/SessionAnswer';
 
 vi.mock('mermaid', () => ({ default: {
@@ -78,4 +79,10 @@ it('keeps streaming session text inert and renders diagrams only after the final
   await screen.findByText('Start to finish');
   expect(document.querySelector('.task-session-markdown')).toBeVisible();
   expect(mermaid.render).toHaveBeenCalledTimes(1);
+});
+
+it('bounds wide and tall diagram previews without upscaling small diagrams',()=>{
+ expect(diagramPreviewWidth('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2400 600"/>')).toBe(584);
+ expect(diagramPreviewWidth('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 2000"/>')).toBe(74);
+ expect(diagramPreviewWidth('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 80"/>')).toBe(224);
 });

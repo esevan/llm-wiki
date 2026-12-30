@@ -49,3 +49,18 @@
         limit: {type: integer, minimum: 1, maximum: 30}
       required: [startDate, endDate]
       additionalProperties: false
+
+- type: function
+  function:
+    name: search_tasks
+    description: Search current task definitions, work logs, comments, decisions and completions by focused literal phrases. Returns dated citeable work records and current task status; use short terms, alternate names and Korean/English variants when useful.
+    parameters:
+      type: object
+      properties:
+        queries:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: {type: string, minLength: 1, maxLength: 300}
+      required: [queries]
+      additionalProperties: false

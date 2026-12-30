@@ -55,7 +55,7 @@ The screenshots use the app’s UI with sample Tasks, Vault notes, and AI result
 
 The interface supports English and Korean. A compact window keeps the same navigation as an icon rail.
 
-[Wiki chat, tools and linked knowledge](docs/features/wiki-chat.md) · date-aware activity retrieval across tasks, work logs and recently modified notes · Astra 6.3 final-default synthetic evaluation: text **6.16s**, linked knowledge addition **9.17s**, complex DB-image comparison **11.41s** (mean **8.91s**).
+[Wiki chat, tools and linked knowledge](docs/features/wiki-chat.md) · selectable Wiki/Task search, date-aware activity retrieval and compact expandable diagrams · Astra 6.3 final-default synthetic evaluation: text **6.16s**, linked knowledge addition **9.17s**, complex DB-image comparison **11.41s** (mean **8.91s**).
 
 ## Start the desktop app
 
