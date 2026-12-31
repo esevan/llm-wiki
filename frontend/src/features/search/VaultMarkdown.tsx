@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from 'react';
 import Markdown, { defaultUrlTransform, type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkFrontmatter from 'remark-frontmatter';
@@ -9,7 +9,7 @@ import { useModalInteraction } from '../workbench/useModalInteraction';
 import { remarkVaultLinks, remarkMocRows, resolveNoteLink, vaultClient, type VaultNote } from './vaultClient';
 import { SystemBrowserLink } from '../../components/SystemBrowserLink';
 import type { VaultText } from './vaultText';
-import { isDiagramLanguage, remarkStandaloneSvg, diagramPreviewWidth } from './diagramSource';
+import { isDiagramLanguage, remarkStandaloneSvg, diagramPreviewWidth, diagramDimensions } from './diagramSource';
 import '../../components/AIContent.css';
 
 mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, maxTextSize: 50000, maxEdges: 500,
@@ -24,6 +24,9 @@ function FullDiagram({ svg, label, close }: { svg: string; label: string; close:
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const ko = document.documentElement.lang.startsWith('ko');
+  const dimensions = useMemo(() => diagramDimensions(svg), [svg]);
+  const ratio = dimensions ? dimensions.width / dimensions.height : undefined;
+  const style = ratio ? { '--diagram-ratio': ratio } as CSSProperties : undefined;
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     const panel = dialog.current!;
@@ -41,7 +44,7 @@ function FullDiagram({ svg, label, close }: { svg: string; label: string; close:
     onClick={event => { if (event.target === dialog.current) close(); }}
     onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } }}>
     <button ref={closeButton} data-control="vault-diagram-close" type="button" onClick={close}>{ko ? '다이어그램 닫기' : 'Close diagram'} ✕</button>
-    <img src={svgDataUrl(svg)} alt={label} onClick={close} />
+    <img src={svgDataUrl(svg)} alt={label} style={style} data-diagram-sized={ratio ? true : undefined} onClick={close} />
   </dialog>, document.body);
 }
 

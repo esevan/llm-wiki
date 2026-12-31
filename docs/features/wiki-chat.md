@@ -43,7 +43,7 @@ If the provider returns malformed JSON or the domain rejects the final evidence,
 
 ## Search scopes and diagrams
 
-The **Wiki search / Task search** toggles in the chat composer control the retrieval scope for each new turn. Both are enabled by default; at least one is required. Disabled search tools are not offered to the model, and date-based retrieval honors the selected scopes. Mermaid/SVG diagrams use compact, proportional inline previews; click the diagram or its Enlarge button to view the original at full size.
+The **Wiki search / Task search** toggles in the chat composer control the retrieval scope for each new turn. Both are enabled by default; at least one is required. Disabled search tools are not offered to the model, and date-based retrieval honors the selected scopes. Mermaid/SVG diagrams use compact, proportional inline previews; click the diagram or its Enlarge button to enlarge it proportionally within the available window, including responsive Mermaid SVGs.
 
 ## Recent work
 

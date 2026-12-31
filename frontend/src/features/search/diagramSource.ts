@@ -37,14 +37,28 @@ export function remarkStandaloneSvg() {
   };
 }
 
-// Bound the inline preview by its intrinsic aspect ratio. Do not scale up
-// a small graph to fill the whole chat column; the original remains in zoom.
-export function diagramPreviewWidth(svg: string): number {
+// Mermaid may use a responsive width="100%" and omit its height. The
+// viewBox is the authoritative geometry, not the browser's image default.
+export function diagramDimensions(svg: string): { width: number; height: number } | null {
   const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
   const box = root.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number);
-  const width = box?.length === 4 ? box[2] : Number.parseFloat(root.getAttribute('width') ?? '');
-  const height = box?.length === 4 ? box[3] : Number.parseFloat(root.getAttribute('height') ?? '');
-  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0
-    ? Math.max(48, Math.min(width, 560, 250 * width / height)) + 24
+  const absolute = (value: string | null) => /^(?:\d+(?:\.\d+)?|\.\d+)(?:px)?$/i.test(value?.trim() ?? '')
+    ? Number.parseFloat(value!) : NaN;
+  const valid = (width: number, height: number) => Number.isFinite(width) && Number.isFinite(height)
+    && width > 0 && height > 0 && Number.isFinite(width / height) && width / height > 0;
+  if (box?.length === 4 && box.every(Number.isFinite) && valid(box[2], box[3])) {
+    return { width: box[2], height: box[3] };
+  }
+  const width = absolute(root.getAttribute('width'));
+  const height = absolute(root.getAttribute('height'));
+  return valid(width, height) ? { width, height } : null;
+}
+
+// Bound the inline preview by its intrinsic aspect ratio. Do not scale up
+// a small graph to fill the whole chat column; use the viewport in zoom.
+export function diagramPreviewWidth(svg: string): number {
+  const dimensions = diagramDimensions(svg);
+  return dimensions
+    ? Math.max(48, Math.min(dimensions.width, 560, 250 * dimensions.width / dimensions.height)) + 24
     : 584;
 }

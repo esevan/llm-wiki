@@ -33,7 +33,10 @@
 dialog.ai-diagram-dialog { width: fit-content; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow: auto; padding: var(--space-4); border: var(--border-default); border-radius: var(--radius-card); background: var(--color-bg-surface); color: var(--color-text-primary); }
 .ai-diagram-dialog::backdrop { background: var(--color-overlay-ink); }
 .ai-diagram-dialog button { display: block; margin: 0 0 var(--space-3) auto; }
-.ai-diagram-dialog img { display: block; max-width: min(100%, calc(100vw - 64px)); min-width: 0; width: auto; height: auto; margin: auto; cursor: zoom-out; }
+/* Size against the viewport, not the fit-content dialog or an SVG image's
+   default intrinsic width (responsive Mermaid SVGs may have no height). */
+.ai-diagram-dialog img { display: block; width: calc(100vw - 64px); max-width: calc(100vw - 64px); min-width: 0; height: auto; max-height: calc(100dvh - 112px); margin: auto; object-fit: contain; cursor: zoom-out; }
+.ai-diagram-dialog img[data-diagram-sized] { width: min(calc(100vw - 64px), calc((100dvh - 112px) * var(--diagram-ratio))); aspect-ratio: var(--diagram-ratio); }
 .refinement-panel .message .ai-content { margin-top: var(--space-2); }
 .refinement-panel .message .ai-content strong { display: inline; font-size: inherit; }
 .refinement-panel .message .ai-content p { white-space: normal; }

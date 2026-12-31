@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import mermaid from 'mermaid';
 import { AIContent } from './AIContent';
 import aiContentCss from './AIContent.css?raw';
-import { diagramPreviewWidth } from '../features/search/diagramSource';
+import { diagramPreviewWidth, diagramDimensions } from '../features/search/diagramSource';
 import { SessionAnswer } from '../features/workbench/SessionAnswer';
 
 vi.mock('mermaid', () => ({ default: {
@@ -98,4 +98,25 @@ it('uses normal-weight prose rather than inheriting a heavy parent and preserves
     expect(getComputedStyle(screen.getByRole('heading', {name:'Heading'})).fontWeight).toBe('700');
     expect(getComputedStyle(screen.getByText('bold emphasis')).fontWeight).toBe('700');
   } finally { style.remove(); }
+});
+
+
+it('sizes the enlarged Mermaid and SVG by viewBox rather than responsive image intrinsic width', async () => {
+  const responsiveSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="-50 -10 850 495"><text>Sequence evidence</text></svg>';
+  vi.mocked(mermaid.render).mockResolvedValueOnce({ svg: responsiveSvg, diagramType: 'sequence' });
+  render(<AIContent>{'```mermaid\nsequenceDiagram\nA->>B: Hello\n```\n\n```svg\n<svg viewBox="0 0 100 800"><rect width="100" height="800"/></svg>\n```'}</AIContent>);
+  await screen.findByText('Sequence evidence');
+  const openers = screen.getAllByRole('button', { name: /Enlarge diagram/ });
+  for (const [index, ratio] of [850 / 495, 100 / 800].entries()) {
+    fireEvent.click(openers[index]);
+    const dialog = screen.getByRole('dialog');
+    const img = dialog.querySelector('img')!;
+    expect(Number(img.style.getPropertyValue('--diagram-ratio'))).toBeCloseTo(ratio);
+    expect(img).toHaveAttribute('data-diagram-sized', 'true');
+    fireEvent.click(img);
+  }
+  expect(aiContentCss).toContain('calc((100dvh - 112px) * var(--diagram-ratio))');
+  expect(diagramDimensions(responsiveSvg)).toEqual({width:850,height:495});
+  expect(diagramDimensions('<svg xmlns="http://www.w3.org/2000/svg" width="340px" height="180px"/>')).toEqual({width:340,height:180});
+  expect(diagramDimensions('<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"/>')).toBeNull();
 });
