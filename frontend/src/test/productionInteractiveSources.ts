@@ -13,6 +13,7 @@ import vaultMarkdown from '../features/search/VaultMarkdown.tsx?raw';
 import mcp from '../features/settings/McpConnections.tsx?raw';
 import settings from '../features/settings/SettingsView.tsx?raw';
 import agentProfileSettings from '../features/settings/AgentProfileSettings.tsx?raw';
+import inputPluginSettings from '../features/settings/InputPluginSettings.tsx?raw';
 import migration from '../features/vault-setup/MigrationRecoveryView.tsx?raw';
 import vaultSetup from '../features/vault-setup/VaultSetupView.tsx?raw';
 import conflictReview from '../features/workbench/ConflictReviewPanel.tsx?raw';
@@ -67,6 +68,7 @@ export const productionInteractiveSources = new Map<string, string>([
   ['frontend/src/features/settings/McpConnections.tsx', mcp],
   ['frontend/src/features/settings/SettingsView.tsx', settings],
   ['frontend/src/features/settings/AgentProfileSettings.tsx', agentProfileSettings],
+  ['frontend/src/features/settings/InputPluginSettings.tsx', inputPluginSettings],
   ['frontend/src/features/vault-setup/MigrationRecoveryView.tsx', migration],
   ['frontend/src/features/vault-setup/VaultSetupView.tsx', vaultSetup],
   ['frontend/src/features/workbench/ConflictReviewPanel.tsx', conflictReview],

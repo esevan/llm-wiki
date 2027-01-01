@@ -1,6 +1,14 @@
 fn main() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--mcp") {
+    let mode = args.next();
+    if mode.as_deref() == Some("--input-plugin-worker") {
+        if let Err(error) = llm_wiki_desktop::run_filesystem_plugin() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if mode.as_deref() == Some("--mcp") {
         let connection = match (
             args.next().as_deref(),
             args.next(),

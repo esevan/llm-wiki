@@ -4422,3 +4422,41 @@ operations:
             additionalProperties: false
         required: [answer, citations, draft]
         additionalProperties: false
+
+  input_screening:
+    version: 1
+    input:
+      format: context
+      schema:
+        type: object
+        properties:
+          context:
+            type: object
+            properties:
+              source:
+                type: string
+              label:
+                type: string
+              text:
+                type: string
+              hasImage:
+                type: boolean
+            required: [source, label, text, hasImage]
+            additionalProperties: false
+        required: [context]
+        additionalProperties: false
+    output:
+      format: json_object
+      schema_name: json_object
+      schema:
+        type: object
+        properties:
+          decision:
+            type: string
+            enum: [accept, reject, review]
+          reason:
+            type: string
+            minLength: 1
+            maxLength: 300
+        required: [decision, reason]
+        additionalProperties: false

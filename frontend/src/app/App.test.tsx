@@ -27,7 +27,8 @@ describe('React shell behavior', () => {
     render(<App />);
 
     expect(document.querySelector<HTMLInputElement>('#provider-key')?.type).toBe('password');
-    expect(document.querySelectorAll('[data-advanced-task]')).toHaveLength(14);
+    expect(document.querySelectorAll('[data-advanced-task]')).toHaveLength(15);
+    expect(document.querySelector('[data-advanced-task="input_screening"]')).not.toBeNull();
     expect(screen.getByText(/never in the vault or app database/i)).toBeInTheDocument();
   });
 

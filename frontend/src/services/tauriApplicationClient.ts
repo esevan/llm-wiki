@@ -79,6 +79,11 @@ const operationFor = (request: ApplicationRequest): NativeOperation => {
   if (method === 'GET' && path === '/health') return { name: 'health.get', input: {} };
   if (method === 'POST' && path === '/index') return { name: 'vault.index', input: {} };
   if (method === 'POST' && path === '/index/embeddings') return { name: 'vault.index', input: { semantic: true, forceEmbeddings: true } };
+  if (method === 'GET' && path === '/settings/input-plugins') return { name: 'settings.input_plugins.list', input: {} };
+  if (method === 'PUT' && path === '/settings/input-plugins') return { name: 'settings.input_plugins.save', input: body };
+  if (method === 'POST' && path === '/settings/input-plugins/import') return { name: 'settings.input_plugins.import', input: body };
+  if (method === 'GET' && path === '/settings/input-plugins/logs') return { name: 'settings.input_plugins.logs', input: { id: url.searchParams.get('id') ?? '' } };
+  if (method === 'POST' && path === '/settings/input-plugins/retry') return { name: 'settings.input_plugins.retry', input: body };
   if (method === 'GET' && path === '/settings/vault') return { name: 'settings.vault.get', input: {} };
   if (method === 'GET' && path === '/settings/agent-profile') return { name: 'settings.agent_profile.get', input: {} };
   if (method === 'PUT' && path === '/settings/agent-profile') return { name: 'settings.agent_profile.save', input: body };

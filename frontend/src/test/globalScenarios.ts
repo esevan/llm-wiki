@@ -235,7 +235,7 @@ export async function runProviderSettingsScenario(harness: GlobalScenarioHarness
   harness.coverage.interact('provider-advanced-options', () => harness.click(required<HTMLElement>('[data-control="provider-advanced-options"] summary', 'advanced options summary'), 'Advanced options'));
   harness.coverage.assertEffect('provider-advanced-options', () => advanced.open);
   const toggles = [...document.querySelectorAll<HTMLInputElement>('[data-advanced-task]')];
-  if (toggles.length !== 13) throw new Error(`Expected 13 advanced task controls, found ${toggles.length}`);
+  if (toggles.length !== 15) throw new Error(`Expected 15 advanced task controls, found ${toggles.length}`);
   // Every model-kind route is independently exercised. A data-driven loop avoids
   // needless Cartesian combinations while still rejecting a missing toggle.
   for (const toggle of toggles) {

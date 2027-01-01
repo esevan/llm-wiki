@@ -8,6 +8,8 @@ LLM Wiki is a local-first desktop workbench. Capture an idea, turn it into a Tas
 
 [Current interface and screenshots](docs/features/visual-guide.md) · [All feature guides](docs/features/README.md) · [Product principles](docs/product-spirit.md)
 
+[Input plugins](docs/features/input-plugins.md) collect screened external work context through portable WASM packages and a declarative, extensible plugin interface.
+
 ## From a screenshot to reusable knowledge
 
 Follow one example: **arrange lunch for a 30-person team workshop**.

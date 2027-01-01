@@ -12,6 +12,8 @@ Start with [Product Spirit](../product-spirit.md), or use the
 
 ## Capture and shape work
 
+- [Input plugins](input-plugins.md) screen external work inputs and reuse Capture intake with plugin-specific settings widgets and ingestion logs.
+
 - [Automatic Capture organization](capture-auto-distillation.md) immediately preserves raw text and
   images, then applies one exact-source background cleanup without changing workflow state.
 - [Work tracking from Codex and ChatGPT desktop](mcp-workbench-bridge.md) keeps in-app Chat and

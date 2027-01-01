@@ -27,6 +27,9 @@ function deterministicResult(prompt, promptId) {
       {heading:index===0?"Setup":"Result",text:index===0?"Setup shown below":"Result shown below",images:[{id:image.id,alt:image.name}]}
     ))};
   }
+  if (instructions.includes("Classify imported information as accept, reject, or review")) {
+    return prompt.includes("PLUGIN_TEST_REJECT") ? {decision:"reject",reason:"Synthetic unsafe input"} : {decision:"accept",reason:"Synthetic actionable work note"};
+  }
   const noSearch = { needed: false, reason: "This fixture uses only the supplied canonical records.", queries: [], aspects: [], filters: {}, requery: null };
   if (instructions.includes("Return JSON only {message:string,usedFindingIds:string[]}")) return { message: "I will use the recorded context to prepare the preview.", usedFindingIds: [] };
   if (instructions.includes("exactly retrieval and preliminaryAssumptions")) return { retrieval: noSearch, preliminaryAssumptions: [] };

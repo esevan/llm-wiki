@@ -1,8 +1,8 @@
 use llm_wiki_desktop::NativeApplication;
 use tempfile::tempdir;
 
-// Migration 36 adds Vault-scoped Wiki chat Task selections.
-const CURRENT_SCHEMA_VERSION: i64 = 36;
+// Migration 37 adds input plugin configuration and durable ingestion receipts.
+const CURRENT_SCHEMA_VERSION: i64 = 37;
 
 #[test]
 fn work_tracking_schema_is_complete_and_idempotent() {
@@ -30,6 +30,8 @@ fn work_tracking_schema_is_complete_and_idempotent() {
         "desktop_report_cleanup_previews",
         "wiki_chat_turns",
         "wiki_chat_task_selections",
+        "input_plugins",
+        "input_plugin_receipts",
     ] {
         let count: i64 = connection
             .query_row(
@@ -163,9 +165,82 @@ fn wiki_task_selection_migration_preserves_existing_turns() {
     NativeApplication::isolated(&vault, &db).unwrap();
     NativeApplication::isolated(&vault, &db).unwrap();
     let connection = rusqlite::Connection::open(&db).unwrap();
-    let message: String = connection.query_row("SELECT user_message FROM wiki_chat_turns WHERE turn_id='turn'", [], |row| row.get(0)).unwrap();
+    let message: String = connection
+        .query_row(
+            "SELECT user_message FROM wiki_chat_turns WHERE turn_id='turn'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(message, "Existing question");
-    let count: i64 = connection.query_row("SELECT COUNT(*) FROM wiki_chat_task_selections", [], |row| row.get(0)).unwrap();
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM wiki_chat_task_selections",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(count, 0);
-    assert_eq!(connection.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0)).unwrap(), CURRENT_SCHEMA_VERSION);
+    assert_eq!(
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        CURRENT_SCHEMA_VERSION
+    );
+}
+
+#[test]
+fn plugin_migration_preserves_existing_v36_tasks_and_wiki_history() {
+    use llm_wiki_desktop::NativeOperation;
+    use serde_json::json;
+    let root = tempdir().unwrap();
+    let db = root.path().join("state.sqlite3");
+    let vault = root.path().join("vault");
+    let app = NativeApplication::isolated(&vault, &db).unwrap();
+    let task = app.execute(NativeOperation {
+        name: "task.create".into(),
+        input: json!({"operationId":"prior-task","title":"Keep task","inputText":"Original"}),
+    });
+    assert!(task.status < 300);
+    drop(app);
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.execute("INSERT INTO wiki_chat_turns(vault_key,session_id,turn_id,user_message,mode,created_at,result_json) VALUES('vault','session','turn','keep question','ask','now','{}')",[]).unwrap();
+    c.execute_batch(
+        "DROP TABLE input_plugin_receipts; DROP TABLE input_plugins; PRAGMA user_version=36;",
+    )
+    .unwrap();
+    drop(c);
+    let app = NativeApplication::isolated(&vault, &db).unwrap();
+    let result = app.execute_domain(
+        "settings",
+        NativeOperation {
+            name: "settings.input_plugins.list".into(),
+            input: json!({}),
+        },
+    );
+    assert_eq!(result.body["plugins"][0]["enabled"], false);
+    let c = rusqlite::Connection::open(db).unwrap();
+    assert_eq!(
+        c.query_row(
+            "SELECT user_message FROM wiki_chat_turns WHERE turn_id='turn'",
+            [],
+            |r| r.get::<_, String>(0)
+        )
+        .unwrap(),
+        "keep question"
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT count(*) FROM tasks WHERE id=?",
+            [task.body["id"].as_str().unwrap()],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        CURRENT_SCHEMA_VERSION
+    );
 }

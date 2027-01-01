@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "filesystem",
+  "name": "Filesystem",
+  "nameKo": "파일 시스템",
+  "description": "Import work notes and images from a dedicated drop folder.",
+  "descriptionKo": "전용 폴더에 넣은 업무 메모와 이미지를 가져옵니다.",
+  "widget": {
+    "fields": [
+      {
+        "key": "directory",
+        "type": "directory",
+        "label": "Drop folder",
+        "labelKo": "수집 폴더",
+        "required": true
+      }
+    ]
+  },
+  "source": {
+    "kind": "directory",
+    "field": "directory",
+    "consume": true
+  },
+  "release": "1.0.0"
+}

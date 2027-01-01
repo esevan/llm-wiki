@@ -1,0 +1,73 @@
+{
+  "version": 2,
+  "id": "jira_example",
+  "name": "Jira example",
+  "subscriptions": [
+    "task.work_log.created",
+    "task.work_log.updated",
+    "chat.action.requested"
+  ],
+  "bindingSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "issueId",
+      "issueKey"
+    ],
+    "properties": {
+      "issueId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      },
+      "issueKey": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_-]{1,128}$"
+      }
+    }
+  },
+  "actions": [
+    {
+      "id": "add_comment",
+      "description": "Add Jira issue comment",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "comment"
+        ],
+        "properties": {
+          "comment": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          }
+        }
+      },
+      "capability": {
+        "method": "POST",
+        "pathTemplate": "/rest/api/3/issue/{id}/comment"
+      }
+    },
+    {
+      "id": "transition",
+      "description": "Transition Jira issue",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "transitionId"
+        ],
+        "properties": {
+          "transitionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        }
+      },
+      "capability": {
+        "method": "POST",
+        "pathTemplate": "/rest/api/3/issue/{id}/transitions"
+      }
+    }
+  ]
+}

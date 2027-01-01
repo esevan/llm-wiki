@@ -32,6 +32,8 @@ tokio = { version = "1", features = ["io-std", "macros", "net", "process", "rt-m
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4", "serde"] }
 walkdir = "2"
+cap-std = "4.0.3"
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "stable", "validate", "portable-dispatch", "extra-checks"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -41,3 +43,4 @@ windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32
 
 [dev-dependencies]
 tempfile = "3"
+wat = "1"

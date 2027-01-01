@@ -16,10 +16,10 @@ React feature -> ApplicationClient -> Tauri domain command -> Rust application m
                                                        -> configured AI provider
 ```
 
-There is no FastAPI server, internal TCP listener, Python process, sidecar, HTTP application
+There is no FastAPI server, internal TCP listener, Python backend process, required backend sidecar, HTTP application
 adapter, or web delivery mode. `http://ipc.localhost` in the content-security policy is Tauri's
 virtual WebView IPC origin and does not represent a listening socket. AI requests use the configured
-provider; chat connections use local stdio MCP. External Vault links open in the system browser.
+provider; chat connections use local stdio MCP. External Vault links open in the system browser. Opt-in [input plugins](features/input-plugins.md) run as portable WASM modules within supervised application-owned stdio workers. Manifests define settings and bounded source capabilities; the core owns screening and durable Capture receipts.
 
 ## Frontend boundaries
 

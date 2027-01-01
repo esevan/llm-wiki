@@ -1,0 +1,22 @@
+import { spawnSync } from 'node:child_process';
+import { readFileSync, copyFileSync, mkdirSync } from 'node:fs';
+import { resolve, join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const [directory, output] = process.argv.slice(2);
+if (!directory) throw new Error('Usage: node plugins/build.mjs <plugin-directory> [output.llmplugin]');
+const base = resolve(directory);
+const manifest = join(base,'guest','Cargo.toml');
+const name = readFileSync(manifest,'utf8').match(/^name\s*=\s*"([^"]+)"/m)?.[1];
+if (!name) throw new Error('Guest Cargo.toml needs a package name');
+const target = join(base,'guest','target');
+const run = (cmd,args) => {
+  const result = spawnSync(cmd,args,{stdio:'inherit'});
+  if (result.status !== 0) process.exit(result.status ?? 1);
+};
+run('cargo',['build','--locked','--manifest-path',manifest,'--target','wasm32-unknown-unknown','--release','--target-dir',target]);
+const wasm = join(target,'wasm32-unknown-unknown','release',name.replaceAll('-','_')+'.wasm');
+const out = resolve(output || join(base,'dist',name+'.llmplugin'));
+mkdirSync(dirname(out),{recursive:true});
+run(process.execPath,[fileURLToPath(new URL('./package.mjs',import.meta.url)),join(base,'manifest.json'),wasm,out]);
+if (base === resolve('plugins/filesystem')) copyFileSync(wasm,join(base,'plugin.wasm'));
+console.log(out);

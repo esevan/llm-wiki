@@ -163,11 +163,15 @@ The Wiki tools are read-only; `list_activity` queries dated task records and
 recent Vault file modifications, while `search_wiki` serves semantic queries.
 User-approved saving is a native operation.
 
+The `input_screening` route uses a tool-free atomic agent with a strict decision
+contract. Screening is mandatory and fails closed before Capture creation. See
+[input plugins](../docs/features/input-plugins.md).
+
 ## Routing profiles
 
 [agents.conf](../agents.conf) version 4 registers one imported file per profile. Each profile
-selects exactly 14 user-facing AI features (an inherited profile may override only the
-features it changes). Default selects workflow agents throughout. The underlying 54
+selects exactly 15 user-facing AI features (an inherited profile may override only the
+features it changes). Default selects workflows or atomic agents. The underlying 55
 native operation contracts remain implementation interfaces, not configuration keys.
 Native-owned helper paths outside the public feature surface retain their built-in implementations.
 
@@ -227,7 +231,7 @@ Fast keeps its existing display name and saved key. Its six selected feature rou
 are the measured Optimized bindings from historical source `0325c2628c62`: guarded
 fast preview, fused turn, request-local reference aliases, compact Knowledge draft,
 compact writer-grounded report (with per-task fallback), and bounded compact
-Knowledge revision patch. The other seven features inherit Default. Default keeps
+Knowledge revision patch. The other nine features inherit Default. Default keeps
 its independent report review. The historical results are not remeasurements of
 this release. Fast may finish a grounded refinement in one model
 call, but explicit references or required retrieval select the existing exact

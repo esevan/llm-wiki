@@ -79,6 +79,17 @@ describe('Tauri domain command adapter', () => {
     });
   });
 
+  it('routes plugin configuration and logs solely through native settings', async () => {
+    vi.mocked(invoke).mockResolvedValue({status:200,body:{}});
+    const client=new TauriApplicationClient();
+    await client.request({path:'/settings/input-plugins'});
+    await client.request({path:'/settings/input-plugins/logs?id=filesystem'});
+    await client.request({path:'/settings/input-plugins',method:'PUT',body:JSON.stringify({id:'filesystem',enabled:false,revision:1,settings:{}})});
+    expect(invoke).toHaveBeenNthCalledWith(1,'settings_command',{operation:{name:'settings.input_plugins.list',input:{}}});
+    expect(invoke).toHaveBeenNthCalledWith(2,'settings_command',{operation:{name:'settings.input_plugins.logs',input:{id:'filesystem'}}});
+    expect(invoke).toHaveBeenNthCalledWith(3,'settings_command',{operation:{name:'settings.input_plugins.save',input:{id:'filesystem',enabled:false,revision:1,settings:{}}}});
+  });
+
   it('routes profile reading and saving only through native settings', async () => {
     vi.mocked(invoke).mockResolvedValue({status:200,body:{}});
     const client = new TauriApplicationClient();

@@ -25,12 +25,12 @@ relevant generation requests, including report drafting and verification. It is 
 of authorship, action, or authorization. Saving or clearing the fields affects new requests
 without restart; raw sources, existing drafts and Vault data are not modified.
 
-In AI setup, **Agent profiles** selects the feature-to-agent routing profile. Both atomic and workflow agents use the same route map for 13 public AI features. The built-in
+In AI setup, **Agent profiles** selects the feature-to-agent routing profile. Both atomic and workflow agents use the same route map for 15 public AI features. The built-in
 **Default** profile is selected when the setting is absent. Select **Fast (experimental refinement)**
 and save to use six optimized feature routes: refinement preview and turn, reference
 investigation, Knowledge draft, report generation and Knowledge revision. The historical
 Optimized profile was measured at source `0325c2628c62`; this promotion does not constitute
-a new measurement. The seven other features inherit Default. Fast reports retain
+a new measurement. The nine other features inherit Default. Fast reports retain
 source/quote/scope checks but use writer-grounded evidence without independent semantic
 review; Default retains the independent review. Explicitly selected references are
 still checked, and when needed the regular retrieval path runs. Actual speed depends on the model
@@ -93,3 +93,5 @@ process-level override is supplied.
 Structured AI operations require an OpenAI-compatible Chat Completions endpoint and model supporting strict `response_format` JSON Schema. Every structured request sends its actual schema; the model-list connection test alone does not prove this capability. A provider rejection is reported explicitly and never retried without the schema. There is no new model call or schema-free fallback. Other vendors' native API formats are not adapters supported by this application. Free-form streamed chat and Codex Task execution keep their existing text contracts.
 
 The protocol follows the [official Structured Outputs guide](https://developers.openai.com/api/docs/guides/structured-outputs). Custom compatible endpoints must honor the same contract; local tests do not establish compatibility with every provider or model.
+
+Input plugin manifests, non-secret widget configuration and ingestion receipts are stored in local SQLite. Imported plugins are disabled until explicitly activated. See [Input plugins](input-plugins.md).

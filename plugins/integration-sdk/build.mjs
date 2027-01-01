@@ -1,0 +1,25 @@
+import {spawnSync} from 'node:child_process';
+import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
+import {resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {WasmGuest} from './reference-host.mjs';
+const here=dirname(fileURLToPath(import.meta.url));
+const dir=resolve(process.argv[2]??'');
+if(!process.argv[2])throw new Error('Usage: node plugins/integration-sdk/build.mjs <provider-directory>');
+const cargo=resolve(dir,'guest/Cargo.toml');
+const name=readFileSync(cargo,'utf8').match(/^name\s*=\s*"([^"]+)"/m)?.[1];
+if(!name)throw new Error('Missing Cargo package name');
+const target=resolve(dir,'guest/target');
+const proc=spawnSync('cargo',['build','--locked','--offline','--manifest-path',cargo,'--target','wasm32-unknown-unknown','--release','--target-dir',target],{stdio:'inherit'});
+if(proc.status!==0)process.exit(proc.status??1);
+const module=readFileSync(resolve(target,'wasm32-unknown-unknown/release',name.replaceAll('-','_')+'.wasm'));
+const manifest=JSON.parse(readFileSync(resolve(dir,'manifest.json'),'utf8'));
+// Compile-only validation: no guest initialization during packaging.
+const binary=new WebAssembly.Module(module);
+for(const i of WebAssembly.Module.imports(binary))if(i.module!=='llm_wiki'||i.name!=='host_call')throw new Error('Ambient import not allowed');
+for(const e of ['memory','alloc','handle'])if(!WebAssembly.Module.exports(binary).some(x=>x.name===e))throw new Error('Missing export '+e);
+const envelope=JSON.stringify({manifest,module:module.toString('base64')});
+WasmGuest.fromPackage(envelope,'');
+const output=resolve(dir,'dist',name+'.llmintegration');mkdirSync(dirname(output),{recursive:true});
+writeFileSync(output,envelope+'\n');
+console.log(output+' ('+module.length+' bytes WASM)');

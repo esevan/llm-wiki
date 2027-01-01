@@ -8,6 +8,8 @@ LLM Wiki는 로컬 중심 데스크톱 작업 공간입니다. 생각을 기록�
 
 [현재 인터페이스와 화면 캡처](docs/features/visual-guide.ko.md) · [전체 기능 안내](docs/features/README.ko.md) · [제품 원칙](docs/product-spirit.ko.md)
 
+[입력 플러그인](docs/features/input-plugins.ko.md)으로 휴대 가능한 WASM 패키지와 선언형 확장 인터페이스로 검사된 외부 업무 맥락을 수집합니다.
+
 ## 스크린샷 한 장에서 재사용할 지식까지
 
 **팀 워크숍 도시락 30개 준비**를 예로 듭니다.

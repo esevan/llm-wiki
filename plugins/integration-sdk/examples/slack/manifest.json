@@ -1,0 +1,52 @@
+{
+  "version": 2,
+  "id": "slack_example",
+  "name": "Slack example",
+  "subscriptions": [
+    "task.work_log.created",
+    "task.work_log.updated",
+    "chat.action.requested"
+  ],
+  "bindingSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "channel",
+      "threadTs"
+    ],
+    "properties": {
+      "channel": {
+        "type": "string",
+        "pattern": "^[A-Z0-9]{1,64}$"
+      },
+      "threadTs": {
+        "type": "string",
+        "pattern": "^[0-9]{1,20}\\.[0-9]{1,12}$"
+      }
+    }
+  },
+  "actions": [
+    {
+      "id": "reply_thread",
+      "description": "Reply in Slack thread",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          }
+        }
+      },
+      "capability": {
+        "method": "POST",
+        "pathTemplate": "/api/chat.postMessage"
+      }
+    }
+  ]
+}

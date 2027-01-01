@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LLM Wiki portable input plugin package",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "manifest",
+    "module"
+  ],
+  "properties": {
+    "manifest": {
+      "$ref": "manifest.schema.json"
+    },
+    "module": {
+      "type": "string",
+      "contentEncoding": "base64",
+      "contentMediaType": "application/wasm",
+      "maxLength": 1398104
+    }
+  }
+}

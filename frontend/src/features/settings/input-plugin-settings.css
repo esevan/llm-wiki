@@ -1,0 +1,46 @@
+.input-plugin-settings { display: grid; gap: var(--space-3); }
+.input-plugin-tabs { display: flex; gap: var(--space-1); border-bottom: var(--border-default); margin-bottom: var(--space-2); }
+.input-plugin-tabs button { border: 0; border-bottom: 2px solid transparent; padding: var(--space-2) var(--space-4); background: transparent; color: var(--color-text-secondary); font-weight: 600; border-radius: 0; }
+.input-plugin-tabs button[aria-pressed="true"] { border-bottom-color: var(--color-accent-primary); color: var(--color-accent-primary); }
+.input-plugin-tabs button:hover { background: var(--color-bg-muted); }
+.input-plugin-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-4); border: var(--border-default); border-radius: var(--radius-card); background: var(--color-bg-primary); }
+.input-plugin-card-body { min-width: 0; overflow-wrap: anywhere; }
+.input-plugin-card-body p { margin: var(--space-1) 0 0; color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.input-plugin-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+.input-plugin-badge { font-size: var(--font-size-sm); color: var(--color-text-secondary); border: var(--border-default); padding: var(--space-1) var(--space-2); border-radius: var(--radius-pill); white-space: nowrap; }
+.input-plugin-badge.status-acknowledged, .input-plugin-badge.status-accepted { color: var(--color-status-success); background: var(--color-bg-positive-subtle); border-color: var(--color-border-positive); }
+.input-plugin-badge.status-review, .input-plugin-badge.status-pending, .input-plugin-badge.status-captured { color: var(--color-status-warning); background: var(--color-bg-muted); }
+.input-plugin-badge.status-rejected, .input-plugin-badge.status-file_error { color: var(--color-status-error); background: var(--color-bg-danger-subtle); }
+.input-plugin-dialog { width: min(680px, calc(100vw - 36px)); max-height: calc(100vh - 48px); padding: var(--space-6); overflow: auto; border: var(--border-default); border-radius: var(--radius-dialog); background: var(--color-bg-primary); color: var(--color-text-primary); box-shadow: var(--shadow-dialog); }
+.input-plugin-dialog::backdrop { background: var(--color-overlay-veil); }
+.input-plugin-dialog-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-4); }
+.input-plugin-dialog-header h2 { font-size: var(--font-size-lg); margin: var(--space-1) 0 0; }
+.input-plugin-eyebrow { font-size: var(--font-size-sm); color: var(--color-accent-primary); font-weight: 700; }
+.input-plugin-config { display: grid; gap: var(--space-4); }
+.input-plugin-config p { margin: 0; }
+.input-plugin-switch { display: flex; align-items: center; gap: var(--space-2); font-weight: 600; }
+.input-plugin-notice { padding: var(--space-3); border-radius: var(--radius-control); color: var(--color-text-secondary); background: var(--color-bg-accent-subtle); line-height: 1.55; }
+.input-plugin-field { display: grid; gap: var(--space-2); }
+.input-plugin-field label { font-weight: 650; }
+.input-plugin-field-row { display: flex; gap: var(--space-2); }
+.input-plugin-field-row input { min-width: 0; flex: 1; padding: var(--space-2); border: var(--border-default); border-radius: var(--radius-control); }
+.input-plugin-command { display: grid; gap: var(--space-1); min-width: 0; }
+.input-plugin-command code, .input-plugin-capture { overflow-wrap: anywhere; font-family: var(--font-family-mono); font-size: var(--font-size-sm); color: var(--color-text-secondary); }
+.input-plugin-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.input-plugin-dialog .input-plugin-primary { background: var(--color-accent-primary); color: white; border-color: var(--color-accent-primary); }
+.input-plugin-dialog .input-plugin-primary:hover { background: var(--color-accent-strong); }
+.input-plugin-log { min-width: 0; display: grid; gap: var(--space-2); }
+.input-plugin-log-header, .input-plugin-log-row header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+.input-plugin-log-header { color: var(--color-text-secondary); font-size: var(--font-size-sm); }
+.input-plugin-log-row { padding: var(--space-3); border: var(--border-default); border-radius: var(--radius-control); }
+.input-plugin-file { min-width: 0; overflow-wrap: anywhere; }
+.input-plugin-log-meta { display: flex; gap: var(--space-3); flex-wrap: wrap; font-size: var(--font-size-sm); color: var(--color-text-muted); margin-top: var(--space-1); }
+.input-plugin-log-row p { margin: var(--space-2) 0; overflow-wrap: anywhere; }
+.input-plugin-error { color: var(--color-status-error); overflow-wrap: anywhere; }
+.input-plugin-empty { padding: var(--space-6); background: var(--color-bg-muted); border-radius: var(--radius-control); text-align: center; color: var(--color-text-secondary); }
+.input-plugin-filter { display: flex; gap: var(--space-2); align-items: center; }
+@media (max-width: 620px) {
+  .input-plugin-card { align-items: stretch; flex-direction: column; }
+  .input-plugin-card-actions { justify-content: space-between; }
+  .input-plugin-dialog { padding: var(--space-4); }
+}

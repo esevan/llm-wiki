@@ -145,6 +145,10 @@ fn application_paths() -> Result<(VaultResolution, PathBuf, PathBuf), String> {
     ))
 }
 
+pub fn run_filesystem_plugin() -> Result<(), String> {
+    native::input_plugins::run_filesystem_stdio()
+}
+
 pub async fn run_mcp(connection_id: String) -> Result<(), String> {
     mcp_ipc::run_stdio_bridge(connection_id).await
 }
@@ -608,6 +612,11 @@ pub fn run() {
             let mcp_service = application.work_tracking_service();
             let mcp_listener_shutdown = mcp_ipc::McpListenerShutdown::default();
             let should_index = !setup_required && !recovery_pending;
+            let input_plugin_shutdown = tokio_util::sync::CancellationToken::new();
+            if !setup_required && !recovery_pending {
+                tauri::async_runtime::spawn(native::input_plugins::run(application.clone(),input_plugin_shutdown.clone()));
+            }
+            app.manage(input_plugin_shutdown);
             app.manage(application);
             app.manage(execution_runtime);
             app.manage(mcp_listener_shutdown.clone());
@@ -688,6 +697,7 @@ pub fn run() {
         .run(|app, event| {
             if mcp_listener_needs_shutdown(&event) {
                 app.state::<mcp_ipc::McpListenerShutdown>().shutdown();
+                app.state::<tokio_util::sync::CancellationToken>().cancel();
                 let execution = app
                     .state::<native::task_execution_runtime::TaskExecutionRuntime>()
                     .inner()

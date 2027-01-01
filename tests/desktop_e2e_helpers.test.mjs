@@ -28,8 +28,8 @@ test("desktop E2E runner rejects malformed selectors and unusable timeouts", () 
 });
 
 test("desktop E2E registry exposes the complete acceptance set", () => {
-  assert.equal(DESKTOP_E2E_SCENARIO_NAMES.length, 40);
-  assert.equal(new Set(DESKTOP_E2E_SCENARIO_NAMES).size, 40);
+  assert.equal(DESKTOP_E2E_SCENARIO_NAMES.length, 41);
+  assert.equal(new Set(DESKTOP_E2E_SCENARIO_NAMES).size, 41);
 });
 
 test("desktop E2E console summaries redact provider credentials", () => {

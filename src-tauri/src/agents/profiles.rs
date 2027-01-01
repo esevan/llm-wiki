@@ -86,6 +86,7 @@ const FEATURES: &[(&str, &str)] = &[
     ("report_cleanup", "report_cleanup"),
     ("work_log_localization", "derived_translation"),
     ("wiki_chat", "wiki_chat"),
+    ("input_screening", "input_screening"),
 ];
 
 fn feature_contract(feature: &str) -> Option<&'static str> {
@@ -988,9 +989,10 @@ mod tests {
         let profiles = load_profiles(None).unwrap();
         let default = &profiles["default"];
         let fast = &profiles["fast"];
-        assert_eq!(default.features.len(), 14);
-        for selected in default.features.values() {
-            assert_eq!(agent_contract(selected).unwrap().2, AgentKind::Workflow);
+        assert_eq!(default.features.len(), FEATURES.len());
+        for (feature, selected) in &default.features {
+            let kind = if feature == "input_screening" { AgentKind::Atomic } else { AgentKind::Workflow };
+            assert_eq!(agent_contract(selected).unwrap().2, kind);
         }
         assert_eq!(default.agents.len(), contracts::all().len());
         for &(id, _, prompt) in super::super::BUILTIN_AGENTS {
@@ -1029,7 +1031,7 @@ mod tests {
             features.insert(feature.into(), agent.into());
         }
         assert_eq!(fast.features, features);
-        assert_eq!(fast.features.len(), 14);
+        assert_eq!(fast.features.len(), FEATURES.len());
         assert_eq!(
             fast.atomic_agent("report_writer_compact").unwrap(),
             "report_writer_compact"
@@ -1050,7 +1052,7 @@ mod tests {
     }
 
     #[test]
-    fn selected_import_and_builtin_fast_resolve_identical_thirteen_routes() {
+    fn selected_import_and_builtin_fast_resolve_identical_routes() {
         let temp = tempfile::tempdir().unwrap();
         let settings = temp.path().join("settings.json");
         let leaf = include_bytes!("../../../profiles/fast.conf");
@@ -1066,7 +1068,7 @@ mod tests {
             resolve(&settings).unwrap(),
             load_resolved(&settings, "fast").unwrap()
         );
-        assert_eq!(resolve(&settings).unwrap().features.len(), 14);
+        assert_eq!(resolve(&settings).unwrap().features.len(), FEATURES.len());
     }
 
     #[test]
@@ -1459,7 +1461,7 @@ profiles:
             ("knowledge_draft", "knowledge_draft_text_catalog_workflow"),
             ("task_history_distillation", "task_history_distillation_alias_workflow"),
         ] { combined_expected.insert(feature.into(), workflow.into()); }
-        assert_eq!(combined.features.len(), 14);
+        assert_eq!(combined.features.len(), FEATURES.len());
         assert_eq!(combined.features, combined_expected);
         let compact = &profiles["latency_v3"];
         let mut expected = combined.features.clone();
@@ -1492,7 +1494,7 @@ profiles:
         expected.insert("task_refinement_turn".into(), "refinement_turn_compact_workflow".into());
         expected.insert("capture_intake".into(), "capture_intake_low_effort_workflow".into());
         assert_eq!(final_profile.features, expected);
-        assert_eq!(final_profile.features.len(), 14);
+        assert_eq!(final_profile.features.len(), FEATURES.len());
         assert_eq!(final_profile.transport, low.transport);
         assert_eq!(final_profile.features["knowledge_draft"], "knowledge_draft_text_catalog_workflow");
         let history = &profiles["history_alias"];

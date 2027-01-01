@@ -776,6 +776,18 @@ impl AgentController {
         context: Value,
         token: Option<&CancellationToken>,
     ) -> Result<Value, String> {
+        self.run_json_with_visuals(id, context, &[], token).await
+    }
+
+    /// JSON agents may receive evidence images as user content, never as
+    /// system instructions or executable tool outputs.
+    pub(crate) async fn run_json_with_visuals(
+        &self,
+        id: &str,
+        context: Value,
+        images: &[Value],
+        token: Option<&CancellationToken>,
+    ) -> Result<Value, String> {
         let id = self.route_slot(id)?;
         let definition = definition(id)?;
         let input = json!({"context": context});
@@ -818,11 +830,19 @@ impl AgentController {
                 return Err(format!("not a JSON agent: {id}"))
             }
         };
-        let body = if let Some(schema) = native_contract {
+        let mut body = if let Some(schema) = native_contract {
             self.apply_structured_transport(schema, body)
         } else {
             body
         };
+        if !images.is_empty() {
+            if native_contract.is_some() {
+                return Err("visual evidence requires a JSON-object contract".into());
+            }
+            let context = body["messages"][1]["content"].as_str()
+                .ok_or("agent context missing")?.to_owned();
+            body["messages"][1]["content"] = structured::provider_content(context, images);
+        }
         let response = self.send(body, token).await?;
         if !response.status().is_success() {
             return Err(native_contract
@@ -1031,6 +1051,8 @@ mod tests {
                 json!({"locale":"en","audience":"fixture","tone":"brief","startDate":"2026-10-01","endDate":"2026-10-02","blocks":[],"sources":[],"quotationCatalog":[],"taskAddress":{}})
             } else if operation == "wiki_chat" {
                 json!({"message":"fixture","mode":"ask","locale":"en","history":[]})
+            } else if operation == "input_screening" {
+                json!({"source":"fixture","label":"note.md","text":"Review plan","hasImage":false})
             } else {
                 json!({})
             };

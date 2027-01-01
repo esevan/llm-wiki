@@ -10,6 +10,7 @@ import {
   type DesktopE2eResult,
 } from "../services/tauriApplicationClient";
 import { invoke } from "@tauri-apps/api/core";
+import exampleWasmUrl from "../../../plugins/examples/static-note/plugin.wasm?url&inline";
 import {
   runLegacyChatTrackingScenario,
   runLegacyPreviewWarningRetryScenario,
@@ -1545,6 +1546,62 @@ export function installDesktopScenario() {
             advancedModel: "deterministic-test-model",
             key: "desktop-e2e-key",
           });
+        },
+        "global-input-plugins": async () => {
+          if (!state.executionCwd) throw new Error("Missing isolated input directory");
+          await api("/provider/config","PUT",{base_url:e2eProviderUrl,model:"deterministic",api_key:"desktop-e2e-key"});
+          await activateView("ai-setup");
+          await waitFor(()=>Boolean(document.querySelector('[data-control="plugin-configure"]')),"filesystem plugin");
+          coverage.observe(document.getElementById("ai-setup")!,state.scenario);
+          const module = exampleWasmUrl.split(",")[1];
+          if (!module || !exampleWasmUrl.startsWith("data:")) throw new Error("Missing embedded WASM fixture");
+          const packageFile = new File([JSON.stringify({manifest:{version:1,id:"desktop-example",name:"Desktop Example",description:"Portable test guest",release:"1.0.0",widget:{fields:[{key:"note",type:"text",label:"Note",required:true}]}},module})],"example.llmplugin",{type:"application/json"});
+          const files = new DataTransfer(); files.items.add(packageFile);
+          const picker = document.querySelector<HTMLInputElement>('[data-control="plugin-manifest-file"]')!;
+          // The OS file chooser is outside WebView automation; simulate its selected
+          // file only after clicking the real visible install button.
+          picker.click=()=>{picker.files=files.files;picker.dispatchEvent(new Event("change",{bubbles:true}));};
+          const install=document.querySelector<HTMLElement>('[data-control="plugin-manifest-import"]')!;
+          await prepareClick(install,"Install plugin");
+          coverage.interact("plugin-manifest-import",()=>clickElement(install,"Install plugin"));
+          await waitFor(()=>document.querySelectorAll('[data-control="plugin-configure"]').length===2,"portable sample installed through file input");
+          const installed = await api<{plugins:Array<{manifest:{id:string};enabled:boolean}>}>("/settings/input-plugins");
+          if (installed.plugins.find(p=>p.manifest.id==="desktop-example")?.enabled !== false) throw new Error("Installed plugin was not disabled");
+          coverage.assertEffect("plugin-manifest-import",()=>true);
+          await step("Installed a portable WASM package through the actual Settings file input; it stayed disabled.");
+          const config = document.querySelector<HTMLElement>('[data-control="plugin-configure"]')!;
+          await prepareClick(config,"Filesystem configuration");coverage.interact("plugin-configure",()=>clickElement(config,"Filesystem configuration"));
+          await waitFor(()=>Boolean(document.querySelector('dialog[open] #plugin-field-directory')),"filesystem settings widget");
+          coverage.observe(document.querySelector("dialog[open]")!,state.scenario);
+          const folder = document.querySelector<HTMLInputElement>("#plugin-field-directory")!;
+          coverage.interact("plugin-setting-field",()=>enter(folder,state.executionCwd!));
+          const toggle = document.querySelector<HTMLInputElement>('[data-control="plugin-enabled"]')!;
+          await prepareClick(toggle,"Enable filesystem");coverage.interact("plugin-enabled",()=>clickElement(toggle,"Enable filesystem"));
+          const save = document.querySelector<HTMLElement>('[data-control="plugin-settings-save"]')!;
+          await prepareClick(save,"Save plugin");coverage.interact("plugin-settings-save",()=>clickElement(save,"Save plugin"));
+          await waitFor(()=>!document.querySelector("dialog[open]"),"saved settings dialog");
+          coverage.assertEffect("plugin-settings-save",()=>true);
+          await step("Configured and enabled Filesystem through the generated settings widget.");
+          const deadline=Date.now()+90000;
+          let completed=false;
+          while (Date.now()<deadline) {
+            const result=await api<{logs:Array<{label:string;status:string;captureId?:string}>}>("/settings/input-plugins/logs?id=filesystem");
+            if (result.logs.some(x=>x.label==="review-release.md"&&x.status==="acknowledged"&&x.captureId) &&
+                result.logs.some(x=>x.label==="untrusted.txt"&&x.status==="rejected") &&
+                result.logs.some(x=>x.label==="unsupported.exe"&&x.status==="file_error")) {completed=true;break;}
+            await pause(500);
+          }
+          if (!completed) throw new Error("Timed out waiting for accepted, rejected and unsupported receipts");
+          await step("Real WASM worker scanned files, ran mandatory deterministic AI screening, saved/acknowledged the accepted Capture, rejected unsafe input and logged an unsupported file.");
+          const reopen=document.querySelector<HTMLElement>('[data-control="plugin-configure"]')!;
+          await prepareClick(reopen,"Open logs");clickElement(reopen,"Open logs");
+          await waitFor(()=>Boolean(document.querySelector('dialog[open] [data-control="plugin-log-tab"]')),"reopened plugin settings");
+          coverage.observe(document.querySelector("dialog[open]")!,state.scenario);
+          const logTab=document.querySelector<HTMLElement>('[data-control="plugin-log-tab"]')!;
+          await prepareClick(logTab,"Ingestion log");coverage.interact("plugin-log-tab",()=>clickElement(logTab,"Ingestion log"));
+          await waitFor(()=>document.querySelectorAll(".input-plugin-log-row").length>=3,"actual ingestion log rendered");
+          coverage.assertEffect("plugin-log-tab",()=>true);
+          await step("Opened real ingestion log and verified all three file rows rendered.");
         },
         "global-mcp": async () => {
           await activateView("ai-setup");

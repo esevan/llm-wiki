@@ -18,6 +18,8 @@ New Capture text and images are saved before one background organization operati
 grounded current result improves how the same Inbox item reads while its raw source remains
 inspectable; it does not create or advance workflow records.
 
+External input plugins are opt-in. They screen untrusted content before Capture, keep rejected sources out of Workbench, and do not grant approval, execution or publication authority.
+
 ## 2. Reduce cognitive load.
 
 The workspace uses white surfaces and thin gray dividers. Rose highlights Capture’s Save button; charcoal and amber identify active Task cards. Other tabs tint only the current selection or primary action. Status and relationship colors retain their meaning.

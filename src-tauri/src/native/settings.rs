@@ -246,6 +246,7 @@ const TASKS: &[(&str, bool)] = &[
     ("problem_enrichment", false),
     ("knowledge_translation", false),
     ("wiki_chat", true),
+    ("input_screening", true),
 ];
 
 fn read_disk(path: &Path) -> Result<AppSettings, String> {

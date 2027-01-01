@@ -1,5 +1,6 @@
 import { IconButton } from '../../components/IconButton';
 import { McpConnections } from './McpConnections';
+import { InputPluginSettings } from './InputPluginSettings';
 import { UserProfileSettings } from './UserProfileSettings';
 import { AgentProfileSettings } from './AgentProfileSettings';
 import { useSyncExternalStore } from 'react';
@@ -23,6 +24,7 @@ const advancedTasks = [
   ['lineage_inference', 'Lineage interpretation'],
   ['problem_enrichment', 'Problem enrichment'],
   ['wiki_chat', 'Wiki AI chat'],
+  ['input_screening', 'Input plugin screening'],
 ] as const;
 
 export function SettingsView({ active }: { active: boolean }) {
@@ -160,7 +162,7 @@ export function SettingsView({ active }: { active: boolean }) {
               <summary title="Choose which AI tasks use the advanced model instead of the default model.">Advanced options <small>ⓘ</small></summary>
               <p className="meta">Enabled tasks use the advanced model. If it is blank, they safely use the default model.</p>
               <div id="advanced-task-options">
-                {advancedTasks.map(([task, label]) => <label key={task}><input type="checkbox" data-control={`provider-advanced-${task}`} data-advanced-task={task} /> {task === 'wiki_chat' && ko ? 'Wiki AI 대화' : label}</label>)}
+                {advancedTasks.map(([task, label]) => <label key={task}><input type="checkbox" data-control={`provider-advanced-${task}`} data-advanced-task={task} /> {ko && task === 'input_screening' ? '입력 플러그인 검사' : task === 'wiki_chat' && ko ? 'Wiki AI 대화' : label}</label>)}
               </div>
             </details>
           </fieldset>
@@ -174,6 +176,7 @@ export function SettingsView({ active }: { active: boolean }) {
           </footer>
         </form>
         <p id="provider-status" className="meta" role="status" aria-live="polite" />
+        <InputPluginSettings active={active} ko={ko} t={t} />
         <McpConnections />
       </section>
     </section>

@@ -1,0 +1,6 @@
+id: input_screening
+type: atomic
+contract: input_screening
+contract_version: 1
+version: 1
+model_task: input_screening

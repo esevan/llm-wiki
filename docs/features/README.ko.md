@@ -12,6 +12,7 @@
 
 ## 작업을 캡처하고 구체화하기
 
+- [입력 플러그인](input-plugins.ko.md)은 외부 입력 검사, Capture 수집 및 플러그인별 설정 위젯·로그를 제공합니다.
 - [Capture 자동 정리](capture-auto-distillation.ko.md)는 원본 텍스트와 이미지를 즉시 보존한 뒤,
   workflow 상태를 바꾸지 않고 정확한 원본에 대해 백그라운드 정리 한 번을 적용합니다.
 - [Codex·ChatGPT 데스크톱 작업 추적](mcp-workbench-bridge.ko.md)은 Workbench 화면을 요구하지

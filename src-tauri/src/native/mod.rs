@@ -35,6 +35,7 @@ pub(crate) mod task_publication_status;
 pub(crate) mod vault;
 mod vault_navigation;
 mod wiki_chat;
+pub(crate) mod input_plugins;
 pub(crate) mod work_tracking;
 pub(crate) mod work_tracking_projector;
 mod workbench;
@@ -366,6 +367,7 @@ impl NativeApplication {
                     )
                     || operation.name == "settings.vault.get"
                     || operation.name.starts_with("settings.codex_home.")
+                    || operation.name.starts_with("settings.input_plugins.")
             }
             "workflow" => matches!(
                 operation.name.split('.').next().unwrap_or_default(),
@@ -872,6 +874,7 @@ impl NativeApplication {
             }
             "settings.profile.get" => settings::user_profile(&self.settings_path)?,
             "settings.profile.save" => settings::save_user_profile(&self.settings_path, input)?,
+            name if name.starts_with("settings.input_plugins.") => input_plugins::settings(&self.db_path,&self.vault,name,input)?,
             "settings.codex_home.get" => settings::codex_home(&self.settings_path)?,
             "settings.codex_home.save" => settings::save_codex_home(&self.settings_path, input)?,
             "board.get" => workflow::board_for_locale(

@@ -15,9 +15,9 @@ React 기능 -> ApplicationClient -> Tauri 도메인 command -> Rust 애플리�
                                                     -> 설정한 AI provider
 ```
 
-FastAPI server, 내부 TCP listener, Python process, sidecar, HTTP application adapter, web 전달 모드는
+FastAPI server, 내부 TCP listener, Python 백엔드 프로세스, 필수 백엔드 sidecar, HTTP application adapter, web 전달 모드는
 없습니다. Content-security policy의 `http://ipc.localhost`는 Tauri의 가상 WebView IPC origin이며
-수신 대기 소켓이 아닙니다. AI 호출은 설정한 제공업체로 나가고, 채팅 연결은 로컬 stdio MCP를 사용합니다. Vault의 외부 웹 링크는 시스템 기본 브라우저로 엽니다.
+수신 대기 소켓이 아닙니다. AI 호출은 설정한 제공업체로 나가고, 채팅 연결은 로컬 stdio MCP를 사용합니다. Vault의 외부 웹 링크는 시스템 기본 브라우저로 엽니다. 활성화한 [입력 플러그인](features/input-plugins.ko.md)은 앱 전용 stdio Worker에서 WASM 모듈로 실행됩니다. Manifest는 설정 위젯과 제한된 소스 권한을 선언하고, Core는 Screening 및 Capture 수집 영수증을 관리합니다.
 
 ## Frontend 경계
 

@@ -3,8 +3,8 @@ use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 
-// Migration 34 (a3b761f) adds title-based report paths.
-const MIGRATED_SCHEMA_VERSION: i64 = 34;
+// Migration 37 adds input plugin configuration and durable ingestion receipts.
+const MIGRATED_SCHEMA_VERSION: i64 = 37;
 
 fn drop_column_if_present(connection: &Connection, table: &str, column: &str) {
     let present = connection
